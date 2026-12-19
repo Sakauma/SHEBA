@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "windows": {
+    "arch": "x64",
+    "flutter": {
+      "version": "3.50.0",
+      "commit": "ab2912035e160d9cad6306df307576da6128ebdb",
+      "dart": "3.14.0",
+      "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.0-stable.zip",
+      "sha256": "35fb843409c80a1c69b64bbae1756bba437222f909622d83540e266e1759aab8"
+    },
+    "buildToolsBootstrapper": {
+      "version": "18.13.2",
+      "url": "https://download.visualstudio.microsoft.com/download/pr/9c7f87fc-cb71-46b9-8031-d25fdb20ff5a/d21268058d4c823964e42a1dd475b60df473f95ea2a0d4bcdb71b47311c2ab91/vs_BuildTools.exe",
+      "sha256": "d21268058d4c823964e42a1dd475b60df473f95ea2a0d4bcdb71b47311c2ab91"
+    }
+  },
+  "sources": [
+    {
+      "id": "chaldea",
+      "repo": "chaldea-center/chaldea",
+      "commit": "980ee5c7664f8707dce58c3dc35e417f298eb74d",
+      "license": "AGPL-3.0",
+      "anchor": "pubspec.yaml"
+    },
+    {
+      "id": "bond",
+      "repo": "Gulzar2000/fgo-bond-planner",
+      "commit": "7be84bf5977e43b0c9098f4ea8078c4a6f413e87",
+      "license": "AGPL-3.0",
+      "anchor": "engine.js"
+    },
+    {
+      "id": "converter",
+      "repo": "NOBU1999/chaldea2bb",
+      "commit": "adf46057c70ab4410991b45a135e602aa33c527f",
+      "license": "MIT",
+      "anchor": "app/resources/js/convert.js"
+    },
+    {
+      "id": "capture",
+      "repo": "Ankler-wood/fgocapture",
+      "commit": "a95bdce8bebcde3c59d64a0e091eee70edf0f123",
+      "license": "MIT",
+      "anchor": "README.md"
+    }
+  ]
+}

@@ -1,0 +1,379 @@
+# 示巴 · SHEBA｜03 业务模块实施手册
+
+**给负责实现的开发模型。** 从 P0 的运行环境与验证样例继续。按 P1 → P2 → P3 → P4（独立规划器说明）→ P5 → P6 → P7 顺序执行。每个二级编号是一次独立的实现、验证、提交与推送，不要等大阶段结束才提交。本文列出的新类型、路径、测试名都是**应实现的契约**，不是已经存在的 API。上游符号才是可按链接查阅的源码。
+
+## 读法与边界
+
+- 先建本步最小失败测试，再做领域逻辑、适配器和可操作入口，最后跑本步验收及回归。Flutter 包测试放在对应包的 `test/`；可复用的合成样本放 `tests/fixtures/`；跨包测试由应用的 `integration_test/` 或独立宿主跑，别把测试散在无 `pubspec.yaml` 的目录。在对应包运行 `flutter analyze`、`flutter test`；另运行总指南指定的仓库检查与推送步骤。
+- 生产数据只在本地用户目录。Git 跟踪合成样本、字段说明、固定版依赖清单及测试，不跟踪账号、实际抓包文件、共享链接内容、上游工具产生的目录、第三方私有资源表或未获许可的图片。文中的数字均为合成验收值，不是游戏规则。
+- 新代码只依赖本项目定义的端口。上游类型、全局数据库、脚本加载、版本探测分别封装在 `adapters/` 中。所有 JS 均来自项目锁定的本地构建资源，数据用结构化消息传递；导入的 JSON/文本绝不当代码执行。只为实际缺失的功能维护小补丁和差异测试，禁止手改下载缓存。
+- 桌面文案保留业务对象、数量和操作。例如显示「还差 15 个」「第 2 面 · 选定技能目标」，无需在 UI 常驻开发注意事项、免责小字、数据链路说明。技术细节写入本地诊断或按需展开的来源面板；不得把错误静默当成功。
+- **用户选择决定可用编队。** 规划器在认可的候选中选队、选关、分配次数；只在允许的羁绊位安排从者，在解锁礼装位安排礼装。战斗验证和筛选展示证据，不替用户重新配一整队。BBChannel 仅做 JSON 互操作。
+
+### 源码锚点（首次建档和每次升级都要核对）
+
+| 项目 | 固定版本与许可证 | 用途与限度 |
+|---|---|---|
+| Chaldea | [980ee5c / AGPL-3.0](https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/LICENSE) | 业务模型、账号解析参考、养成/掉落、Laplace、抽卡。按提交而非浮动标签锁定，非整包界面和更新器。|
+| FGOCapture | [a95bdce / MIT](https://github.com/Ankler-wood/fgocapture/blob/a95bdce8bebcde3c59d64a0e091eee70edf0f123/LICENSE) | 只对接公开文件格式与独立工具，保留本地文件入口。|
+| fgo-bond-planner | [7be84bf / AGPL-3.0](https://github.com/Gulzar2000/fgo-bond-planner/blob/7be84bf5977e43b0c9098f4ea8078c4a6f413e87/LICENSE) | 单关编队、羁绊、奖励门槛。跨活动选择与真实解锁上限由示巴约束。|
+| chaldea2bb | [adf4605 / MIT](https://github.com/NOBU1999/chaldea2bb/blob/adf46057c70ab4410991b45a135e602aa33c527f/LICENSE) | 只抽取独立转换核心，额外实现高级字段无损编辑、语义对照。|
+
+把引用到的上游路径、完整提交、资源散列、本地补丁、许可证及署名写入依赖清单。源代码许可与在线服务使用、游戏图片再分发是不同问题。四个适配器分别做一条升级对照测试；遇到结构变化先冻结最近通过版本，不让未验证的新程序替换主程序。
+
+## P1｜本地账号 → 快照 → 报告
+
+### P1.01 三层存储与账号身份
+
+**落点**：`packages/account/lib/src/{identity,snapshot,store}.dart`、`app/lib/data/`、`packages/account/test/snapshot_store_test.dart`。
+
+1. 共享游戏数据只读，按 `dataVersion` 加载；账号事实层保存不可变快照；个人层保存养成、目标、模板、锁定及进度修订。分三层不要求三个数据库进程。可使用一个可写 SQLite 管理后两层，以便原子更新；先建按顺序迁移和回滚测试。
+2. 建立 `accountKey`：内部本地 UUID，唯一业务键为 `(region, channel, gameUserId)`。CN 和 JP 分开；渠道无法可靠判断时要求本地确认，不能把文件名、昵称、好友码或“当前活动标签”当真实身份。内部持久化的外部 ID 用十进制字符串；在固定上游要求整数时才转换，超出 JS 安全整数范围的 ID 保持字符串。
+3. 主键/唯一键最少如下。所有读取和编辑都带 `accountKey`。每个工作区标签持有自己的上下文，即使同步途中切换账号也不会把结果写入新标签。
+
+| 记录 | 唯一键或约束 | 另存字段 |
+|---|---|---|
+| account | accountKey；区服+渠道+游戏 ID 唯一 | 本地别名、activeSnapshotId |
+| snapshot | snapshotId；同账号相同来源时点和内容指纹去重 | serverAt、importedAt、sourceKind、sourceVersion、dataVersion、completeness |
+| inventory / ownedCard / bond | (snapshotId, itemId / instanceId / bondGroupId) | 数量与来源状态 / 卡种与实例练度 / 点数、等级、已解锁上限 |
+| plan / revision | (accountKey, planId, revision) | baseSnapshotId、输入、锁定、所用规则版本 |
+| execution | (accountKey, planId, stepId, eventId) | 已执行次数增量、记录时间、确认状态、撤销关联 ID |
+
+4. 跨层请求带 `{accountKey, snapshotId, dataVersion, planId, planRevision, requestId}`。不依赖计划的请求可省略两项计划字段。每次提交前比较当前上下文，过期结果只作历史查看。规则版本也参与计算缓存键。
+5. 实现本软件自己的完整备份、恢复和迁移；清单记录版本、文件长度与校验值，恢复到临时库检查后交换。**不实现 Chaldea 用户备份导入**；游戏账号文件、单份配队、BB 脚本是三个不同入口。
+
+**验收**：同数字 ID 的 CN 与 JP 形成两个账号；两个标签并发同步不串库；旧快照可读，计划不被刷新覆盖；重复提交事件只计一次；迁移失败后上一版本仍可打开。
+
+### P1.02 导出文件解析与校验
+
+**落点**：`adapters/fgocapture/`、`packages/account/lib/src/import/`、`tests/fixtures/account/`。
+
+1. 建立纯函数 `decode(bytes) → sourceDocument`、`normalize(sourceDocument, context) → SnapshotDraft`、`validate(draft) → issues`。读取 UTF-8/BOM；按内容区分 JSON 与 Base64 包装的 JSON，不靠扩展名猜区服。限制原始字节、解码后长度、嵌套深度和记录数；超限或多义文件不给出半份可提交结果。遵循 [FGOCapture 输出约定][capture-output] 和 [readCaptureText/readCapture][bond-read]。
+2. 识别单元素封装、`cache.replaced`、`mstData` 或直接主体。批量选择多个文件时各自解析、各自显示账号和状态。不要把网络差量响应当完整快照。先验证身份及所需数据表，再交给可能把缺项默认转为 0 的上游实体。
+3. 建立**白名单**映射；其余原始字段在内存内丢弃。持久化上游 ID 与版本，以便图鉴更新后补映射；不保存原文件或调试文本到长期快照。[实体定义][mst]、[库存导入][stock-import]、[登录记录][login] 是核对入口。
+
+| 来源 | 规范化输出 | 关键处理 |
+|---|---|---|
+| userGame | userId、昵称、等级、freeStone、chargeStone、stone、qp 等 | 总石与分项交叉核验，绝不把总石再与分项相加；冲突保留差异待核对。|
+| userLogin | totalLoginCount、seqLoginCount、lastLoginAt | 保存原始累计、连续与时间，展示所需周期另算。|
+| userItem、从者币、御主礼装等 | 物品 ID→数量、从者币、礼装等级 | 以目录常量识别呼符、四种苹果、茶壶、梦火；同一货币多来源只认一个权威值。|
+| userSvt、userSvtStorage | instanceId、svtId、等级、再临、显示形态、技能、宝具、芙芙、保管室 | 用数据目录区分从者与概念礼装；记录多个实例、礼装突破及等级；追加技能、纹章等从相关表合并。|
+| userSvtCollection | svtId、friendship、friendshipRank、friendshipExceedCount | 形成共享羁绊对象；同种多实例不重复计奖励；缺精确点数或上限时标记缺失。|
+| userGacha、活动进度相关表 | 仅原记录支持的池级计数、进度、时间 | 不从计数反推每抽结果、消费方式或精确保底进度。|
+
+4. 定义 `present(v) / missing / inherited(fromSnapshot)`。明确的零是零。缺失字段不清空；仅明确完整且约定“缺行即零”的表可归零。继承项标来源；缺失关键羁绊事实的从者退出精确羁绊计算，不能将旧上限冒充新证据。遇到未知种类留待重映射，避免丢弃数量。
+
+**验收**：同一合成数据的 JSON、Base64、带 BOM 形式产生同一业务草稿；截断、未知版本、不同账号混入、无身份、全表缺失、超大输入分别返回可定位错误且零落库。显式 0 与缺失分别有单测。
+
+### P1.03 快照与账号报告
+
+**落点**：`packages/account/lib/src/{sync,diff,report}/`、`app/lib/features/account/`。
+
+1. 以 serverAt 为主、导入时间为辅。去重键基于规范化业务数据和来源时间，而非文件路径。相同文件重导不新建奖励，仍可记一次同步事件；内容相同但真实采集时点不同可保留新快照。早到的历史数据只入历史，同时间不同内容需比对，不能静默覆盖。
+2. 单事务执行：写快照 → 写从属记录 → 检查身份和完整性 → 切换 activeSnapshotId。提交后再发变更事件；刷新素材剩余、实际羁绊、苹果预算、攒石预测和计划版本提示。规划锁、手工编辑和原始计划不随快照覆盖。失败回滚，重试复用请求 ID。
+3. 报告包含账号概览、从者/宝具/练度分布、羁绊进度、素材与苹果、登录、卡池统计、两次快照差异。可按服务器和期间过滤。字段未知显示缺项；取得时间、估算分组与真实池计数分开。参考 [报告入口][report] 和 [UserGachaEntity][gacha-entity]。只看得到库存 100→80 时展示净变动 −20，不写成「消耗 20」。
+4. 记录执行进度只影响剩余局数等任务约束，绝不再从新快照扣掉已用苹果或把预期掉落记入真实库存。若快照还未追上最近手动记录，将其列作「待同步」；未同步的资源估算与真实值分栏。用户可确认某次快照已覆盖哪些执行记录。
+
+**验收**：在事务的第 2 步注入失败，旧快照仍是当前；重复导入、倒序导入均不把 103 石变回 100 或累加为 203。500 局记录完成 200 后重新导入，剩余 300 局；同一进度事件重放仍是 300。
+
+### P1.04 FGOCapture 文件桥接
+
+**落点**：`adapters/fgocapture/lib/src/{runner,output_locator}.dart`、`app/lib/features/sync/`。先写 FakeRunner，再接[上游独立工具接口][capture-cli]。
+
+1. 「同步账号」只由用户发起。版本锁定的本地工具从明确配置的路径调用，固定参数列表、不拼接 shell；启动前展示必要的一次性环境确认。由独立工具处理其自身交互。手动选择已有导出文件始终可用，不要求用户安装 Chaldea。
+2. 状态机：`idle → starting → waitingForExport → parsing → validating → committed`；任一步可进入 `failed / canceled`。每次任务使用私有任务 ID 及隔离输出区或启动前文件基线，仅接收本次产生、写完且位于约定导出目录的目标文件。过滤重解析点、无关文件、日志和同名历史文件。多账号分别确认归属，不按「最新一份」覆盖。
+3. 以真实文件解析和事务结果为准；工具退出成功并不代表同步成功。超时/取消只管理本次启动的进程，不结束其他实例。默认不把原始文件复制进应用数据库、备份、日志和仓库；不清理用户原文件。
+4. 测试使用脱敏模拟导出器：先写半份、再写完整、写过期文件、无文件、写两份不同区服、取消后迟到六种情形。只读文件和模拟进程通过后，真实工具及区服的测试单独列证据，未经使用者实测不要标记端到端完成。
+
+## P2｜图鉴、养成、活动直接与间接收益
+
+### P2.01 游戏数据版本与账号图鉴
+
+**落点**：`packages/game_data/lib/src/{manifest,catalog,update}/`、`adapters/chaldea_data/`、`app/lib/features/roster/`。
+
+1. P1 先靠最小目录夹具跑通。此步接入 [Chaldea 数据包][chaldea-data]；以清单声明的文件和版本为准，不把某次打包的分片编号写死。记录 `dataVersion, sourceCommit, schemaVersion, region, fetchedAt, fileDigests`。程序版本与游戏数据版本分开。检查更新只下载差异部分到暂存目录，校验并试解析后切换；失败保持上版可用，已有计划继续引用原版本直到用户接受重新计算。
+2. 建索引：服务区→实装时间，svtId↔图鉴号，卡种→形态/COST/特性/技能/宝具/羁绊曲线，itemId→素材/货币，eventId↔warId↔questId，关卡阶段与敌人版本，强化材料表，活动奖励，卡池与公告时间。不要用译名连接数据。国服与日服同号不等同于同一实装状态或相同技能。
+3. 在账号图鉴按持有、保管室、星级、职阶、练度、宝具、羁绊、目标筛选；从者详情展示实例差异、礼装与指令纹章。保管室从者/礼装可查，不默认加入可部署阵容；助战与本地持有单独记录。大图延迟加载；断网时已缓存条目可用，图片缺失不影响计算。
+4. 页面提供从选中实例创建养成计划、从模板打开伤害计算的动作；首次建立计划后再跳转，不把筛选当作自动配队。
+
+**验收**：同图鉴号两实例的等级可不同、羁绊只一份；新增资料成功映射先前未知项；断网仍可打开目录、查看已存计划；缺文件、损坏分片和更新中断都回到可用版本。
+
+### P2.02 养成目标与素材需求
+
+**落点**：`packages/material/lib/src/{upgrade_cost,demand,inventory_projection}.dart`、`app/lib/features/material/`。参考 [ItemCenter.calcOneSvt][item-center]、[Free 本输入][free-input]、[求解器约束][lp-input]。
+
+1. 将 `calcOneSvt` 的输入改成明确传入的资料表、当前实例状态与目标。按实际区服支持的再临、技能、追加技能、灵衣等逐项累计「从当前到目标」的差额，记录每笔消费来源。等级目标不低于当前值；未知升级成本标缺数据，不能当免费。QP、从者币、通用素材独立列示。
+2. 两条入口都汇入 `DemandLine(itemId, source, requested, baseStock, snapshotId, priority, hard, revision)`。
+   - 手填：输入 100 就是本轮还要新增 100。已有库存 80 时，首次求解仍是 100。
+   - 养成：将选中目标的消耗**先求和、后扣库存一次**，可扣显式选中的外部确定收入，得到预填值；点击应用后，以用户最终编辑值建本轮目标。将已预扣的收入 ID 放入排除表，避免 P4 再计。若这些来源后来实际进入快照，也要用对账标记排除其对本轮净增量的重复贡献；做不到识别时默认不预扣。
+3. 同步不改 `requested`。首次建目标时库存 B、手填新增量 Q、当前可比库存 S：本轮净增进度 `clamp(S−B, 0, Q)`，剩余 `Q−进度`。前提是两份数据都有效且已经排除上一步提前记入的收入。若中途消耗，净增进度会回落；不是逐笔获得记录。用户修改「还要刷」时另起修订，以当前库存重新设 B，保留旧目标及快照。养成目标变更仅提供差异预览和明确的重新预填操作。
+4. 不加安全库存、不加单项截止日期。未选择或非正数不进优化目标；非法负数作为输入错误。超额素材与未设需求的物品计入实际预期清单，不计入素材效用。硬目标、优先级和不可达原因交给 P4，不用假关卡填平。
+
+**验收矩阵**：
+
+| 输入 | 期望 |
+|---|---|
+| 两项养成分别需 60 和 30，同一素材库存 50 | 预填 40；编辑为 15 后首次求解取 15 |
+| B=80，Q=100，S 从 80 到 105 到 105 | 剩余 100→75→75，目标始终 100 |
+| 目标 100，预计获得 145 | 展示 145、溢出 45、计分 100 |
+| 旧目标明细被删除但缓存仍有数量 | 只遍历启用行，不复活已删除目标 |
+
+### P2.03 活动筛选与直接掉落
+
+**落点**：`packages/game_data/lib/src/event_scope.dart`、`packages/material/lib/src/drop_profile.dart`、`app/lib/features/events/`。
+
+1. 按账号、计划保存被勾选的活动和关卡，默认不因数据更新悄悄增加活动。参照 [Chaldea 限时活动选择][event-select] 与 [素材掉落统计筛选][event-drops]。候选集合 = 用户选择 ∩ Chaldea 已有有效统计 ∩ 所选服务器规划时段与开放阶段 ∩ 用户认可模板。无队伍的关卡仍可在目录查看，但未绑定前不进联合求解。
+2. 检查 `dropData.eventFreeDrops[questId]` 存在，样本数为正，关卡为可刷 Free 或可重复击退战，阶段、体力、配置有效。零 AP、非 AP 入场或共享次数限制不能直接当作不限次数的常规本，须有对应的资源或次数约束。部分关卡无统计只排除这些关卡；全活动无合格关卡则不纳入。活动开放时间只用于资源可用性，不添加刷本速度或每日在线工时。
+3. **严守来源**：不在求解时对缺失统计临时回查 Atlas，不自行把另一区服活动套入，更不能靠手动建关绕过缺统计限制。Chaldea 已关联的样本来源与目标区服分开存；缺来源标未知，不虚构国服实测。上游素材展示页的「10 次样本」是页面过滤条件，不是所有求解器通则。使用版本化有效性规则；对小样本展示样本量。只允许对已收录统计的数值做可撤回的个人修正，另存原值、单位、修改时间与适用数据版本。
+4. 把直接素材、活动道具、积分都保留。上游单活动页面会筛掉部分非活动素材，不照搬整个过滤逻辑。按 [QuestBonusPlan 的掉落加成计算][event-formula] 区分：
+
+```text
+每场基础件数 = items[id] / runs
+每场平均堆数 = groups[id] / runs
+固定每堆 +k：每场期望 = 基础件数 + 平均堆数 × k
+百分比点数 +p%：每场期望 = 基础件数 × (1 + p / 100)
+```
+
+加成由当前模板、形态、礼装及满破状态计算。缺堆数时不把件数当堆数；若按上游回退规则估算须记录规则来源，否则停用该项加成。只在展示时舍入；将量与样本分母或统一定点量传给 P4。已知每场均值不等于每场独立掉落概率。仅当拿到相应分布与采样前提时才给概率估计，不用多个期望值相乘充当联合达标概率。
+5. 输出 `QuestProfile`：区服、活动、关卡、阶段、敌人版本、窗口、单次 AP、上限、基础羁绊、样本来源、各物品基础与加成参数、可用模板 ID。将「可刷关卡」与「可兑换活动」分成两种时间窗口，活动结束后兑换期内不再计可刷次数。
+
+**验收**：A 选中有统计、B 选中无统计、C 未选中有统计，仅 A 可入候选；A 的无统计子关排除。100 场 5400 件、1800 堆，+1 后是 72 件/场；基础 100 点、+50% 后应为 150。改变活动加成礼装会改变此关收益。
+
+### P2.04 商店、点数、抽箱与资源返还
+
+**落点**：`packages/material/lib/src/event_rewards/`，对外只暴露 `initialState`、`applyRuns`、`claim` 一类可重放的纯操作。参考 [ItemCenter.calcOneEvent][event-rewards] 的奖励目录，不把上游整场总收益直接赠给计划。
+
+1. 建立 `RewardState`：活动道具余额、已兑换次数、积分与已领档位、当前箱与剩余明细、返还苹果分类、已生效奖励唯一键。默认真实进度来自快照；缺少时让用户核对，未确认的首通或一次性奖励不可反复领取。
+2. 商店：按剩余库存、价格、货币、个人勾选和所需数量做整数兑换。多件商品共用货币时输出互斥分支给 P4，不对每项都使用全部余额。点数：只在首次越过已启用阈值时计奖；已有进度从下一档算。
+3. 抽箱：有限箱按各自奖励表，重复箱按可重复规则；区分清箱、可提前重置与当前半箱。缺少箱内分布时仅按已确认或完整清箱保守计入，不把半箱期望道具当已拿到的整只苹果。
+4. 先消费本段可用 AP，再累计收益，再按可兑换时点领取，再将返还苹果加入后续预算。记录毛消耗、返还、净消耗和每种余量。期望掉落触发的返还属于预测分支；实刷时由新快照核实，未取得不得作为已持有资源。不得借用未来返还启动当前段，也不得把奖励累计到账号快照。
+5. 将奖励 ID 与 P3 攒石账本共享，例如 `region/eventId/shopId/ordinal`、`region/eventId/boxIndex/rewardId/ordinal`。快照核销和跨模块合并时一个来源只入账一次。
+
+**验收**：11 枚币，商品单价 4、剩余 2 件，最多换 2 件且剩 3；两商品同价 8 且各可兑一件，只有 10 枚币时至多兑一件；剩余 0 AP 且无可动用苹果，不得靠刷下一场返还启动；从第 2 箱中途重算不再结算第 1 箱。
+
+## P3｜羁绊、攒石与抽卡模拟
+
+### P3.01 只读羁绊引擎
+
+**落点**：`adapters/fgo_bond_planner/`、`packages/bond/lib/src/{catalog,session,reward}.dart`。固定 [engine.js][bond-plan]，先在 Node 跑合同样例，再在应用实际使用的 JS 宿主跑相同 JSON。二者结果按字段比较，不能只测 Node。
+
+1. 调用 `createBondEngine()` 取得 `readCapture` 和 `plan`。生产侧从合规的 P1 快照投影出必要字段，不再把整份原始文件送进 JS。需要模拟 `readCapture` 的输入时只传归一化后的从者与礼装子集；使用目录中的真实成长阈值、特性、可用形态及 COST。没有精确点数、等级或已解锁信息时，不用等级下限猜精确值。
+2. 按 [readCapture 的实际模型][bond-read] 将羁绊登记在同一共享组。普通/特殊上限由区服与适配器规则解析，保留来源字段并验证 `rank ≤ unlockedRank`。需要推算上限时采用对应版本规则，不能把持有梦火数、个人愿望等级或 `allowFixed15` 当成已解锁。已解锁的高级羁绊可以继续刷。
+3. **正式求解和推荐模拟分离**。正式调用前从白名单新建配置，不覆盖用户对象；避免上游 [自动进入喂梦火分支][bond-plan]。示例是接口片段，其他必要字段由单关上下文提供：
+
+```js
+const actual = {
+  ...validatedBase,                         // 含 quest、level、maxCost、apBudget、runLimit 等
+  mode: 'runs', optimizeQuartz: goal === 'quartz',
+  autoLanterns: 0, manualLanterns: [], lanternCatchUpIds: [],
+  finishLanterns: true,                     // 可用已解锁上限，逐人目标另做限额
+  formations: candidates.map(team =>
+    team.map(slot => ({ ...slot, allowFixed15: false })))
+};
+const result = engine.plan(catalog, account, actual, onProgress);
+if (result.feeds?.length) throw Error('unconfirmed_unlock');
+```
+
+若配置含非空 `formations`，上游优先读取它；不要只设 `slots`。返回后逐人再次截断至已解锁上限，逐人目标作为有效计分上限。**如果截断影响排序、阈值或可用队伍，必须重新求解或在候选选择前施加约束，不能只修改最终显示。** 对上游不支持的逐人目标，使用候选段模拟重算。正式输出禁止新增 `feeds`，禁止把假设升级后获得的团队效果提前生效。
+4. 梦火建议走单独的 `recommendationId` 和账户副本；允许比较「若使用」的收益，但不进入真实候选、预算曲线、卡池收入或执行记录。只有新同步数据确认上限提高后重新生成正式候选。
+5. 解析 `steps, runs, total, switches, quartz, ap, shortfalls, proven, unsupported, missingThresholds`。零收益的 `fillOnly` 参考队不算执行场次。单关 `proven` 不代表全局最优；发生截断、补丁重算、未支持约束或超时时降级记录证据。进度回调按 requestId 节流，取消后丢弃迟到消息。
+
+**验收**：合成成长数组长 16，索引 n 值为 (n+1)×120，两个五星 ID 701/702 成本均 4、点数分别 737/712、等级 6/5，单局 +12、35 AP、仅一个候选位，优先羁绊石时选 702 并预估 3 石；新快照 724 点、等级 6 后再算，不再预估同一笔 3 石。该样例只用于测试内核。另测已达实际上限且有梦火库存、缺失精确点数、未确认假想解锁三种情形，正式新增均为零或明确缺资料。
+
+### P3.02 队伍槽位、礼装与候选段
+
+**落点**：`packages/bond/lib/src/{formation,candidate_segment,validator}.dart`、`app/lib/features/bond/`。参照 [上游编队与约束准备][bond-prep]。
+
+1. `TeamTemplate` 有稳定 ID、修订、适用关卡集合、槽位、御主礼装和可调字段。槽位区分指定自有从者、助战、可调羁绊位、明确不参战位置；用独立标志锁从者与礼装。上游空槽会自动补人，所以未指定战斗位不能被误传为空白羁绊位；显式留空也不得改变后备顺序。战斗和换人所引用的核心位锁定。用户只想规划部分角色时，允许留出战斗位成本预算或绑定已有模板，不推断整队。
+2. 指定、优先、普通、排除分离。排除与指定冲突时显示冲突项；不偷偷解除。优先只影响可选槽的排名。按个人目标计算有效羁绊，对已达目标但仍须在场的核心位保留站位，超目标收益单列。上游助战处理偏重位置与礼装，具体助战、形态、技能和宝具要求由本地模板保留。
+3. 礼装池按可用实例数、满破、形态、限定、COST 和槽位验证。上游 [inventory 归并][bond-read] 仅能代表可用状态，不足以证明同状态下有多张，必须再以实例级多重集合校验。助战礼装独立。活动掉落礼装即使没有羁绊效果也要从 P2 补候选；先枚举合法的锁定礼装组合，再调羁绊引擎安排剩余位。返回后重新核验 COST、持有数、互斥、助战、所选活动。
+4. 单关单队生成多个可比的 `CandidateSegment`，不能只给 P4 一个“最优队”。按有效羁绊、奖励门槛、掉落加成、有无茶壶等至少生成不同边界候选，保留不被其他候选同时压倒的方案。字段含 `questRef, templateRevision, members, ceInstances, support, cost, materialProfile, bondByGroup, teaBatchId, nextBoundary, constraints, provenance`。
+5. 接 P4 时每段从**当前模拟状态**重新计算，状态按羁绊共享组、剩余预算、活动时段和模板修订区分。最近升级、达到目标/上限、茶壶到期、队伍变化、活动切换或箱奖励触发时拆段。跨段更新后再求下一段，不能对各关独立跑整份预算后相加。不同茶壶批次按有效期和实际收益安排；没有有效收益就不消耗。换队代价计及从者、位置、礼装变化；默认同收益少换队，可按显式损失容忍度重新搜索。
+
+**验收**：两个候选同时需要一张仅有一份的礼装，在不同阶段可复用，同一队不能占两槽；相同羁绊组跨两关只发一次门槛奖励；过期茶壶不进入下一场。两队低收益差且切换频繁时，减少换队方案必须通过原硬条件复核。
+
+### P3.03 逐池攒石台账与羁绊联动
+
+**落点**：`packages/quartz/lib/src/{calendar,ledger,banner_plan,bond_link}.dart`、`app/lib/features/quartz/`。阅读 [SaintQuartzPlan.solve][sq-solve]、[计划扣石字段][sq-pending] 与[卡池日期来源][sq-jp]。不能直接套用日服日期，也不要照抄上游合并苹果的折算。
+
+1. `Inventory` 分开保存免费石、付费石、呼符及可兑换资源。区服时间由独立日历提供；存 UTC，展示和切日按服务器规则，不读电脑时区作为游戏时区。国服采用已确认时间优先，日服时间推导仅进预测列；日服只排已知、常规或手工计划。未来视卡池可显示，不代表 P2 可以引入无掉落统计的活动。
+2. 生成 `LedgerEntry(sourceKey, availableAt, currency, quantity, evidence, status, accountKey, scenarioId)`。从最新快照之后开始逐日展开登录、累计登录、周常、商店、活动、任务、羁绊等奖励，各规则按区服、时间、是否已领及所需条件判断。区分已到账、已确认日程、条件达成、个人假设；各层用开关汇总，现有余额只来自快照。重复来源按唯一键归并。
+3. 奖励键如 `bond/<groupId>/<rank>`；用于卡池的条件收入必须有到达该等级的可靠时间上界。段横跨开池时刻且无法确认先后时只列潜力，不预先给该池。计划无具体完成时刻时使用所在时段结束作为保守边界；无边界时不计入某池预算。换快照后重建预测，实际等级过线的旧奖励作废。
+4. 按计划消费时间、用户排序、稳定 ID 排序。同日多个池、跨日活动、同秒未知先后的收支都要测试。逐币种显示期初、新增、计划支出、可执行支出、缺口、期末；池间结余滚动。做不到的支出作为缺口，不借用下一池收入，不静默把免费石当付费石。
+5. 反向调用 P4：选择卡池与目标短缺量，传入截止该池消费前的**规划窗口**、现有选择与资源预算，请求羁绊石优先候选。不是增加素材截止日期。只有用户采纳后才替换原计划；不要把本次候选收入又作为新一轮起始余额。
+
+**验收**：合成初始免费石 100、呼符 2，A 池前可达条件收入 3，A 预算 60 石和 1 符；B 池前再到账 10 石，B 预算 60 石。含条件方案 A 结余 43 石和 1 符，B 可用 53 石、短缺 7；关闭条件收入后短缺 10。若新快照 A 池前是 103 石且已跨门槛，则不得再加 3 石。
+
+### P3.04 抽卡模拟与多池预算
+
+**落点**：`packages/quartz/lib/src/summon/`、`app/lib/features/summon/`。参考 [summonWithGuarantee / randomSummon][summon] 和 [GachaProbData][gacha-pool]。这些是行为参考，不是所有服务器、卡池和年代共用的完整规则。
+
+1. `PoolRule` 含区服、池 ID、规则版本、有效期、卡表与权重、单次/整组支付、额外次数、保底规则与计数器范围、数据来源。目录未覆盖的机制须明确标为待补，禁止默用其他卡池。检查权重非负、总量和条件子池非空；按版本测试边界与取整。
+2. `Scenario` 克隆 P3.03 预算，设置顺序、目标卡及数量、抽数/石/符限额、停抽条件和余额转入下一池策略。每个购买动作作为原子单位：先检查余额 → 扣对应币种 → 生成完整批次与保底结果 → 更新计数 → 判断停抽。整批中途达到目标不退部分费用，不能把模拟结果写成真实抽卡历史。
+3. 将随机源注入每个抽样和洗牌步骤，不能只替换一次初始化。单次回放保存种子、算法版本、池表版本、计划和消费流水；多次试验按样本独立重建状态，汇总目标成功率、消费分布与到达下一池时的余额分位数。模拟频率与官方公布的单抽概率分别标注。
+4. 从攒石页打开模拟，默认带入所选情景；采用模拟支出时只建立新预算修订。取消、重跑、切换账号不修改主账本。
+
+**验收**：使用 100% 命中和 0% 命中的合成池验证支付与停抽；再测整批首抽命中、单次不足、保证触发前后、池间不共享计数及相同种子回放。通过后接 P4，先用可枚举的小样本验证预算没有重复计算。
+
+## P5｜Laplace 最低伤害与可编辑战斗时间线
+
+### P5.01 Laplace 运行边界
+
+**落点**：`adapters/chaldea_battle/`、`packages/battle/lib/src/{scenario,ports,session}.dart`。输入为用户已选阵容和固定资料版本，不让求解器现场配队。
+
+1. 从 P0 的最小可运行战斗开始，先打通一个真实类型的固定样本，不要先搬整套页面。阅读 [上游回放入口][replay]、[运行时输出][share-out]、[技能加载][skill-load]。把全局数据、头像/提示、网络回退、交互选择分别包进目录端口和决策端口，优先复用现有 delegate。保留同版本可执行对照样例。
+2. `BattleScenario` 记录区服、questId、phase、enemyHash、数据版本、阵容修订、活动与场地效果、职阶/养成及额外技能状态、御主礼装、助战、技能强化/宝具选择。和上游存在差异的区服技能要按数据版本选用。不能照抄回放页中固定日服的调用。缺敌人版本或关键效果时明确定位缺失项，不在离线测试里隐式请求网络。
+3. 每个模拟标签创建独立 `BattleSession`，输入深拷贝；战斗中变动的 HP、NP、冷却和队列不能写回玩家快照。不便立即移除全局状态时，启用单执行队列并隔离会话载入/卸载，用两个标签交错重放证明不存在串状态。
+4. 为 `BattleRuntime.getShareData` 保留转换入口，生产端显式验证动作和结果；不要靠 Dart 的调试断言证明胜利。模拟失败仍可保存草稿，但不标为已验证。
+
+**验收**：同一阵容、关卡、选项、动作在上游固定版与新宿主中逐动作比较 HP、NP、目标、胜负和换人后位置，不仅比较最终总伤害；已缓存关卡断网回放不发请求。将差异精确到首个不同动作。
+
+### P5.02 最低乱数与逐回合验证
+
+**落点**：`packages/battle/lib/src/{minimum_damage,replay,trace}.dart`、`adapters/chaldea_battle/`。
+
+1. 独立伤害页对照 [TdDmgSolver][td]。全战斗运行/回放均使用 [attackRateRandomMin][min] 常量。不能只设初始化值：上游 [逐动作回放][per-action] 会把记录里的随机值写回；导入后保留原记录，在执行副本中对每个动作覆盖该字段或在适配器逐步赋值。
+2. [回放 delegate][delegate] 还可能从 `damageSelections` 注入指定伤害。最低乱数模式应使用按当前参数计算得到的伤害，不采用导入的手填总伤害。保留其他有效的分歧选择，如强化分支、宝具颜色、换人顺序；缺选择时暂停并让用户补选。不能把原本不确定的出卡、暴击或技能成功率包装成最低伤害必过。
+3. 不另写近似伤害公式。直接复用 [战斗伤害结算][damage]，逐击执行，保留伤害修正、过量击杀、NP 回收、敌方剩余 HP、星星与次回合状态。只展示最低乱数主结果，不做批量随机战斗。依赖用户指定手牌的结论保留前提。
+4. 保存 `TraceStep(actionId, wave, turn, actor, targets, before, after, damageByTarget, npDelta, decisionIds)`。截图/文本输出之外必须提供机器可读的测试比较。条件脚本只模拟用户明确选择的路径，分支未覆盖不可显示整套已验证。
+
+**验收**：导入故意带高乱数和自定义伤害的分享，执行副本逐动作均按最低值，原文不变；比较独立伤害页与完整战斗相同前置状态下第一击；覆盖单体选敌、全体宝具、击杀边界、NP 回收不足、强制换人、缺选项和多回合。禁止在 UI 额外减一次伤害系数。
+
+### P5.03 共用时间线与编辑器
+
+**落点**：`packages/battle/lib/src/timeline/`、`app/lib/features/battle/`。将计划、共享回放和脚本都挂到稳定的时间线修订上，不维护三份彼此失联的操作。
+
+1. `Timeline(revision, scenarioRef, waves[])` → `Wave(phase, enemySlots, turns[])` → `Turn(id, orderedActions, orderedAttacks, strategies, branches)`。动作至少包含稳定的 actionId、来源、操作者、技能索引、己方目标/敌方站位、条件和分歧参数；攻击按顺序保存 NP 或普通卡、卡色、实体卡序号、纹章与暴击要求。未知扩展另存原树和路径。
+2. 区分从者身份与当前站位。时间线内部统一零基索引；显示和 BB 各字段只在边界转换。换人要同时更新「当前前排索引 → 实例」和后备映射，影响后续技能与攻击；delegate 的后备索引不是全队索引。修改前一动作时重算之后的状态，禁止用陈旧目标。
+3. 编辑器支持插入、重排、复制、撤销/重做、回到指定回合、修改分歧和复跑。缓存按区服、资料、编队和动作摘要命中。模板引用固定修订；修改模板或影响战斗的礼装时，旧回放保留并提示重验，另存为新版本。仅修改无关后排时也要先比较受影响字段。
+4. 保存「仅阵容」「包含动作」「已验证路径」三种能力状态。只有阵容或伤害计算结果可进入编辑器，不得凭伤害数逆推脚本。逐动作完整性检查和 BB 格式检查分开。
+
+**验收**：改动第 1 回合换人后，后续技能必须定位到换入实例；撤销后所有动作与输出恢复。两份标签同时编辑同模板会产生独立修订。每个回合可反查导出字段及触发快照。
+
+## P6｜外部配队、脚本互操作与只导出
+
+### P6.01 外部配队检索与导入
+
+**落点**：`adapters/chaldea_share/`、`packages/battle/lib/src/teams/`、`app/lib/features/teams/`。
+
+1. 先做本地 JSON、分享文本和长链接，按 [BattleShareData][share-parse] 识别 `data` 参数、G 前缀和旧版 H4s。做受限解压、UTF-8 和结构验证，限深度与动作数量；不跟随任意重定向。保留内容指纹、原始版本、原记录及额外键。注意上游 JSON 的 `team` 对应 Dart `formation`；上游 `toJson` 会重建部分元数据，不能仅靠它保存原件。
+2. 建 `SharedTeamProvider.search / detail / resolve`，先用本地目录和合成响应测分页、缓存、取消、限流与重复项。按 [上游配队检索界面][team-search] 设计在线入口；在确认服务条款、允许的客户端身份与调用范围后接入实际提供方。公共源码不等于第三方公共服务可任意调用。未确认时保留本地检索与长链接；短码和在线检索单列未接入，不能把模拟服务算成线上验证。账号快照不随搜索发送。
+3. 支持按关卡、区服、从者、职阶、礼装、助战、御主礼装、换人、宝具等级、技能、回合、补刀和行动条件筛选。差异列显示「原配 / 我的账号」；不要据此自动替换从者、调整技能、重算出一个替代队或禁止收藏。导入后先保存原方案，再复制到本地可编辑模板。
+4. 短链接解析、共享来源的缺数据、服务不可用、过期构建、缺少动作等分别处理。团队检索与共享是读取需求，不默认上传任何本地记录。
+
+**验收**：同一队伍的 JSON、长链接和旧格式恢复相同动作；空动作只得阵容；未知版本保留原文，不能自动转为已兼容；编辑个人副本原件哈希不变；线上失败时本地队伍仍可搜索。
+
+### P6.02 BB 脚本基础转换
+
+**落点**：`adapters/chaldea2bb/`、`packages/script/lib/src/{context,converter,audit}.dart`。先跑合成表，再接用户手选的本地兼容数据。BBChannel 不是本项目的开源依赖，不打包其程序、真实表或脚本。
+
+1. [createContext][bb-context] 需要 Chaldea 的 `baseFunctions/baseSkills/baseTds/mysticCodes` 和适用区服的 `servantInfo/masterInfo/mcNames`。从者按 SN、技能效果按 ID、御主礼装按明确映射验证；找不到时定位到具体角色/技能/礼装。适配表只读、按本地版本缓存，不从一个区服推断另一服。服务区务必显式设置；上游生成对象中存在默认 CH。
+2. 把 P5 时间线转换到 [convertTeam][bb-convert] 可读的 `team, actions, delegate, quest, appBuild`，其中参数整体是角色与行动记录，不是单独的 formation。示巴自建记录保留本项目版本和独立兼容标识，不能伪造 Chaldea 构建号以绕过版本复核。对原始回放分配每面回合数；其和必须匹配实际攻击回合。用 [roundsFromWaveTurns][bb-rounds] 校验，不使用有丢回合风险的模糊默认分组。
+
+```js
+const ctx = createContext(mappingData);
+const out = convertTeam(shareData, ctx, {
+  __waveSlots: enemySlotNumbersByWave,  // BB 目标位编号；按真实每面站位提供
+  waveTurns: [2, 1, 1],                // 合成例：3 面共 4 回合
+  server: verifiedServerCode, emitStrategy: true
+});
+// out.json 只是草稿；在本项目继续做逐动作语义校验、扩展字段合并和重读。
+```
+
+3. [写出端][bb-out] 最多处理三面，面序从 1 起、面内回合从 0 起。四回合三面可表示为 2+1+1，四面则不能直接套三面。检查每个 `roundR_turns` 和 `roundR_turnT_{skill,np,strategy,condition}`，识别出卡顺序与技能目标。助战 `assistIdx`、实体卡、技能与敌方编号不能套同一偏移量。
+4. 保存 `ExportAudit(actionId, targetPaths, expected, actual, issueCode)`。上游 warnings 只是线索；本地必须独立核对未知动作、空攻击、回合遗漏、未映射目标、版本差异、技能选项与特殊动作。能证明无数据丢失才进入正式导出。缺失项定位到时间线动作，允许修正后重试或保存内部草稿。
+
+**必须重建的合成金标**：四个角色 ID 101–104，3 号位助战，御主礼装映射 7，标准三面站位。第一面 1 号位技能指定己方 3 号，第二面 2 号位第 2 技能、单体宝具指定敌 3，第三面 2↔4 换人后由当前 2 号位第 1 技能指定己方 1，并按 3→2 顺序释放宝具。
+
+| 断言 | 期望 |
+|---|---|
+| 三面宝具及回合数 | `[[1],[2],[3,2]]`，每面 1 回合 |
+| 三面技能列表 | `[[1,3]]`、`[5,[13,3]]`、`[[12,2,4],[4,1]]` |
+| 映射 | `master_equip=7`，`assistIdx=2` |
+| 空动作 / 未知动作 / 高于已验证构建 | 分别为拒绝空打法、必须补齐动作、进入兼容性复核 |
+| 三面四回合未分面 / 指定 2+1+1 | 前者阻止丢失；后者 4 个攻击回合全数保留 |
+
+### P6.03 高级策略、模板与无损往返
+
+**落点**：`packages/script/lib/src/{document,strategies,conditions,templates,roundtrip}/`、`app/lib/features/script/`。跟踪每个兼容档版本的输入、输出与映射能力。先按已观察的 3.87 文件格式建立测试基线，其他版本和 JP 映射须独立验证。
+
+1. 为导入的 BB JSON 保留原始字节、解析树、字段存在性、已知字段视图和变更路径。未编辑直接原样另存；已编辑只更新目标路径，保留未识别对象、数组顺序、缺键、显式 null、false 与 0 的区别。数组重排时扩展字段跟随稳定节点 ID，不按旧序号错贴；无法定位的扩展要求解决冲突。拒绝含歧义重复键的编辑，禁止从 JSON 实例化代码。
+2. 在每一面、每一回合支持有序技能、己/敌目标、御主礼装、换人、多选与特殊技能参数；攻击区支持指定宝具次序、宝具后的指定指令卡、多个优先序列、条件分支、禁忌策略、兜底、暴击星条件、特殊标签和补回合。高级条件用结构化节点，不解析可执行表达式。分支动作必须可定位到回放或标为独立的脚本编辑项，不虚构 Laplace 动作。
+3. [上游策略生成][bb-strategy] 能处理普通宝具、指令卡和默认槽，但其默认结构会重设部分高级字段。导入不得先解构再把全量策略交给简化生成器。参考例：第一张 1 号位宝具，第二张 2 号位 Arts，第三张 3 号位 Buster；第二、三张需来自不同从者：
+
+```json
+{
+  "card1":{"type":0,"cards":[1],"criticalStar":0,"more_or_less":true},
+  "card2":{"type":1,"cards":["2A"],"criticalStar":0,"more_or_less":true},
+  "card3":{"type":1,"cards":["3B"],"criticalStar":0,"more_or_less":true},
+  "breakpoint":[false,true],
+  "colorFirst":true
+}
+```
+
+这是单条策略片段，不是可单独运行的脚本。对应回合另有 `_np:[1]`，`_strategy` 是有序策略数组。两者共同描述动作，不可合成两次宝具。每个 breakpoint 对应一对相邻卡位的不同从者要求；用同位置的两个卡色做反例。历史只读样本对比曾出现 23 条中 2 条断点被默认值覆盖；据此建立**合成**回归，禁止把真实脚本上传到仓库。
+4. 普通卡的选择优先级与具体实体卡分开；[纹章标签转换][bb-convert] 使用卡序号关联 `specialKeys` 索引，引用存在时保留原表顺序。手动编辑索引需更新所有引用并对越界报错。细化策略可使用 [checkFineConfig][bb-check] 校验相互覆盖，但未知高级字段要经过保留通道。测试 `colorFirst=false`、非零星数、方向反转、同色不同实体、多个策略、特殊技能未选分支、换人后重复技能、额外回合、未知嵌套键。
+5. 将整套脚本、分面、单回合和指令卡策略保存为带版本的模板。应用模板前显示差异并重新绑定角色/目标。跨队复用后需重验，不回写原模板。仅脚本存在而没有回放时，可做脚本编辑和原格式往返，但不声称反推出完整战斗。
+
+**验收**：未编辑文件按字节相等；修改第 2 面单个目标，只允许对应字段及明确重新映射的引用发生语义变化。上述策略往返至少两次后 `breakpoint=[false,true]`，标记、条件、回合和先后顺序无丢失。
+
+### P6.04 导出、复核与版本认证
+
+**落点**：`packages/script/lib/src/{compatibility,export}.dart`、`app/lib/features/script/export/`、`tests/fixtures/bb/`。
+
+1. 预览按面/回合并列「源动作、目标动作、差异」，区分原有脚本的未知原样字段与新转换时确实遗漏的语义。上游版本号通过检查不是运行兼容证明。导出前强制验证技能和宝具顺序、目标、条件路径、卡片策略、辅助映射、每面回合数、特殊键索引及数值范围。
+2. 编辑后导出遵循「用户点导出 → 选择新文件 → 写临时文件 → 重读并语义复核 → 成功后落盘」。失败时保留原文件，不能自动覆盖已有脚本。输出只含 BB 所需或原脚本保留的字段；若原始未知字段中含本地隐私信息，区分用户私有原样另存与对外分享，导出前标示待核对字段，不静默删改。调试记录与版本信息存本地旁表。
+3. 联合计划可以引用 `templateRevision → timelineRevision → scriptRevision` 并打开预览，**只提供手动文件导出**。不监听外部执行、写入 BB 运行目录、启动程序、导入到 BB、自动换队或执行战斗；所有外部操作由用户完成。
+4. 每个区服和版本维护兼容记录：合成解析通过、无损往返通过、用户实际导入确认、真实运行反馈四项分开。开发模型验证到哪项就写哪项；用户尚未操作时，不伪造结果，也不代为执行。回传到公开仓库的只应是匿名版本号、测试编号与结论。
+
+**验收**：取消保存后无新文件；磁盘写入失败不损坏旧文件；导出后重读的动作覆盖率为 100%；无新增进程、无向 BB 程序目录写入。与 P7 交接时交付已知限制、数据版本、跨区服样例清单和未做实机确认的列表。
+
+## 上游升级时最容易漏掉的五条测试
+
+| 触发变化 | 必回归的行为 | 失败时停在哪一层 |
+|---|---|---|
+| 快照字段变化 | 零值与缺失、同种多实例、重复同步、真实羁绊上限 | 拒绝切换到错误快照，保留旧事实 |
+| 活动数据包变化 | 手选范围、无统计排除、堆数/件数、箱数上限、返还顺序 | 数据暂存区，不污染旧计划 |
+| 羁绊引擎升级 | 绝无假喂梦火、跨段奖励不重复、礼装实例数量 | 禁用新适配版本，不改用户输入 |
+| Laplace 记录变化 | 逐动作最低乱数、伤害覆盖、换人后目标和分歧队列 | 停在首个差异动作，保留可编辑副本 |
+| BB JSON 变化 | 2+1+1、宝具后选卡、断点、索引与未知字段往返 | 保留原件及内部草稿，不标记转换成功 |
+
+[capture-output]: https://github.com/Ankler-wood/fgocapture/blob/a95bdce8bebcde3c59d64a0e091eee70edf0f123/README.md#L136-L166
+[capture-cli]: https://github.com/Ankler-wood/fgocapture/blob/a95bdce8bebcde3c59d64a0e091eee70edf0f123/README.md#L41-L65
+[bond-read]: https://github.com/Gulzar2000/fgo-bond-planner/blob/7be84bf5977e43b0c9098f4ea8078c4a6f413e87/engine.js#L79-L166
+[bond-plan]: https://github.com/Gulzar2000/fgo-bond-planner/blob/7be84bf5977e43b0c9098f4ea8078c4a6f413e87/engine.js#L2789-L2868
+[bond-prep]: https://github.com/Gulzar2000/fgo-bond-planner/blob/7be84bf5977e43b0c9098f4ea8078c4a6f413e87/engine.js#L277-L443
+[mst]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/models/gamedata/mst_tables.dart#L456-L806
+[stock-import]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/import_data/import_https_page.dart#L887-L998
+[login]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/models/gamedata/mst_tables.dart#L1091-L1109
+[report]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/import_data/import_https_page.dart#L718-L800
+[gacha-entity]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/models/gamedata/mst_tables.dart#L1711-L1733
+[chaldea-data]: https://github.com/chaldea-center/chaldea-data/tree/8b846ba9f4c8acd88dbf6495b9209c57a5973fee/dist
+[item-center]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/tools/item_center.dart#L130-L231
+[free-input]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/free_quest_calc/input_tab.dart#L232-L254
+[lp-input]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/tools/glpk_solver.dart#L157-L171
+[event-select]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/event/tabs/limit_event_tab.dart#L55-L122
+[event-drops]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/item/tabs/obtain_event_free.dart#L25-L43
+[event-formula]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/free_quest_calc/event_input.dart#L349-L365
+[event-rewards]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/tools/item_center.dart#L265-L325
+[sq-solve]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/models/userdata/sq_plan.dart#L65-L129
+[sq-pending]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/models/userdata/sq_plan.dart#L20
+[sq-jp]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/models/userdata/sq_plan.dart#L215-L234
+[summon]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/summon/summon_simulator_page.dart#L612-L713
+[gacha-pool]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/summon/gacha/gacha_parser.dart#L57-L152
+[replay]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/battle/utils.dart#L14-L67
+[share-out]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/battle/models/battle.dart#L52-L63
+[skill-load]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/battle/models/battle.dart#L825-L844
+[td]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/battle/td_damage/model.dart#L47-L66
+[min]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/battle/models/user.dart#L589-L607
+[per-action]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/battle/battle_simulation.dart#L113-L136
+[delegate]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/battle/interactions/_delegate.dart#L44-L114
+[damage]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/battle/functions/damage.dart#L405-L454
+[share-parse]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/models/userdata/battle.dart#L161-L258
+[team-search]: https://github.com/chaldea-center/chaldea/blob/980ee5c7664f8707dce58c3dc35e417f298eb74d/lib/app/modules/battle/teams/teams_query_page.dart#L23-L106
+[bb-context]: https://github.com/NOBU1999/chaldea2bb/blob/adf46057c70ab4410991b45a135e602aa33c527f/app/resources/js/convert.js#L64-L116
+[bb-rounds]: https://github.com/NOBU1999/chaldea2bb/blob/adf46057c70ab4410991b45a135e602aa33c527f/app/resources/js/convert.js#L328-L374
+[bb-convert]: https://github.com/NOBU1999/chaldea2bb/blob/adf46057c70ab4410991b45a135e602aa33c527f/app/resources/js/convert.js#L431-L458
+[bb-out]: https://github.com/NOBU1999/chaldea2bb/blob/adf46057c70ab4410991b45a135e602aa33c527f/app/resources/js/convert.js#L747-L794
+[bb-strategy]: https://github.com/NOBU1999/chaldea2bb/blob/adf46057c70ab4410991b45a135e602aa33c527f/app/resources/js/convert.js#L695-L711
+[bb-check]: https://github.com/NOBU1999/chaldea2bb/blob/adf46057c70ab4410991b45a135e602aa33c527f/app/resources/js/convert.js#L188-L242
