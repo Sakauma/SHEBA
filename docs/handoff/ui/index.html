@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>示巴 · 联合规划</title>
+<style>
+*{box-sizing:border-box}
+:root{
+ color-scheme:light;--bg:#f6f8fa;--rail:#edf1f5;--paper:#fff;--field:#f0f3f6;--ink:#182c3d;--dim:#516578;--edge:#dce4ea;--border:#b9c8d3;
+ --focus:#006e85;--teal:#00796f;--line:#078d82;--soft:#dcf3ee;--gold:#97581f;--violet:#6956ae;--blue:#3566aa;
+ --plotBg:#f1f9f7;--shade:0 1px 2px #193b5805;--r:13px;--pad:clamp(20px,2.4vw,44px)
+}
+html[data-theme=dark]{
+ color-scheme:dark;--bg:#10181f;--rail:#0c141b;--paper:#17242e;--field:#1f303e;--ink:#e0edf6;--dim:#a2b9cc;--edge:#2a3c4b;--border:#425d73;--focus:#7ed5ff;--teal:#68dfce;--line:#4acdbb;--soft:#143e3d;--gold:#ffbc7a;--violet:#c0acfc;--blue:#8cbcff;--plotBg:#152e33;--shade:none
+}
+html,body{height:100%;margin:0}
+body{font:14px/1.5 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit;accent-color:var(--teal);font-variant-numeric:inherit}button,select,input[type=range],input[type=checkbox],label:has(input[type=checkbox]){cursor:pointer}
+button{background:none;border:0;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;gap:7px;min-height:34px;padding:5px 11px;white-space:nowrap}
+button:hover{background:var(--field)}button:active{transform:translateY(.5px)}button:disabled{opacity:.47;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+h1,h2,h3,h4,p,figure{margin:0}h1{font-size:27px;line-height:1.34;font-weight:650;letter-spacing:.025em}h2{font-size:16px;line-height:1.4;font-weight:650}h3{font-size:14px;font-weight:600}
+svg{display:block}svg.ico{width:18px;height:18px;flex-shrink:0;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.small{font-size:13px;color:var(--dim)}.muted{color:var(--dim)}.strong{font-weight:600}.num{font-family:"Segoe UI Variable","Segoe UI",Arial,sans-serif;font-weight:600;font-feature-settings:"tnum"}
+.flex,.split{display:flex;align-items:center;gap:10px}.split{justify-content:space-between}.grow{flex:1;min-width:0}.gap4{gap:4px}.gap16{gap:16px}
+.primary{background:#006f68;color:white;box-shadow:0 1px 2px #11302416;min-height:38px;padding:6px 16px;font-weight:600}
+.primary:hover{background:#065c58}html[data-theme=dark] .primary{background:#70dfce;color:#103631}html[data-theme=dark] .primary:hover{background:#98e9dc}
+.outline,input[type=number],select{border:1px solid var(--border);background:var(--paper);border-radius:7px;min-height:36px;padding:6px 10px}
+.iconBtn{width:34px;height:34px;padding:0;color:var(--dim)}.link{color:var(--teal);font-weight:600;padding:4px 6px}
+#app{display:grid;grid-template-columns:202px minmax(0,1fr);height:100%}
+aside{background:var(--rail);display:flex;flex-direction:column;border-right:1px solid var(--edge);min-height:0;overflow:auto;padding:0 14px;scrollbar-width:thin}
+.brand{padding:23px 6px 25px;display:flex;align-items:center;gap:10px;color:var(--ink)}
+.brand svg{color:var(--teal);width:40px;height:40px;flex-shrink:0}
+.brand b{font-size:19px;letter-spacing:.1em;line-height:1}.brand span{display:block;font-size:11px;letter-spacing:.3em;color:var(--teal);margin-top:3px;font-weight:650}
+.railHead{font-size:12px;letter-spacing:.09em;color:var(--dim);margin:12px 11px 8px;font-weight:600}
+nav{display:grid;gap:4px}nav button{font-weight:500;justify-content:start;gap:12px;min-height:40px;color:var(--dim)}
+nav button:hover,aside label:hover,.tabBtn:hover{background:var(--paper)}
+nav button[aria-current=page]{color:var(--teal);background:var(--paper);box-shadow:0 1px 3px #1323330d;font-weight:650}
+.hr{height:1px;background:var(--edge);margin:16px 10px 12px}
+#events label{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:7px;min-height:40px}
+input[type=checkbox]{width:16px;height:16px;margin:0;flex-shrink:0}
+.foot{margin-top:auto;padding:16px 7px 22px}.avatar{width:34px;height:34px;background:var(--ink);color:var(--paper);border-radius:11px;display:grid;place-items:center;font-weight:650}
+.main{min-width:0;min-height:0;display:flex;flex-direction:column}
+.tabbar{display:flex;align-items:flex-end;background:var(--rail);border-bottom:1px solid var(--edge);padding:8px 16px 0 12px;gap:8px}
+#tabs{overflow:auto;scrollbar-width:thin;display:flex;align-items:flex-end;gap:3px;min-width:0}
+.tab{flex-shrink:0;display:flex;align-items:center;gap:4px;border:1px solid transparent;border-bottom:none;padding:0 5px;border-radius:9px 9px 0 0;color:var(--dim)}
+.tab.active{background:var(--bg);border-color:var(--edge);color:var(--ink)}
+.tabBtn{min-height:39px;padding:5px 14px 5px 7px;font-size:13px}.tabBtn .ico{width:16px;height:16px}.active .tabBtn .ico{color:var(--teal)}
+.tab .iconBtn{width:26px;min-height:26px;height:26px}.tab .iconBtn svg{width:14px;height:14px}
+.tabbar>.iconBtn{margin-bottom:3px;flex-shrink:0}.tabbar>.grow{min-width:0}
+#view{min-height:0;overflow:auto;scrollbar-width:thin;flex:1}
+.workspace{max-width:1640px;padding:26px var(--pad) 30px;margin:auto}
+.heading{margin-bottom:22px;gap:15px;flex-wrap:wrap}.heading .small{margin-top:6px}
+#rangeBtn{display:none}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(274px,23vw,348px);gap:18px;align-items:start}
+.stack{display:grid;gap:18px;min-width:0}
+.panel{background:var(--paper);border-radius:var(--r);border:1px solid var(--edge);box-shadow:var(--shade);min-width:0}
+.inset{padding:20px 22px}.segment{padding:3px;background:var(--field);border-radius:9px;display:inline-flex;gap:2px}
+.segment button{padding:3px 13px;min-height:28px;font-size:13px;color:var(--dim)}
+.segment button[aria-pressed=true]{font-weight:600;color:var(--ink);background:var(--paper);box-shadow:0 1px 4px #1d4a6019}
+.key{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:13px 0 1px;line-height:1.3}
+.key strong{font-size:34px;letter-spacing:-.025em;font-weight:650}.key span{font-size:13px;color:var(--dim)}
+#plot{width:100%;height:clamp(190px,25vh,298px);color:var(--dim);cursor:crosshair;touch-action:pan-y}
+#plot text{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;font-size:12px;font-variant-numeric:tabular-nums;fill:currentColor}
+.chartFoot{padding-top:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;color:var(--dim);font-size:13px}
+table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}th,td{padding:14px 12px;border-bottom:1px solid var(--edge);line-height:1.5}
+th:first-child,td:first-child{padding-left:22px}th:last-child,td:last-child{padding-right:22px}
+th{font-size:13px;font-weight:500;color:var(--dim);background:var(--bg);padding-block:9px}tbody tr:last-child td{border:0}
+tr:hover td{background:var(--plotBg)}[data-align=end],.right{text-align:right}
+.sheet{border-radius:0 0 var(--r) var(--r);overflow-x:auto;scrollbar-width:thin}
+.sheetTitle{padding:14px 22px 12px}.emblem{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;color:var(--blue);background:color-mix(in srgb,currentColor 11%,transparent);border-radius:9px}
+.emblem.b{color:var(--violet)}.tableTotal{margin:0 6px 0 auto;font-size:13px;color:var(--dim)}.empty{padding:28px 20px;text-align:center;color:var(--dim)}
+.settings label,.settings select{display:block}.settings select{width:100%;margin:9px 0 18px;font-size:14px}
+.budget{margin:13px 0 8px}.budget strong{font-size:29px;font-weight:650}.budget .small{font-size:14px}
+.budget .outline{min-height:30px;height:30px;width:30px;padding:0}
+input[type=range]{width:100%;margin:0;display:block;height:24px}
+.rulings{margin-top:2px}
+.totals{display:grid;gap:9px;border-top:1px solid var(--edge);margin-top:17px;padding-top:15px;font-size:13px}
+.totals .num{font-size:14px}
+.materials{display:grid;gap:18px;margin-top:16px}.materials .split{gap:4px}
+.track{height:6px;border-radius:10px;background:var(--field);overflow:hidden;margin-top:8px}.track i{height:100%;display:block;border-radius:inherit;background:currentColor}
+.dot{width:9px;height:9px;display:inline-block;transform:rotate(45deg);border-radius:2px;background:currentColor;margin-inline:1px}
+dialog{background:var(--paper);color:var(--ink);width:min(610px,94vw);border:1px solid var(--edge);border-radius:16px;box-shadow:0 25px 98px #071a3038;padding:0;max-height:90dvh}
+dialog::backdrop{background:#10223b55;backdrop-filter:blur(2px)}dialog h2{font-size:19px}
+#dialogBody{padding:0 22px 22px}#dialogBody label{display:flex;align-items:center;padding:13px 0;gap:12px;border-bottom:1px solid var(--edge)}
+#dialogBody input[type=number]{width:100px;text-align:right}
+#dialogBody footer{margin-top:20px}.choice{margin-top:6px;font-size:13px}
+#dialogBody td,#dialogBody th{padding:12px 9px}
+#dialogBody .selected{background:var(--soft)}#dialogBody .small{margin-bottom:8px}
+.error{color:var(--gold);font-weight:600}
+@media (min-width:1680px){#app{grid-template-columns:224px minmax(0,1fr)}.workspace{padding-top:36px}}
+@media(min-width:931px){
+ .grid{grid-template-rows:auto auto;align-items:stretch}
+ .grid>.stack{display:contents}
+ .grid>.stack>.sheet,.grid>.stack>.panel:nth-child(2){grid-column:1;grid-row:2;align-self:start}
+ .grid>.controls>.panel:nth-child(2){grid-column:2;grid-row:2;align-self:start}
+ .grid>.stack:first-child>.inset{display:flex;flex-direction:column;justify-content:space-between}
+}
+@media(min-width:931px) and (max-height:840px){
+ .inset{padding-block:15px}.heading{margin-bottom:15px}.workspace{padding-top:18px}
+ .sheetTitle{padding-block:9px}td{padding-block:9px}.settings select{margin-bottom:10px}.budget{margin-block:7px}
+ .totals{padding-top:11px;margin-top:11px;gap:6px}.key{margin-top:9px}.grid{row-gap:14px}
+}
+@media(max-width:1279px){
+ #app{grid-template-columns:68px minmax(0,1fr)}aside{padding-inline:8px}.brand{justify-content:center}.brand div,.railHead,nav span,.foot div:last-child,#events,.hr{display:none}
+ nav button{justify-content:center}.foot{padding-inline:0;justify-content:center}#rangeBtn{display:inline-flex}
+}
+@media(max-width:1080px){
+ .inset{padding:16px 17px}.stack,.grid{gap:13px}.grid{grid-template-columns:minmax(0,1fr) 248px}
+ th,td{padding:12px 8px}td:first-child,th:first-child{padding-left:15px}td:last-child,th:last-child{padding-right:15px}
+ .heading{margin-bottom:16px}.workspace{padding-top:18px}.sheetTitle{padding-inline:16px}
+}
+@media(max-width:930px){
+ .grid{grid-template-columns:1fr}.grid>.controls{grid-row:1;grid-template-columns:1fr 1fr}.panel.inset{padding:14px}
+ .controls .settings select{margin-bottom:9px}.budget{margin-block:5px}.totals{margin-top:10px;padding-top:9px;gap:5px}
+ .key strong{font-size:28px}.workspace{padding:18px 14px}.heading{gap:8px}h1{font-size:22px}
+}
+@media(max-width:650px){
+ #app{grid-template-columns:1fr}aside{display:none}.grid>.controls{grid-template-columns:1fr}.heading{align-items:start;flex-direction:column}
+ .tabbar{padding-inline:6px}.sheetTitle{flex-wrap:wrap}.tableTotal{display:none}
+ .key{margin-top:10px}.segment button{padding-inline:7px}.key span{font-size:12px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+<aside>
+ <div class="brand">
+  <svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1">
+   <path d="M2 24C13 9 34 9 46 24C34 39 13 39 2 24Z"/>
+   <ellipse cx="24" cy="24" rx="12" ry="19" transform="rotate(33 24 24)"/>
+   <path d="m24 12 2.7 9.3L35 24l-8.3 2.7L24 36l-2.7-9.3L13 24l8.3-2.7z" stroke="none" fill="currentColor"/>
+  </svg>
+  <div><b>示巴</b><span>SHEBA</span></div>
+ </div>
+ <div class="railHead">工作区</div>
+ <nav id="nav" aria-label="工作区导航"></nav>
+ <div class="hr"></div>
+ <div class="railHead">参与活动</div>
+ <div id="events"></div>
+ <div class="foot flex"><div class="avatar">示</div><div><div class="strong">示例账号</div><div class="small">国服 · 01</div></div></div>
+</aside>
+<div class="main">
+ <div class="tabbar">
+  <div id="tabs" aria-label="已打开的计划"></div>
+  <button class="iconBtn" id="add" title="复制到新标签" aria-label="复制到新标签"></button>
+  <div class="grow"></div>
+  <button class="iconBtn" id="theme" title="切换深浅色" aria-label="切换深浅色"></button>
+ </div>
+ <main id="view">
+ <div class="workspace">
+  <header class="heading split">
+   <div><h1 id="title">年末联合规划</h1><p id="summary" class="small"></p></div>
+   <div class="flex"><button id="rangeBtn" class="outline" data-open="range">参与活动</button>
+    <button class="primary" id="compare" data-open="compare">比较方案</button>
+   </div>
+  </header>
+  <div class="grid">
+   <div class="stack">
+    <section class="panel inset">
+     <div class="split"><h2>投入与收益</h2>
+      <div class="segment" id="metrics" aria-label="曲线指标" role="group">
+       <button data-metric="material" aria-pressed="true">素材满足率</button>
+       <button data-metric="bond" aria-pressed="false">有效羁绊</button>
+      </div>
+     </div>
+     <div class="key" id="key"></div>
+     <figure><svg id="plot" role="img" aria-describedby="plotText"></svg>
+      <figcaption id="plotText" class="chartFoot"></figcaption>
+     </figure>
+    </section>
+    <section class="panel">
+     <div class="sheetTitle flex"><h2>刷本安排</h2><span class="tableTotal" id="total"></span><button class="link" data-open="teams">选择编队</button></div>
+     <div class="sheet">
+      <table aria-label="刷本安排">
+       <thead><tr><th>活动 · 关卡</th><th>编队</th><th class="right">次数</th><th class="right">消耗 AP</th><th class="right">有效羁绊</th></tr></thead>
+       <tbody id="rows"></tbody>
+      </table>
+     </div>
+    </section>
+   </div>
+   <div class="stack controls">
+    <section class="panel inset settings">
+     <label for="mode" class="strong">规划偏好</label>
+     <select id="mode"></select>
+     <div class="split"><label class="strong" for="budget">铜苹果预算</label><span class="small">每枚 10 AP</span></div>
+     <div class="budget split">
+      <div><strong class="num" id="amt"></strong> <span class="small">枚</span></div>
+      <div class="flex gap4"><button class="outline iconBtn" id="minus" aria-label="减 4 枚"></button><button class="outline iconBtn" id="plus" aria-label="加 4 枚"></button></div>
+     </div>
+     <input aria-label="铜苹果预算（枚）" type="range" min="0" max="120" step="4" id="budget">
+     <div class="split rulings small"><span>0</span><span>120</span></div>
+     <div id="totals" class="totals"></div>
+    </section>
+    <section class="panel inset">
+     <div class="split"><h2>素材目标</h2><button class="link" data-open="targets">编辑</button></div>
+     <div id="materials" class="materials"></div>
+    </section>
+   </div>
+  </div>
+ </div>
+ </main>
+</div>
+</div>
+<dialog id="editor" aria-labelledby="dialogTitle">
+ <div class="split inset"><h2 id="dialogTitle"></h2><button class="iconBtn" id="close" aria-label="关闭"></button></div>
+ <div id="dialogBody"></div>
+</dialog>
+<script>
+
+'use strict';
+const $=id=>document.getElementById(id);
+const glyph={
+ home:'M4 13h6v7H4z M4 4h6v5H4z M14 4h6v8h-6z M14 16h6v4h-6z',
+ teams:'M4 18c0-3 2-5 5-5s5 2 5 5v2H4z M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M16 4a3 3 0 0 1 0 6 M16 13q5 0 5 5v2h-3',
+ targets:'M12 2 4 6.5v10L12 22l8-5.5v-10z M4 6.5l8 5 8-5 M12 11.5V22 M8 4l8 5',
+ compare:'M12 3v18 M3 7h5v13H3z M16 4h5v16h-5z',
+ tabs:'M5 3h10l4 4v14H5V3z M14 3v5h5 M8 12h8M8 16h5',
+ plus:'M12 5v14M5 12h14',minus:'M5 12h14',close:'M6 6l12 12M18 6 6 18',
+ moon:'M19.9 14A8.7 8.7 0 0 1 10 4a8.5 8.5 0 1 0 10 10Z',
+ sun:'M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0',
+ winter:'M12 2v20 M3 7l18 10 M3 17 21 7 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-2-1-4 M3 13l4 2-1 4 M21 11l-4-2 1-4 M21 13l-4 2 1 4',
+ raid:'M3 5l4 1 12 12-2 2L5 8z M14 20l6-6 M21 5l-4 1-4 4 M11 15l-4 5-2-2 4-4 M4 14l6 6',
+ check:'M4 12l5 5L20 6'
+};
+const icon=k=>' <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="'+glyph[k]+'"/></svg>';
+const n=x=>x.toLocaleString('zh-CN',{maximumFractionDigits:1});
+const pct=x=>(x*100).toFixed(1)+'%';
+const modes=['节省苹果','素材优先','综合均衡','羁绊优先'];
+const names=['凶骨','龙牙','冬夜奖券'];
+const colors=['blue','violet','gold'];
+const events=['冬夜祭','年末补给战'];
+const teams=[
+ {event:0,stage:'90++',name:'A · 加成',per:[10,2,70],bond:3200},
+ {event:0,stage:'90++',name:'B · 羁绊',per:[10,2,40],bond:4900},
+ {event:1,stage:'90+',name:'C · 周回',per:[2,10,0],bond:6200}
+];
+const base=()=>({title:'年末联合规划',mode:2,metric:'material',budget:72,events:[true,true],teams:[true,true,true],targets:[36,20,1600],scroll:0});
+let list=[base(),{...base(),title:'少吃苹果',mode:0,budget:44}];
+let at=0,serial=1,cacheKey='',curves,plotGeom;
+const state=()=>list[at];
+const available=s=>teams.map((t,i)=>s.teams[i] && s.events[t.event]);
+// 仅此界面样例：两种素材按十分之一件存储；第三项是活动奖券。
+// 800 自然 AP、40 AP/局。枚举三个已批准模板，按 AP 预算分别比较四类样例偏好。
+function solve(s){
+ const ok=available(s), caps=s.targets.map((v,i)=>i===2?v:v*10);
+ const grouped=Array.from({length:51},()=>Array(4).fill(null));
+ const included=caps.filter(v=>v>0).length;
+ const better=(a,b,mode)=>{
+   if(!b)return true;
+   if(mode===3)return a.bond>b.bond || (a.bond===b.bond && a.mean>b.mean);
+   if(mode===2 && a.score!==b.score)return a.score>b.score;
+   if(a.floor!==b.floor)return a.floor>b.floor;
+   if(a.mean!==b.mean)return a.mean>b.mean;
+   if(mode===0 && a.count!==b.count)return a.count<b.count;
+   if(a.bond!==b.bond)return a.bond>b.bond;
+   return a.switches<b.switches;
+ };
+ for(let a=0;a<=(ok[0]?50:0);a++)for(let b=0;b<=(ok[1]?50-a:0);b++)for(let c=0;c<=(ok[2]?50-a-b:0);c++){
+   const runs=[a,b,c],count=a+b+c;
+   const gains=[0,0,0];let bond=0;
+   for(let j=0;j<3;j++){
+     bond+=runs[j]*teams[j].bond;
+     for(let k=0;k<3;k++)gains[k]+=runs[j]*teams[j].per[k];
+   }
+   let floor=1,mean=0;
+   for(let k=0;k<3;k++)if(caps[k]){
+     const v=Math.min(1,gains[k]/caps[k]);floor=Math.min(floor,v);mean+=v;
+   }
+   mean=included?mean/included:1;
+   const score=(floor*.5+mean*.5)*.75+bond/310000*.25;
+   const p={runs,count,gains:gains.map((v,i)=>i===2?v:v/10),bond,floor,mean,score,ap:count*40,apples:Math.max(0,count-20)*4,switches:runs.filter(Boolean).length};
+   for(let i=0;i<4;i++)if(better(p,grouped[count][i],i))grouped[count][i]=p;
+ }
+ const curves=modes.map(()=>[]);
+ for(let j=1;j<=50;j++)for(let i=0;i<4;i++){
+   if(!grouped[j][i]||better(grouped[j-1][i],grouped[j][i],i))grouped[j][i]=grouped[j-1][i];
+   if(j>=20)curves[i].push(grouped[j][i]);
+ }
+ return curves;
+}
+function data(){
+ const s=state(),key=JSON.stringify([s.teams,s.events,s.targets]);
+ if(key!==cacheKey){curves=solve(s);cacheKey=key}
+ return curves;
+}
+function plot(){
+ const s=state(),line=data()[s.mode],selected=s.budget/4,mat=s.metric==='material';
+ const W=Math.max(245,$('plot').clientWidth), H=Math.max(145,$('plot').clientHeight),L=45,R=13,T=16,B=34;
+ const w=W-L-R,h=H-B-T,max=mat?1:Math.max(4,Math.ceil(Math.max(...line.map(p=>p.bond))/40000)*4);
+ const x=i=>L+i/30*w,y=v=>T+h-(v/max)*h;
+ const arr=line.map(p=>mat?p.mean:p.bond/10000),dots=arr.map((v,i)=>[x(i),y(v)]),d=dots.map(pair=>pair.join(',')).join(' ');
+ const [cx,cy]=dots[selected],color='var(--line)';
+ let markup=`<defs><linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".2"/><stop offset="1" stop-color="${color}" stop-opacity=".012"/></linearGradient></defs>`;
+ for(let j=0;j<=4;j++){
+   const v=j*max/4;
+   markup+=`<path d="M${L} ${y(v)}H${L+w}" stroke="var(--edge)" stroke-dasharray="${j?'4 4':'0'}"/><text x="${L-9}" y="${y(v)+4}" text-anchor="end">${mat?v*100:v}${mat?'%':'万'}</text>`;
+ }
+ for(let i=0;i<=30;i+=w<420?10:5)markup+=`<text x="${x(i)}" y="${H-10}" text-anchor="middle">${i*4}</text>`;
+ markup+=`<polygon points="${d} ${L+w},${T+h} ${L},${T+h}" fill="url(#fade)"/>
+ <polyline points="${d}" stroke="${color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+ <path d="M${cx} ${T}V${T+h}" stroke="${color}" stroke-width="1.1" stroke-dasharray="4 4"/>
+ <circle cx="${cx}" cy="${cy}" r="10" fill="${color}" opacity=".17"/><circle cx="${cx}" cy="${cy}" r="5.3" fill="${color}" stroke="var(--paper)" stroke-width="2.5"/>`;
+ $('plot').setAttribute('viewBox',`0 0 ${W} ${H}`);$('plot').innerHTML=markup;
+ plotGeom={L,w};
+ const next=Math.min(30,selected+1),delta=arr[next]-arr[selected];
+ const diff=mat?n(100*delta)+' 个百分点':n(Math.round(delta*1e4))+' 羁绊';
+ $('plotText').innerHTML=`<span>铜苹果预算（枚）</span><span>${selected===30?'已到预算上限':delta===0?'再加 4 枚：本项不变':'再加 4 枚：'+(delta>0?'+':'')+diff}</span>`;
+ $('plot').setAttribute('aria-label',`${mat?'素材满足率':'有效羁绊'}，预算 ${s.budget} 枚，${mat?pct(arr[selected]):n(line[selected].bond)}`);
+}
+function render(){
+ const s=state(),p=data()[s.mode][s.budget/4],ok=available(s);
+ $('mode').value=s.mode;$('budget').value=s.budget;$('amt').textContent=s.budget;
+ $('plus').disabled=s.budget===120;$('minus').disabled=!s.budget;
+ $('title').textContent=s.title;
+ $('summary').textContent=`国服 · ${s.events.filter(Boolean).length} 个活动 · ${ok.filter(Boolean).length} 支候选编队`;
+ $('total').textContent=`${p.count} 次 · ${n(p.ap)} AP`;
+ $('rows').innerHTML=p.runs.map((x,i)=>{
+   const t=teams[i];
+   return x?`<tr><td><div class="flex"><span class="emblem ${t.event?'b':''}">${icon(t.event?'raid':'winter')}</span><div>${events[t.event]}<div class="small">${t.stage}</div></div></div></td><td>${t.name}</td><td class="right num">${x}</td><td class="right">${n(x*40)}</td><td class="right">${n(x*t.bond)}</td></tr>`:'';
+ }).join('')||'<tr><td class="empty" colspan="5">请先选择参与活动与编队</td></tr>';
+ const material=`<strong class="num">${pct(p.mean)}</strong><span>有效羁绊　${n(p.bond)}</span>`;
+ const bond=`<strong class="num">${n(p.bond)}</strong><span>素材满足率　${pct(p.mean)}</span>`;
+ $('key').innerHTML=s.metric==='material'?material:bond;
+ document.querySelectorAll('[data-metric]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.metric===s.metric)));
+ $('materials').innerHTML=names.map((name,i)=>{
+   const goal=s.targets[i],gain=p.gains[i],color=`var(--${colors[i]})`;
+   return `<div><div class="split"><span class="flex"><i class="dot" style="color:${color}"></i>${name}</span><span><b class="num">${n(gain)}</b><span class="small"> / ${n(goal)}</span></span></div><div class="track"><i style="color:${color};width:${Math.min(100,gain/goal*100)}%"></i></div></div>`;
+ }).join('');
+ $('totals').innerHTML=[['可用自然 AP','800'],['实际消耗',p.apples+' 枚'],['预算剩余',(s.budget-p.apples)+' 枚']].map(([k,v])=>`<div class="split"><span class="muted">${k}</span><span class="num">${v}</span></div>`).join('');
+ plot();
+}
+function renderNav(){
+ const s=state();
+ $('tabs').innerHTML=list.map((t,i)=>`<div class="tab ${i===at?'active':''}"><button class="tabBtn" data-tab="${i}" aria-pressed="${i===at}">${icon('tabs')}${t.title}</button>${list.length>1?`<button title="关闭" aria-label="关闭 ${t.title}" class="iconBtn" data-remove="${i}">${icon('close')}</button>`:''}</div>`).join('');
+ $('tabs').querySelector('.active').scrollIntoView({inline:'nearest',block:'nearest'});
+ $('events').innerHTML=events.map((e,i)=>`<label><input type="checkbox" data-ev="${i}" ${s.events[i]?'checked':''}>${e}</label>`).join('');
+ render();$('view').scrollTop=s.scroll;
+}
+
+function setBudget(v){
+ const s=state(),next=Math.max(0,Math.min(120,Math.round(v/4)*4));
+ if(s.budget!==next){s.budget=next;render()}
+}
+function openPanel(k){
+ const e=$('editor'),s=state(),b=$('dialogBody');
+ $('dialogTitle').textContent={compare:'比较方案',targets:'素材目标',teams:'候选编队',range:'参与活动'}[k];
+ if(k==='compare'){
+  const rows=data().map(c=>c[s.budget/4]);
+  b.innerHTML=`<div class="small">同一组目标 · 自然 AP 800 · 铜苹果上限 ${s.budget} 枚</div>
+  <div class="sheet"><table><thead><tr><th>方案</th><th class="right">用量</th><th class="right">素材满足率</th><th class="right">有效羁绊</th><th></th></tr></thead><tbody>${rows.map((p,i)=>`<tr class="${i===s.mode?'selected':''}"><td>${modes[i]}</td><td class="right">${p.apples} 枚</td><td class="right num">${pct(p.mean)}</td><td class="right num">${n(p.bond)}</td><td class="right"><button data-use="${i}" aria-label="采用${modes[i]}" class="${i===s.mode?'link':'outline'}">${i===s.mode?'当前':'采用'}</button></td></tr>`).join('')}</tbody></table></div>`;
+ }else{
+  let fields='';
+  if(k==='targets')fields='<p class="small">本轮新增需求</p>'+names.map((name,i)=>`<label><i class="dot" style="color:var(--${colors[i]})"></i><span class="grow">${name}</span><input required type="number" step="1" name="v${i}" min="1" max="999999" value="${s.targets[i]}"></label>`).join('');
+  if(k==='teams')fields=teams.map((t,i)=>`<label><input type="checkbox" name="v${i}" ${s.teams[i]?'checked':''}><div class="grow">${t.name} · ${events[t.event]} ${t.stage}<div class="muted choice">每次 ${n(t.bond)} 羁绊 · 凶骨 ${t.per[0]/10} · 龙牙 ${t.per[1]/10} · 奖券 ${t.per[2]}</div></div>${s.events[t.event]?'':'<span class="muted">活动未选</span>'}</label>`).join('');
+  if(k==='range')fields=events.map((x,i)=>`<label><input type="checkbox" name="v${i}" ${s.events[i]?'checked':''}>${x}</label>`).join('');
+  b.innerHTML=`<form id="changes">${fields}<footer class="split"><button type="button" class="outline" data-cancel>取消</button><button class="primary">应用</button></footer></form>`;
+  $('changes').onsubmit=ev=>{
+   ev.preventDefault();
+   const name=k==='range'?'events':k,form=ev.currentTarget;
+   s[name]=s[name].map((v,i)=>k==='targets'?form.elements['v'+i].valueAsNumber:form.elements['v'+i].checked);
+   e.close();state().scroll=$('view').scrollTop;renderNav();
+  };
+ }
+ e.showModal();
+}
+function useTheme(dark){document.documentElement.dataset.theme=dark?'dark':'light';$('theme').innerHTML=icon(dark?'sun':'moon')}
+$('nav').innerHTML=[['home','联合规划'],['teams','候选编队'],['targets','素材目标'],['compare','方案比较']].map(([k,v])=>`<button aria-label="${v}" title="${v}" ${k==='home'?'aria-current="page" id="home"':'data-open="'+k+'"'}>${icon(k)}<span>${v}</span></button>`).join('');
+$('mode').innerHTML=modes.map((name,i)=>`<option value="${i}">${name}</option>`).join('');
+$('compare').insertAdjacentHTML('afterbegin',icon('compare'));
+for(const k of ['minus','plus','close','add'])$(k).innerHTML=icon(k==='add'?'plus':k);
+useTheme(matchMedia('(prefers-color-scheme:dark)').matches);
+$('close').onclick=()=>$('editor').close();
+$('home').onclick=()=>{$('view').scrollTop=0};
+$('theme').onclick=()=>useTheme(document.documentElement.dataset.theme!=='dark');
+$('mode').onchange=ev=>{state().mode=Number(ev.target.value);render()};
+$('budget').oninput=ev=>setBudget(Number(ev.target.value));
+$('minus').onclick=()=>setBudget(state().budget-4);
+$('plus').onclick=()=>setBudget(state().budget+4);
+$('events').onchange=ev=>{const b=ev.target;state().events[+b.dataset.ev]=b.checked;render()};
+$('add').onclick=()=>{
+ state().scroll=$('view').scrollTop;
+ list.push({...JSON.parse(JSON.stringify(state())),title:'方案副本 '+serial++,scroll:0});
+ at=list.length-1;renderNav();
+};
+$('tabs').onclick=ev=>{
+ const b=ev.target.closest('button');if(!b)return;
+ state().scroll=$('view').scrollTop;
+ if('tab' in b.dataset)at=Number(b.dataset.tab);
+ if('remove' in b.dataset && list.length>1){
+   const i=+b.dataset.remove;list.splice(i,1);
+   if(i<at||at>=list.length)at--;
+ }
+ renderNav();$('tabs').querySelector('.active button').focus({preventScroll:true});
+};
+document.addEventListener('click',ev=>{
+ const b=ev.target.closest('button');if(!b)return;
+ if(b.dataset.open)openPanel(b.dataset.open);
+ if(b.dataset.metric){state().metric=b.dataset.metric;render()}
+ if('cancel' in b.dataset)$('editor').close();
+ if('use' in b.dataset){state().mode=+b.dataset.use;$('editor').close();render()}
+});
+function chartClick(ev){
+ const rect=$('plot').getBoundingClientRect();
+ setBudget(120*(ev.clientX-rect.left-plotGeom.L)/plotGeom.w);
+}
+$('plot').onpointerdown=ev=>{if(ev.button===0){$('plot').setPointerCapture(ev.pointerId);chartClick(ev)}};
+$('plot').onpointermove=ev=>{if($('plot').hasPointerCapture(ev.pointerId)&&ev.buttons===1)chartClick(ev)};
+renderNav();
+new ResizeObserver(plot).observe($('plot'));
+</script>
+</body>
+</html>
