@@ -36,3 +36,27 @@ coverage/
 *.zip
 *.dll
 *.7z
+
+# Additional private files and IDE caches
+/userdata/
+/backups/
+/accounts/
+/secrets/
+/logs/
+!.env.example
+*.jks
+*toplogin*.json
+*toplogin*.txt
+user_data.json
+*.dmp
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+**/flutter/ephemeral/
+obj/
+dist/
+.vs/
+__pycache__/
+*.pyc
+*.tmp
+*.bak
