@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SHEBA 1: deterministic finite-horizon planner. No I/O, RNG, clock or native bindings.
+// The Flutter adapter can load this file as a script and call SHEBA.solveJSON(text).
+(function (root) {
+  'use strict';
+  function check(ok, message) { if (!ok) throw new Error('SHEBA: ' + message); }
+  function int(v, name, min = 0) {
+    check(Number.isSafeInteger(v) && v >= min, name + ' must be an integer >= ' + min);
+    return v;
+  }
+  function add(a, b) { return int(a + b, 'sum'); }
+  function id(v) { check(typeof v === 'string' && v.trim().length, 'non-empty string ID required'); return v; }
+  function unique(xs, label) {
+    check(Array.isArray(xs), label + ' must be an array');
+    const index = new Map();
+    xs.forEach((x, i) => { check(!index.has(id(x.id)), 'duplicate ' + label + ': ' + x.id); index.set(x.id, i); });
+    return index;
+  }
+  function vec(map, index, label) {
+    const v = Array(index.size).fill(0);
+    check(map == null || (typeof map === 'object' && !Array.isArray(map)), label + ' must be a map');
+    for (const [k, n] of Object.entries(map || {})) {
+      check(index.has(k), label + ' unknown ID ' + k);
+      v[index.get(k)] = int(n, label);
+    }
+    return v;
+  }
+  function bool(x, name) { check(x === undefined || typeof x === 'boolean', name + ' must be boolean'); return !!x; }
+  const zeros = n => Array(n).fill(0);
+  const dot = (a, b) => a.reduce((s, x, i) => add(s, x * b[i]), 0);
+  const named = (xs, ns) => Object.fromEntries(xs.map((x, i) => [x.id, ns[i]]));
+  const sumVec = (a, b, k = 1) => a.map((x, i) => add(x, b[i] * k));
+  // Fixed 12-decimal score grid: e.g. a permutation of 10%,20%,30% cannot buy an extra apple.
+  const grid = x => Math.round(x * 1e12) / 1e12;
+  const cmp = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+    return 0;
+  };
+
+  function remaining(quantity, baseline, current) {
+    int(quantity, 'quantity'); int(baseline, 'baseline'); int(current, 'current');
+    return Math.max(0, quantity - Math.max(0, current - baseline));
+  }
+
+  function solve(input, opt = {}) {
+    const { targets, people, apples, windows, choices, selectedEvents, locks = [], tracks = [], rewards = [] } = input;
+    check(input.version === 1, 'unsupported version');
+    const mi = unique(targets, 'targets'), pi = unique(people, 'people'), ai = unique(apples, 'apples');
+    const wi = unique(windows, 'windows'), ci = unique(choices, 'choices'), ti = unique(tracks, 'tracks');
+    unique(locks, 'locks'); unique(rewards, 'rewards');
+    check(windows.length && Array.isArray(selectedEvents), 'windows and selectedEvents required');
+    const events = new Set(selectedEvents.map(id));
+    const beam = int(opt.beam ?? 64, 'beam'); // 0 = keep all distinct states
+    const maxNodes = int(opt.maxNodes ?? 100000, 'maxNodes', 1);
+    const grossLimit = int(opt.grossLimit ?? Number.MAX_SAFE_INTEGER, 'grossLimit');
+    const mode = opt.mode ?? 'balanced', stone = bool(opt.stonesFirst, 'stonesFirst');
+    check(['save', 'material', 'bond', 'balanced'].includes(mode), 'unknown mode');
+    const loss = opt.switchLoss ?? 0;
+    check(Number.isFinite(loss) && loss >= 0 && loss < 1, 'invalid switchLoss');
+    const weights = opt.weights ?? [0.55, 0.35, 0.10];
+    check(Array.isArray(weights) && weights.length === 3 && weights.every(x => Number.isFinite(x) && x >= 0 && x <= 1)
+      && weights.some(x => x > 0), 'weights: [materials, bond, saving]');
+    const need = targets.map(t => int(t.need, 'need', 1));
+    const priorities = targets.map(t => int(t.priority ?? 0, 'priority'));
+    const levels = [...new Set(priorities)].sort((a,b) => b - a);
+    const hard = targets.map(t => bool(t.hard, 'hard'));
+    const caps = people.map(p => int(p.remaining, 'verified remaining bond'));
+    const prefs = people.map(p => int(p.weight ?? 1, 'weight', 1));
+    const milestones = people.map((p, i) => {
+      check(Array.isArray(p.stones ?? []), 'stones array');
+      let prev = 0;
+      return (p.stones ?? []).map(m => {
+        check(int(m.at, 'at', 1) > prev && m.at <= caps[i], 'stone threshold must increase and fit verified cap');
+        prev = m.at;
+        return [m.at, int(m.amount, 'amount', 1)];
+      });
+    });
+    const apValue = apples.map(a => int(a.ap, 'apple AP', 1));
+    const appleOrder = apValue.map((_,i) => i).sort((i,j) => apValue[j]-apValue[i]);
+    const supply = apples.map(a => int(int(a.stock, 'stock') - int(a.reserve ?? 0, 'reserve'), 'spendable'));
+    const limits = apples.map(a => int(a.limit ?? Number.MAX_SAFE_INTEGER, 'apple limit'));
+    const periods = windows.map((w, i) => {
+      const expiry = wi.get(w.teaUntil ?? w.id);
+      check(expiry !== undefined && expiry >= i, 'invalid tea expiry');
+      return { ap: int(w.ap, 'new AP'), count: int(w.maxRuns, 'maxRuns'), tea: int(w.tea ?? 0, 'tea'),
+        carry: int(w.carryCap ?? Number.MAX_SAFE_INTEGER, 'carryCap'), expiry };
+    });
+    // No inferred event, no speculative rate, no filling in front-line slots.
+    const skipped = [];
+    const variants = choices.map((c, i) => {
+      const w = wi.get(id(c.window));
+      check(w !== undefined, 'unknown window');
+      if (!events.has(id(c.event)) || c.source !== 'chaldea' || !Number.isSafeInteger(c.samples) || c.samples < 1) {
+        skipped.push(c.id); return null;
+      }
+      check(c.approved === true, 'unapproved team ' + c.id);
+      const setup = id(c.setup);
+      const bond = vec(c.bond, pi, 'bond');
+      const minBond = vec(c.minBond, pi, 'minBond');
+      const before = Object.entries(c.beforeBond ?? {}).map(([k,n]) => {
+        check(pi.has(k), 'unknown threshold group');
+        return [pi.get(k),int(n,'beforeBond',1)];
+      });
+      const room = (c.requireRoom ?? []).map(k => {
+        check(pi.has(k), 'unknown unlocked seat'); return pi.get(k);
+      });
+      return { i, id:c.id, w, setup, quest:id(c.quest), team:id(c.team),
+        cost:int(c.ap, 'quest AP', 1), tea:bool(c.tea, 'tea'), bond, room, minBond, before,
+        items:vec(c.items,mi,'items'), tracks:vec(c.tracks,ti,'tracks') };
+    }).filter(Boolean);
+    const rules = locks.map(l => {
+      check(Array.isArray(l.choices) && l.choices.length && l.choices.every(k => ci.has(k)), 'lock references unknown choice');
+      const min = int(l.min ?? 0, 'min'), max = int(l.max ?? Number.MAX_SAFE_INTEGER, 'max');
+      check(min <= max, 'empty lock range');
+      return {min,max, ids:new Set(l.choices)};
+    });
+    for (const v of variants) v.counts = rules.map(l => +l.ids.has(v.id));
+    const payouts = rewards.map(r => {
+      check(ti.has(r.track), 'unknown track');
+      const first = int(r.first, 'first', 1), every = int(r.every ?? 1, 'every', 1);
+      const limit = int(r.limit ?? 1, 'limit', 1);
+      return {i:ti.get(r.track), count:x => x < first ? 0 : Math.min(limit, 1 + Math.floor((x - first) / every)),
+        items:vec(r.items,mi,'reward items'), apples:vec(r.apples,ai,'reward apples')};
+    });
+
+    const start = { w:-1, turn:0, ap:0, tea:zeros(wi.size), items:zeros(mi.size), bond:zeros(pi.size),
+      stock:supply, used:zeros(ai.size), refunded:zeros(ai.size), flags:zeros(rules.length), tracks:zeros(ti.size),
+      gross:0, spentAP:0, swaps:0, last:null, runs:0, prev:null, action:null };
+    function enter(s, dest) {
+      if (dest === s.w) return s;
+      let ap = s.ap;
+      const tea = s.tea.slice();
+      for (let j = s.w + 1; j <= dest; j++) {
+        const p = periods[j];
+        ap = add(Math.min(ap, p.carry), p.ap);
+        if (j) tea[j-1] = 0;
+        tea[p.expiry] = add(tea[p.expiry], p.tea);
+      }
+      return {...s, w:dest, turn:0, ap, tea};
+    }
+    let visited = 0, truncated = false, pruned = false;
+    // Enumerate minimal refill sequences (not just the smallest or biggest apple).
+    // Never borrow a refund from the very run it would fund.
+    function* pay(s, cost) {
+      const stack = [{ap:s.ap,stock:s.stock,used:s.used,gross:s.gross,from:0}];
+      while (stack.length) {
+        if (visited >= maxNodes) { truncated = true; return; }
+        const x = stack.pop();
+        visited++;
+        if (x.ap >= cost) { yield x; continue; }
+        // Non-increasing denomination; postponing an unnecessary fruit never reduces future AP.
+        for (let j = x.from; j < appleOrder.length; j++) {
+          const i = appleOrder[j];
+          if (!x.stock[i] || x.used[i] >= limits[i] || apValue[i] > grossLimit - x.gross) continue;
+          const stock = x.stock.slice(), used = x.used.slice();
+          stock[i]--; used[i]++;
+          stack.push({ap:add(x.ap,apValue[i]), gross:add(x.gross,apValue[i]), stock, used,from:j});
+        }
+      }
+    }
+    function apply(prev, s, v, p, tea, flags) {
+      const track = sumVec(s.tracks, v.tracks);
+      let items = sumVec(s.items, v.items), stock = p.stock, refunded = s.refunded;
+      for (const r of payouts) {
+        const times = r.count(track[r.i]) - r.count(s.tracks[r.i]);
+        if (times) {
+          items = sumVec(items,r.items,times); stock = sumVec(stock,r.apples,times);
+          refunded = sumVec(refunded,r.apples,times);
+        }
+      }
+      const bond = s.bond.map((x,i) => Math.min(caps[i], add(x,v.bond[i])));
+      return {w:v.w, turn:s.turn+1, ap:p.ap-v.cost, tea, items, bond, stock, used:p.used, refunded, flags, tracks:track,
+        gross:p.gross, spentAP:add(s.spentAP,v.cost), swaps:s.swaps + +(s.last !== null && s.last !== v.setup),
+        last:v.setup, runs:s.runs+1, prev, action:v};
+    }
+    function score(s) {
+      const rates = need.map((n,i) => s.items[i] >= n ? 1 : Math.min(1 - 1e-12, grid(s.items[i] / n)));
+      const material = [];
+      for (const level of levels) {
+        const group = rates.filter((_,i) => priorities[i] === level);
+        group.sort((a,b) => a-b);
+        material.push(group[0], grid(group.reduce((v,x) => v+x,0) / group.length));
+      }
+      const utility = material.length ? material.reduce((v,x,i) => v + x / (2 ** Math.floor(i/2)), 0)
+        / (4 * (1 - 0.5 ** levels.length)) : 1;
+      const constraints = rates.filter((_,i) => hard[i]);
+      rules.forEach((l,i) => { if (l.min) constraints.push(Math.min(1,s.flags[i] / l.min)); });
+      const feasible = need.every((n,i) => !hard[i] || s.items[i] >= n) &&
+        rules.every((l,i) => s.flags[i] >= l.min);
+      let stones = 0;
+      milestones.forEach((ms,i) => ms.forEach(([at,n]) => { if (s.bond[i] >= at) stones = add(stones,n); }));
+      const effective = dot(s.bond, prefs);
+      const gain = stone ? [stones, effective] : [effective, stones];
+      const progress = constraints.reduce((v,x) => v+x,0);
+      return {s, feasible, progress, material, utility:grid(utility), gain, stones, effective};
+    }
+    function rank(a) {
+      const s = a.s;
+      if (mode === 'bond') return [...a.gain, ...a.material, -s.gross, -s.runs, -s.swaps];
+      if (mode === 'save') return [...a.material, -s.gross, -s.spentAP, -s.runs, ...a.gain, -s.swaps];
+      return [...a.material, -s.gross, ...a.gain, -s.runs, -s.swaps];
+    }
+    const order = (a,b) => cmp(rank(a),rank(b));
+    function dominates(a,b) {
+      const sameOrBetter = a.material.every((x,i) => x >= b.material[i]) &&
+        cmp(a.gain,b.gain) >= 0 && a.s.gross <= b.s.gross;
+      return sameOrBetter && (order(a,b) > 0 || (order(a,b) === 0 && a.s.swaps <= b.s.swaps));
+    }
+    let front = [], partial = null;
+    function record(a) {
+      if (!a.feasible) {
+        if (!partial || a.progress > partial.progress || (a.progress === partial.progress && order(a, partial) > 0)) partial = a;
+        return;
+      }
+      if (front.some(b => dominates(b,a))) return;
+      front = front.filter(b => !dominates(a,b));
+      front.push(a);
+    }
+    function key(s) {
+      // Same continuation and economic state; history is needed only for switch count and replay.
+      return JSON.stringify([s.w,s.turn,s.ap,s.tea,s.items,s.bond,s.stock,s.used,s.refunded,s.flags,s.tracks,s.last,s.spentAP]);
+    }
+    let layer = [score(start)];
+    const horizon = periods.reduce((n,p) => add(n,p.count),0);
+    let width = beam;
+    const alternatives = [];
+    record(layer[0]);
+    while (layer.length && !truncated) {
+      const next = new Map();
+      const startVisited = visited;
+      search: for (const {s} of layer) {
+        const timeline = new Map(), payments = new Map();
+        for (const v of variants) {
+          if (v.w < s.w || v.room.some(i => s.bond[i] >= caps[i]) || v.before.some(([i,n])=>s.bond[i]>=n) ||
+              v.minBond.some((x,i) => s.bond[i] < x)) continue;
+          if (!timeline.has(v.w)) timeline.set(v.w,enter(s,v.w));
+          const now = timeline.get(v.w);
+          if (now.turn >= periods[v.w].count) continue;
+          const flags = sumVec(s.flags,v.counts);
+          if (flags.some((n,i) => n > rules[i].max)) continue;
+          const tea = now.tea.slice();
+          if (v.tea) {
+            const bucket = tea.findIndex(x => x > 0);
+            if (bucket < 0) continue;
+            tea[bucket]--;
+          }
+          const payKey = v.w + ':' + v.cost;
+          const reuse = payments.get(payKey);
+          if (!reuse) payments.set(payKey,[]);
+          for (const p of reuse || pay(now,v.cost)) {
+            if (visited >= maxNodes) { truncated=true; break search; }
+            visited++;
+            if (!reuse) payments.get(payKey).push(p);
+            const n = apply(s,now,v,p,tea,flags), k = key(n), other = next.get(k);
+            if (!other || n.swaps < other.s.swaps) next.set(k,score(n));
+          }
+          if (truncated) break search;
+        }
+      }
+      // Reserve enough work for deeper layers even when many interchangeable teams are available.
+      const cost = Math.max(1,(visited-startVisited)/layer.length);
+      const depth = layer[0].s.runs + 1;
+      if (beam && depth < horizon) {
+        width = Math.min(beam, Math.max(1, Math.floor((maxNodes-visited)/((horizon-depth)*cost))));
+      }
+      layer = Array.from(next.values());
+      for (const a of layer) {
+        record(a);
+        if (loss > 0 && a.feasible) alternatives.push(a);
+      }
+      if (width && layer.length > width) {
+        pruned = true;
+        // Keep both bond-heavy and material-heavy branches in bounded mode.
+        const keep = new Set();
+        for (const by of [a => rank(a), a => [...a.gain,a.utility,-a.s.gross], a => [a.utility,-a.s.gross,...a.gain]]) {
+          layer.sort((a,b) => b.progress - a.progress || cmp(by(b),by(a)));
+          for (const a of layer.slice(0,Math.max(1,Math.floor(width/3)))) if (keep.size < width) keep.add(a);
+        }
+        for (const a of layer) if (keep.size < width) keep.add(a);
+        layer = Array.from(keep);
+      }
+    }
+    function summarize(a) {
+      const s = a.s;
+      return { runs:s.runs, usedAp:s.spentAP, grossAppleAp:s.gross, netAppleAp:s.gross-dot(s.refunded,apValue),
+        apples:named(apples,s.used), returned:named(apples,s.refunded), leftAp:s.ap,
+        materials:named(targets,s.items), missing:named(targets,need.map((n,i) => Math.max(0,n-s.items[i]))),
+        materialUtility:a.utility, bond:named(people,s.bond), totalBond:s.bond.reduce(add,0),
+        weightedBond:a.effective, stones:a.stones, switches:s.swaps,
+        lockShortfall:named(locks,rules.map((r,i) => Math.max(0,r.min-s.flags[i]))) };
+    }
+    function detail(a) {
+      const steps = [];
+      for (let s = a.s; s.prev; s = s.prev) {
+        const v = s.action, tail = steps[steps.length-1];
+        if (tail && tail.choice === v.id) tail.runs++;
+        else steps.push({window:windows[v.w].id, choice:v.id, quest:v.quest, team:v.team,
+          setup:v.setup, tea:v.tea, runs:1, after:summarize(score(s))});
+      }
+      return {...summarize(a),steps:steps.reverse()};
+    }
+    const exhaustive = !truncated && !pruned;
+    const result = {version:1, status:front.length ? (exhaustive ? 'optimal' : 'candidate')
+        : (exhaustive ? 'infeasible' : 'unknown'), exhaustive, visited, truncated, pruned, skipped};
+    if (!front.length) return {...result, plan:null, closest:detail(partial), frontier:[]};
+    // Normalized minimax regret: closest to the ideal material/bond/spending point.
+    const maxima = [0,0,0,0];
+    for (const a of front) {
+      [a.utility,...a.gain,a.s.gross].forEach((x,i) => {maxima[i] = Math.max(maxima[i],x);});
+    }
+    const column = maxima[1] ? 0 : 1;
+    function regret(a) {
+      const d = [maxima[0] ? 1-a.utility/maxima[0] : 0,
+        maxima[1+column] ? 1-a.gain[column]/maxima[1+column] : 0,
+        maxima[3] ? a.s.gross/maxima[3] : 0].map((x,i) => x * weights[i]);
+      return [grid(Math.max(...d)), grid(d[0]+d[1]+d[2])];
+    }
+    const compare = (a,b) => (mode === 'balanced' ? cmp(regret(b),regret(a)) : 0) || order(a,b);
+    let best = front.reduce((a,b) => compare(a,b) >= 0 ? a : b);
+    const original = best;
+    if (loss) {
+      for (const a of alternatives) {
+        if (a.s.gross > original.s.gross || a.s.swaps > best.s.swaps ||
+            a.material.some((v,i) => v < grid(original.material[i]*(1-loss))) ||
+            a.gain.some((v,i) => original.gain[i] > 0 && grid(v/original.gain[i]) < grid(1-loss))) continue;
+        if (a.s.swaps < best.s.swaps || (a.s.swaps === best.s.swaps && compare(a,best) > 0)) best=a;
+      }
+    }
+    front.sort((a,b) => a.s.gross-b.s.gross || order(b,a));
+    return {...result, plan:detail(best), beforeSwitchReduction: original === best ? null : summarize(original),
+      frontier:front.map(summarize)};
+  }
+  function curve(input, budgets, opt = {}) {
+    return [...new Set(budgets.map(n => int(n,'budget')))].sort((a,b) => a-b).map(grossLimit => {
+      const r = solve(input,{...opt,grossLimit});
+      return {grossLimit,status:r.status,plan:r.plan};
+    });
+  }
+  function solveJSON(text) {
+    const req = JSON.parse(text);
+    return JSON.stringify(solve(req.input,req.options));
+  }
+  const api = Object.freeze({solve,solveJSON,curve,remaining});
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.SHEBA = api;
+})(globalThis);

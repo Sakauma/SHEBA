@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "selectedEvents": [
+    "winter",
+    "final"
+  ],
+  "targets": [
+    {
+      "id": "X",
+      "need": 4000,
+      "hard": true
+    },
+    {
+      "id": "Y",
+      "need": 2000
+    }
+  ],
+  "people": [
+    {
+      "id": "A",
+      "remaining": 600,
+      "stones": [
+        {
+          "at": 400,
+          "amount": 3
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "remaining": 300,
+      "stones": [
+        {
+          "at": 300,
+          "amount": 3
+        }
+      ]
+    }
+  ],
+  "apples": [
+    {
+      "id": "gold",
+      "ap": 120,
+      "stock": 2,
+      "reserve": 1
+    },
+    {
+      "id": "blue",
+      "ap": 40,
+      "stock": 0
+    }
+  ],
+  "windows": [
+    {
+      "id": "W1",
+      "ap": 40,
+      "maxRuns": 3,
+      "tea": 1
+    },
+    {
+      "id": "W2",
+      "ap": 40,
+      "maxRuns": 4
+    }
+  ],
+  "tracks": [
+    {
+      "id": "ribbon"
+    }
+  ],
+  "rewards": [
+    {
+      "id": "box1",
+      "track": "ribbon",
+      "first": 2,
+      "apples": {
+        "blue": 1
+      },
+      "items": {
+        "Y": 1000
+      }
+    }
+  ],
+  "choices": [
+    {
+      "id": "red",
+      "event": "winter",
+      "window": "W1",
+      "quest": "F1",
+      "team": "I",
+      "setup": "I-A",
+      "source": "chaldea",
+      "samples": 120,
+      "approved": true,
+      "ap": 40,
+      "items": {
+        "X": 1000
+      },
+      "tracks": {
+        "ribbon": 1
+      },
+      "bond": {
+        "A": 100
+      }
+    },
+    {
+      "id": "redTea",
+      "event": "winter",
+      "window": "W1",
+      "quest": "F1",
+      "team": "I",
+      "setup": "I-A",
+      "source": "chaldea",
+      "samples": 120,
+      "approved": true,
+      "ap": 40,
+      "items": {
+        "X": 1000
+      },
+      "tracks": {
+        "ribbon": 1
+      },
+      "bond": {
+        "A": 200
+      },
+      "tea": true
+    },
+    {
+      "id": "blue",
+      "event": "final",
+      "window": "W2",
+      "quest": "F2",
+      "team": "II",
+      "setup": "II-B",
+      "source": "chaldea",
+      "samples": 95,
+      "approved": true,
+      "ap": 40,
+      "items": {
+        "X": 500,
+        "Y": 500
+      },
+      "bond": {
+        "B": 100
+      },
+      "requireRoom": [
+        "B"
+      ]
+    },
+    {
+      "id": "silver",
+      "event": "final",
+      "window": "W2",
+      "quest": "F2",
+      "team": "III",
+      "setup": "III-A",
+      "source": "chaldea",
+      "samples": 95,
+      "approved": true,
+      "ap": 40,
+      "items": {
+        "X": 500,
+        "Y": 500
+      },
+      "bond": {
+        "A": 90
+      }
+    }
+  ],
+  "locks": [
+    {
+      "id": "keepTwo",
+      "choices": [
+        "red",
+        "redTea"
+      ],
+      "min": 2
+    }
+  ]
+}
