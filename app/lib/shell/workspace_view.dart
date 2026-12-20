@@ -1686,6 +1686,8 @@ final class _AccountsArchiveView extends StatelessWidget {
               ],
               const SizedBox(height: 18),
               _CatalogStatusPanel(controller: controller),
+              const SizedBox(height: 18),
+              _PortabilityBackupRestoreCard(controller: controller),
             ],
           ),
         ),
@@ -1716,6 +1718,183 @@ final class _AccountsArchiveView extends StatelessWidget {
     await showDialog<void>(
       context: context,
       builder: (_) => _FgoCaptureBridgeDialog(controller: controller),
+    );
+  }
+}
+
+final class _PortabilityBackupRestoreCard extends StatefulWidget {
+  const _PortabilityBackupRestoreCard({required this.controller});
+
+  final WorkspaceController controller;
+
+  @override
+  State<_PortabilityBackupRestoreCard> createState() =>
+      _PortabilityBackupRestoreCardState();
+}
+
+final class _PortabilityBackupRestoreCardState
+    extends State<_PortabilityBackupRestoreCard> {
+  final TextEditingController _exportDirController = TextEditingController();
+  final TextEditingController _restoreDirController = TextEditingController();
+
+  @override
+  void dispose() {
+    _exportDirController.dispose();
+    _restoreDirController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    final ctrl = widget.controller;
+    final preview = ctrl.pendingRestorePreview;
+
+    return ShebaSurfacePanel(
+      key: const Key('portability_backup_card'),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '示巴一致备份与校验恢复',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '采用 SQLite VACUUM INTO 一致性快照与 SHA-256 清单，不包含原始抓包文件、登录凭据与图片缓存。',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: colors.dim),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('portability_export_dir_input'),
+                  controller: _exportDirController,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '输入导出归档目录路径',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                key: const Key('portability_export_btn'),
+                onPressed: () => ctrl.exportPortableArchive(
+                  _exportDirController.text,
+                ),
+                icon: const Icon(Icons.archive_outlined, size: 16),
+                label: const Text('导出示巴备份'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('portability_restore_dir_input'),
+                  controller: _restoreDirController,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '输入待校验恢复的归档目录路径',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                key: const Key('portability_inspect_btn'),
+                onPressed: () => ctrl.inspectPortableRestore(
+                  _restoreDirController.text,
+                ),
+                icon: const Icon(Icons.verified_user_outlined, size: 16),
+                label: const Text('校验并恢复示巴备份'),
+              ),
+            ],
+          ),
+          if (ctrl.portabilityNotice != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              ctrl.portabilityNotice!,
+              key: const Key('portability_status_banner'),
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: colors.success),
+            ),
+          ],
+          if (ctrl.portabilityError != null) ...[
+            const SizedBox(height: 10),
+            ShebaActionBanner(
+              key: const Key('portability_error_banner'),
+              summary: ctrl.portabilityError!.summary,
+              detail: ctrl.portabilityError!.nextAction,
+              icon: Icons.error_outline,
+              accentColor: colors.danger,
+            ),
+          ],
+          if (preview != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              key: const Key('portability_conflict_preview'),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: colors.canvas,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: preview.hasConflicts ? colors.warning : colors.edge,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '恢复前冲突预览（临时库完整性校验已通过）',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '归档内含：${preview.manifest.accountCount} 个账号 / '
+                    '${preview.manifest.snapshotCount} 份快照 / '
+                    '${preview.manifest.planRevisionCount} 条计划修订 · '
+                    '结构版本 v${preview.archiveSchemaVersion} → v${preview.migratedSchemaVersion}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  Text(
+                    preview.hasConflicts
+                        ? '重叠账号 ${preview.overlappingAccountKeys.length} 个（确认后将以归档内容整体替换当前库）'
+                        : '新增账号 ${preview.newAccountKeys.length} 个，无重叠冲突',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilledButton(
+                        key: const Key('portability_confirm_restore_btn'),
+                        onPressed: ctrl.confirmAndApplyPortableRestore,
+                        child: const Text('确认恢复并替换当前库'),
+                      ),
+                      OutlinedButton(
+                        key: const Key('portability_cancel_restore_btn'),
+                        onPressed: ctrl.cancelPendingPortableRestore,
+                        child: const Text('取消'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

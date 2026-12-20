@@ -119,8 +119,12 @@ final class WorkspaceController extends ChangeNotifier {
     this._captureLocator,
     this._captureTasksRootDir,
     BattleEnginePort? battleEngine,
+    this._storage,
+    this._databasePath,
+    List<StorageMigration> storageMigrations = const <StorageMigration>[],
     this._startupError,
   })  : _imageFetcher = imageFetcher ?? const OfflineImageFetchPort(),
+        _storageMigrations = List<StorageMigration>.unmodifiable(storageMigrations),
         _battleVerifier = BattleTurnVerifier(
           coordinator: BattleSessionCoordinator(
             engine: battleEngine ?? const UnboundOfflineBattleEngine(),
@@ -153,7 +157,21 @@ final class WorkspaceController extends ChangeNotifier {
   final FgoCaptureRunnerPort? _captureRunner;
   final FgoCaptureOutputLocator? _captureLocator;
   final String? _captureTasksRootDir;
+  final StoragePort? _storage;
+  final String? _databasePath;
+  final List<StorageMigration> _storageMigrations;
   final ShebaError? _startupError;
+
+  PortableArchiveManifest? _lastPortabilityExport;
+  RestoreConflictPreview? _pendingRestorePreview;
+  String? _pendingRestoreDir;
+  ShebaError? _portabilityError;
+  String? _portabilityNotice;
+
+  PortableArchiveManifest? get lastPortabilityExport => _lastPortabilityExport;
+  RestoreConflictPreview? get pendingRestorePreview => _pendingRestorePreview;
+  ShebaError? get portabilityError => _portabilityError;
+  String? get portabilityNotice => _portabilityNotice;
 
   final Map<AccountKey, _AccountWorkspaceBucket> _buckets = {};
   final Map<AccountKey, MaterialDevelopmentState> _materialStates = {};
@@ -5109,6 +5127,114 @@ final class WorkspaceController extends ChangeNotifier {
     );
     _persistScriptEditorState(key, state);
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // P7.02 Versioned Portability Export, Conflict Preview & Atomic Restore
+  // ---------------------------------------------------------------------------
+
+  PortableArchiveManifest? exportPortableArchive(String targetDirectory) {
+    final storage = _storage;
+    if (storage == null || !storage.isOpen) {
+      _portabilityError = const ShebaError(
+        kind: ShebaFailureKind.storageFailure,
+        summary: '本地数据库未打开，无法导出示巴备份。',
+        causeCode: 'portability.storage_closed',
+      );
+      notifyListeners();
+      return null;
+    }
+    try {
+      final manifest = PortableDatabaseManager.exportConsistentSnapshot(
+        storage: storage,
+        targetDirectory: targetDirectory.trim(),
+      );
+      _lastPortabilityExport = manifest;
+      _portabilityError = null;
+      _portabilityNotice =
+          '已导出示巴一致归档（${manifest.accountCount} 个账号 / ${manifest.snapshotCount} 份快照 / ${manifest.planRevisionCount} 条计划修订）';
+      notifyListeners();
+      return manifest;
+    } on ShebaError catch (err) {
+      _portabilityError = err;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  RestoreConflictPreview? inspectPortableRestore(String sourceDirectory) {
+    try {
+      final dir = sourceDirectory.trim();
+      final preview = PortableDatabaseManager.inspectRestoreArchive(
+        sourceDirectory: dir,
+        migrations: _storageMigrations,
+        currentLiveStorage: _storage,
+      );
+      _pendingRestorePreview = preview;
+      _pendingRestoreDir = dir;
+      _portabilityError = null;
+      _portabilityNotice = null;
+      notifyListeners();
+      return preview;
+    } on ShebaError catch (err) {
+      _pendingRestorePreview = null;
+      _pendingRestoreDir = null;
+      _portabilityError = err;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  void cancelPendingPortableRestore() {
+    _pendingRestorePreview = null;
+    _pendingRestoreDir = null;
+    _portabilityError = null;
+    notifyListeners();
+  }
+
+  bool confirmAndApplyPortableRestore() {
+    final dir = _pendingRestoreDir;
+    final storage = _storage;
+    final dbPath = _databasePath;
+    if (dir == null || _pendingRestorePreview == null) {
+      return false;
+    }
+    if (storage == null || dbPath == null || dbPath.trim().isEmpty) {
+      _portabilityError = const ShebaError(
+        kind: ShebaFailureKind.storageFailure,
+        summary: '当前为内存测试库，无法执行文件级原子替换恢复。',
+        nextAction: '请在文件型便携数据库上执行恢复。',
+        causeCode: 'portability.no_file_target',
+      );
+      notifyListeners();
+      return false;
+    }
+    try {
+      storage.close();
+      final restored = PortableDatabaseManager.applyRestore(
+        sourceDirectory: dir,
+        targetDatabasePath: dbPath,
+        migrations: _storageMigrations,
+        userConfirmed: true,
+      );
+      storage.open();
+      _pendingRestorePreview = null;
+      _pendingRestoreDir = null;
+      _portabilityError = null;
+      _portabilityNotice =
+          '已校验并恢复示巴归档（${restored.accountCount} 个账号 / ${restored.snapshotCount} 份快照 / ${restored.planRevisionCount} 条计划修订）';
+      refreshAccounts();
+      return true;
+    } on ShebaError catch (err) {
+      if (!storage.isOpen) {
+        try {
+          storage.open();
+        } catch (_) {}
+      }
+      _portabilityError = err;
+      notifyListeners();
+      return false;
+    }
   }
 
   @override

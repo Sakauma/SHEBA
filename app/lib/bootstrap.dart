@@ -116,6 +116,9 @@ final class AppDependencies {
       captureLocator: resolvedCaptureLocator,
       captureTasksRootDir: captureTasksRootDir,
       battleEngine: battleEngine,
+      storage: storage,
+      databasePath: databasePath,
+      storageMigrations: shebaShellMigrations,
       startupError: startupError,
     );
     return AppDependencies._(
@@ -157,6 +160,7 @@ final class AppDependencies {
     FgoCaptureOutputLocator? captureLocator,
     String? captureTasksRootDir,
     BattleEnginePort? battleEngine,
+    String? databasePath,
     ShebaError? startupError,
   }) {
     final resolvedStorage = storage ??
@@ -255,6 +259,9 @@ final class AppDependencies {
       captureLocator: resolvedCaptureLocator,
       captureTasksRootDir: resolvedCaptureTasksDir,
       battleEngine: battleEngine,
+      storage: resolvedStorage,
+      databasePath: databasePath,
+      storageMigrations: shebaShellMigrations,
       startupError: startupError,
     );
 
