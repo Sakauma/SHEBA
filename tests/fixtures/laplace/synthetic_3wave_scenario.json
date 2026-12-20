@@ -1,0 +1,6880 @@
+{
+  "schemaVersion": 1,
+  "scenarioId": "synthetic_3wave_min_roll",
+  "dataVersion": "synthetic-laplace-v1",
+  "synthetic": true,
+  "questId": 91001,
+  "phase": 1,
+  "isMasterFemale": false,
+  "actionIds": [
+    "W1_SUPA_S1",
+    "W1_DPS_S1",
+    "W1_SUPA_S2_TO_DPS",
+    "W1_ATK_DPS_NP_ARTS_CHAIN",
+    "W2_DPS_S2",
+    "W2_SUB_S1",
+    "W2_ATK_DPS_NP_FOLLOWUP",
+    "W3_MC_S3_ORDER_CHANGE",
+    "W3_SUPB_S1",
+    "W3_SUPB_S2_TO_DPS",
+    "W3_MC_S1_PARTY_ATK",
+    "W3_ATK_OC_NP_CHAIN"
+  ],
+  "delegate": {
+    "replaceMemberIndexes": [
+      [
+        1,
+        0
+      ]
+    ]
+  },
+  "formation": {
+    "name": "SYN_3WAVE_TEAM",
+    "mysticCode": {
+      "mysticCodeId": 500101,
+      "level": 10
+    },
+    "onFieldSvts": [
+      {
+        "svtId": 100101,
+        "limitCount": 4,
+        "skillIds": [
+          300101,
+          300102,
+          0
+        ],
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "appendLvs": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "tdId": 200101,
+        "tdLv": 2,
+        "lv": 90,
+        "atkFou": 1000,
+        "hpFou": 1000,
+        "equip1": {
+          "id": 400101,
+          "limitBreak": true,
+          "lv": 100
+        },
+        "supportType": "none",
+        "cardStrengthens": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "commandCodeIds": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      },
+      {
+        "svtId": 100201,
+        "limitCount": 4,
+        "skillIds": [
+          300201,
+          300202,
+          0
+        ],
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "appendLvs": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "tdId": 200201,
+        "tdLv": 1,
+        "lv": 90,
+        "atkFou": 1000,
+        "hpFou": 1000,
+        "equip1": {
+          "id": null,
+          "limitBreak": false,
+          "lv": 0
+        },
+        "supportType": "none",
+        "cardStrengthens": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "commandCodeIds": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      },
+      {
+        "svtId": 100301,
+        "limitCount": 4,
+        "skillIds": [
+          300301,
+          0,
+          0
+        ],
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "appendLvs": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "tdId": 200301,
+        "tdLv": 2,
+        "lv": 90,
+        "atkFou": 1000,
+        "hpFou": 1000,
+        "equip1": {
+          "id": 400101,
+          "limitBreak": true,
+          "lv": 100
+        },
+        "supportType": "none",
+        "cardStrengthens": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "commandCodeIds": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      }
+    ],
+    "backupSvts": [
+      {
+        "svtId": 100401,
+        "limitCount": 4,
+        "skillIds": [
+          300401,
+          300402,
+          0
+        ],
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "appendLvs": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "tdId": 200401,
+        "tdLv": 1,
+        "lv": 90,
+        "atkFou": 1000,
+        "hpFou": 1000,
+        "equip1": {
+          "id": null,
+          "limitBreak": false,
+          "lv": 0
+        },
+        "supportType": "none",
+        "cardStrengthens": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "commandCodeIds": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      },
+      null,
+      null
+    ]
+  },
+  "actions": [
+    {
+      "type": "skill",
+      "svt": 1,
+      "skill": 0,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 0,
+      "skill": 0,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 1,
+      "skill": 1,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "attack",
+      "attacks": [
+        {
+          "svt": 0,
+          "card": null,
+          "isTD": true,
+          "critical": false,
+          "cardType": "arts"
+        },
+        {
+          "svt": 0,
+          "card": 0,
+          "isTD": false,
+          "critical": false,
+          "cardType": "arts"
+        },
+        {
+          "svt": 2,
+          "card": 2,
+          "isTD": false,
+          "critical": false,
+          "cardType": "arts"
+        }
+      ],
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 1,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 0,
+      "skill": 1,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 2,
+      "skill": 0,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "attack",
+      "attacks": [
+        {
+          "svt": 0,
+          "card": null,
+          "isTD": true,
+          "critical": false,
+          "cardType": "arts"
+        },
+        {
+          "svt": 2,
+          "card": 0,
+          "isTD": false,
+          "critical": false,
+          "cardType": "buster"
+        },
+        {
+          "svt": 0,
+          "card": 1,
+          "isTD": false,
+          "critical": false,
+          "cardType": "arts"
+        }
+      ],
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 1,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "skill",
+      "svt": null,
+      "skill": 2,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 1,
+      "skill": 0,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 1,
+      "skill": 1,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "skill",
+      "svt": null,
+      "skill": 0,
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 0,
+        "random": 900,
+        "threshold": 1000
+      }
+    },
+    {
+      "type": "attack",
+      "attacks": [
+        {
+          "svt": 2,
+          "card": null,
+          "isTD": true,
+          "critical": false,
+          "cardType": "buster"
+        },
+        {
+          "svt": 0,
+          "card": null,
+          "isTD": true,
+          "critical": false,
+          "cardType": "arts"
+        },
+        {
+          "svt": 2,
+          "card": 1,
+          "isTD": false,
+          "critical": false,
+          "cardType": "buster"
+        }
+      ],
+      "options": {
+        "playerTarget": 0,
+        "enemyTarget": 1,
+        "random": 900,
+        "threshold": 1000
+      }
+    }
+  ],
+  "gameData": {
+    "constData": {
+      "constants": {},
+      "svtGrailCost": {
+        "0": {},
+        "1": {},
+        "2": {},
+        "3": {},
+        "4": {},
+        "5": {}
+      },
+      "svtExp": {
+        "1": {
+          "type": 1,
+          "lv": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59,
+            60,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            69,
+            70,
+            71,
+            72,
+            73,
+            74,
+            75,
+            76,
+            77,
+            78,
+            79,
+            80,
+            81,
+            82,
+            83,
+            84,
+            85,
+            86,
+            87,
+            88,
+            89,
+            90,
+            91,
+            92,
+            93,
+            94,
+            95,
+            96,
+            97,
+            98,
+            99,
+            100,
+            101,
+            102,
+            103,
+            104,
+            105,
+            106,
+            107,
+            108,
+            109,
+            110,
+            111,
+            112,
+            113,
+            114,
+            115,
+            116,
+            117,
+            118,
+            119,
+            120
+          ],
+          "exp": [
+            0,
+            100,
+            200,
+            300,
+            400,
+            500,
+            600,
+            700,
+            800,
+            900,
+            1000,
+            1100,
+            1200,
+            1300,
+            1400,
+            1500,
+            1600,
+            1700,
+            1800,
+            1900,
+            2000,
+            2100,
+            2200,
+            2300,
+            2400,
+            2500,
+            2600,
+            2700,
+            2800,
+            2900,
+            3000,
+            3100,
+            3200,
+            3300,
+            3400,
+            3500,
+            3600,
+            3700,
+            3800,
+            3900,
+            4000,
+            4100,
+            4200,
+            4300,
+            4400,
+            4500,
+            4600,
+            4700,
+            4800,
+            4900,
+            5000,
+            5100,
+            5200,
+            5300,
+            5400,
+            5500,
+            5600,
+            5700,
+            5800,
+            5900,
+            6000,
+            6100,
+            6200,
+            6300,
+            6400,
+            6500,
+            6600,
+            6700,
+            6800,
+            6900,
+            7000,
+            7100,
+            7200,
+            7300,
+            7400,
+            7500,
+            7600,
+            7700,
+            7800,
+            7900,
+            8000,
+            8100,
+            8200,
+            8300,
+            8400,
+            8500,
+            8600,
+            8700,
+            8800,
+            8900,
+            9000,
+            9100,
+            9200,
+            9300,
+            9400,
+            9500,
+            9600,
+            9700,
+            9800,
+            9900,
+            10000,
+            10100,
+            10200,
+            10300,
+            10400,
+            10500,
+            10600,
+            10700,
+            10800,
+            10900,
+            11000,
+            11100,
+            11200,
+            11300,
+            11400,
+            11500,
+            11600,
+            11700,
+            11800,
+            11900,
+            12000
+          ],
+          "curve": [
+            0,
+            11,
+            22,
+            33,
+            44,
+            55,
+            66,
+            77,
+            88,
+            100,
+            111,
+            122,
+            133,
+            144,
+            155,
+            166,
+            177,
+            188,
+            200,
+            211,
+            222,
+            233,
+            244,
+            255,
+            266,
+            277,
+            288,
+            300,
+            311,
+            322,
+            333,
+            344,
+            355,
+            366,
+            377,
+            388,
+            400,
+            411,
+            422,
+            433,
+            444,
+            455,
+            466,
+            477,
+            488,
+            500,
+            511,
+            522,
+            533,
+            544,
+            555,
+            566,
+            577,
+            588,
+            600,
+            611,
+            622,
+            633,
+            644,
+            655,
+            666,
+            677,
+            688,
+            700,
+            711,
+            722,
+            733,
+            744,
+            755,
+            766,
+            777,
+            788,
+            800,
+            811,
+            822,
+            833,
+            844,
+            855,
+            866,
+            877,
+            888,
+            900,
+            911,
+            922,
+            933,
+            944,
+            955,
+            966,
+            977,
+            988,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000,
+            1000
+          ]
+        },
+        "2": {
+          "type": 2,
+          "lv": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59,
+            60,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            69,
+            70,
+            71,
+            72,
+            73,
+            74,
+            75,
+            76,
+            77,
+            78,
+            79,
+            80,
+            81,
+            82,
+            83,
+            84,
+            85,
+            86,
+            87,
+            88,
+            89,
+            90,
+            91,
+            92,
+            93,
+            94,
+            95,
+            96,
+            97,
+            98,
+            99,
+            100
+          ],
+          "exp": [
+            0,
+            100,
+            200,
+            300,
+            400,
+            500,
+            600,
+            700,
+            800,
+            900,
+            1000,
+            1100,
+            1200,
+            1300,
+            1400,
+            1500,
+            1600,
+            1700,
+            1800,
+            1900,
+            2000,
+            2100,
+            2200,
+            2300,
+            2400,
+            2500,
+            2600,
+            2700,
+            2800,
+            2900,
+            3000,
+            3100,
+            3200,
+            3300,
+            3400,
+            3500,
+            3600,
+            3700,
+            3800,
+            3900,
+            4000,
+            4100,
+            4200,
+            4300,
+            4400,
+            4500,
+            4600,
+            4700,
+            4800,
+            4900,
+            5000,
+            5100,
+            5200,
+            5300,
+            5400,
+            5500,
+            5600,
+            5700,
+            5800,
+            5900,
+            6000,
+            6100,
+            6200,
+            6300,
+            6400,
+            6500,
+            6600,
+            6700,
+            6800,
+            6900,
+            7000,
+            7100,
+            7200,
+            7300,
+            7400,
+            7500,
+            7600,
+            7700,
+            7800,
+            7900,
+            8000,
+            8100,
+            8200,
+            8300,
+            8400,
+            8500,
+            8600,
+            8700,
+            8800,
+            8900,
+            9000,
+            9100,
+            9200,
+            9300,
+            9400,
+            9500,
+            9600,
+            9700,
+            9800,
+            9900,
+            10000
+          ],
+          "curve": [
+            0,
+            10,
+            20,
+            30,
+            40,
+            50,
+            60,
+            70,
+            80,
+            90,
+            100,
+            110,
+            120,
+            130,
+            140,
+            150,
+            160,
+            170,
+            180,
+            190,
+            200,
+            210,
+            220,
+            230,
+            240,
+            250,
+            260,
+            270,
+            280,
+            290,
+            300,
+            310,
+            320,
+            330,
+            340,
+            350,
+            360,
+            370,
+            380,
+            390,
+            400,
+            410,
+            420,
+            430,
+            440,
+            450,
+            460,
+            470,
+            480,
+            490,
+            500,
+            510,
+            520,
+            530,
+            540,
+            550,
+            560,
+            570,
+            580,
+            590,
+            600,
+            610,
+            620,
+            630,
+            640,
+            650,
+            660,
+            670,
+            680,
+            690,
+            700,
+            710,
+            720,
+            730,
+            740,
+            750,
+            760,
+            770,
+            780,
+            790,
+            800,
+            810,
+            820,
+            830,
+            840,
+            850,
+            860,
+            870,
+            880,
+            890,
+            900,
+            910,
+            920,
+            930,
+            940,
+            950,
+            960,
+            970,
+            980,
+            990,
+            1000
+          ]
+        }
+      },
+      "cardInfo": {
+        "1": {
+          "1": {
+            "individuality": [
+              4001
+            ],
+            "adjustAtk": 1000,
+            "adjustTdGauge": 3000,
+            "adjustCritical": 0,
+            "addAtk": 0,
+            "addTdGauge": 1000,
+            "addCritical": 0
+          },
+          "2": {
+            "individuality": [
+              4001
+            ],
+            "adjustAtk": 1200,
+            "adjustTdGauge": 4500,
+            "adjustCritical": 0,
+            "addAtk": 0,
+            "addTdGauge": 1000,
+            "addCritical": 0
+          },
+          "3": {
+            "individuality": [
+              4001
+            ],
+            "adjustAtk": 1400,
+            "adjustTdGauge": 6000,
+            "adjustCritical": 0,
+            "addAtk": 0,
+            "addTdGauge": 1000,
+            "addCritical": 0
+          }
+        },
+        "2": {
+          "1": {
+            "individuality": [
+              4002
+            ],
+            "adjustAtk": 1500,
+            "adjustTdGauge": 0,
+            "adjustCritical": 100,
+            "addAtk": 500,
+            "addTdGauge": 0,
+            "addCritical": 0
+          },
+          "2": {
+            "individuality": [
+              4002
+            ],
+            "adjustAtk": 1800,
+            "adjustTdGauge": 0,
+            "adjustCritical": 150,
+            "addAtk": 500,
+            "addTdGauge": 0,
+            "addCritical": 0
+          },
+          "3": {
+            "individuality": [
+              4002
+            ],
+            "adjustAtk": 2100,
+            "adjustTdGauge": 0,
+            "adjustCritical": 200,
+            "addAtk": 500,
+            "addTdGauge": 0,
+            "addCritical": 0
+          }
+        },
+        "3": {
+          "1": {
+            "individuality": [
+              4003
+            ],
+            "adjustAtk": 800,
+            "adjustTdGauge": 1000,
+            "adjustCritical": 800,
+            "addAtk": 0,
+            "addTdGauge": 0,
+            "addCritical": 200
+          },
+          "2": {
+            "individuality": [
+              4003
+            ],
+            "adjustAtk": 960,
+            "adjustTdGauge": 1500,
+            "adjustCritical": 1300,
+            "addAtk": 0,
+            "addTdGauge": 0,
+            "addCritical": 200
+          },
+          "3": {
+            "individuality": [
+              4003
+            ],
+            "adjustAtk": 1120,
+            "adjustTdGauge": 2000,
+            "adjustCritical": 1800,
+            "addAtk": 0,
+            "addTdGauge": 0,
+            "addCritical": 200
+          }
+        },
+        "4": {
+          "4": {
+            "individuality": [
+              4004
+            ],
+            "adjustAtk": 1000,
+            "adjustTdGauge": 1000,
+            "adjustCritical": 1000,
+            "addAtk": 0,
+            "addTdGauge": 0,
+            "addCritical": 0
+          }
+        }
+      },
+      "classInfo": {
+        "5": {
+          "id": 5,
+          "attri": 0,
+          "name": "caster",
+          "individuality": 104,
+          "attackRate": 900,
+          "imageId": 5,
+          "iconImageId": 5,
+          "frameId": 5,
+          "priority": 5,
+          "groupType": 1,
+          "relationId": 5,
+          "supportGroup": 5,
+          "autoSelSupportType": 5,
+          "relationSvtIndividuality": []
+        },
+        "6": {
+          "id": 6,
+          "attri": 0,
+          "name": "assassin",
+          "individuality": 105,
+          "attackRate": 900,
+          "imageId": 6,
+          "iconImageId": 6,
+          "frameId": 6,
+          "priority": 6,
+          "groupType": 1,
+          "relationId": 6,
+          "supportGroup": 6,
+          "autoSelSupportType": 6,
+          "relationSvtIndividuality": []
+        }
+      },
+      "classRelation": {
+        "5": {
+          "5": 1000,
+          "6": 2000
+        },
+        "6": {
+          "5": 500,
+          "6": 1000
+        }
+      },
+      "attributeRelation": {
+        "sky": {
+          "sky": 1000,
+          "earth": 1100,
+          "human": 900
+        },
+        "earth": {
+          "sky": 900,
+          "earth": 1000,
+          "human": 1100
+        },
+        "human": {
+          "sky": 1100,
+          "earth": 900,
+          "human": 1000
+        }
+      },
+      "buffActions": {
+        "atk": {
+          "limit": "normal",
+          "plusTypes": [
+            "upAtk"
+          ],
+          "minusTypes": [
+            "downAtk"
+          ],
+          "baseParam": 1000,
+          "baseValue": 1000,
+          "isRec": true
+        },
+        "defence": {
+          "limit": "normal",
+          "plusTypes": [
+            "upDefence"
+          ],
+          "minusTypes": [
+            "downDefence"
+          ],
+          "baseParam": 1000,
+          "baseValue": 1000,
+          "isRec": true
+        },
+        "commandAtk": {
+          "limit": "normal",
+          "plusTypes": [
+            "upCommandall",
+            "upCommandatk"
+          ],
+          "minusTypes": [
+            "downCommandall",
+            "downCommandatk"
+          ],
+          "baseParam": 1000,
+          "baseValue": 1000,
+          "isRec": true
+        },
+        "commandNpAtk": {
+          "limit": "normal",
+          "plusTypes": [
+            "upCommandall",
+            "upCommandnp"
+          ],
+          "minusTypes": [
+            "downCommandall",
+            "downCommandnp"
+          ],
+          "baseParam": 1000,
+          "baseValue": 1000,
+          "isRec": true
+        },
+        "commandStarAtk": {
+          "limit": "normal",
+          "plusTypes": [
+            "upCommandall",
+            "upCommandstar"
+          ],
+          "minusTypes": [
+            "downCommandall",
+            "downCommandstar"
+          ],
+          "baseParam": 1000,
+          "baseValue": 1000,
+          "isRec": true
+        },
+        "dropNp": {
+          "limit": "normal",
+          "plusTypes": [
+            "upDropnp"
+          ],
+          "minusTypes": [
+            "downDropnp"
+          ],
+          "baseParam": 1000,
+          "baseValue": 0,
+          "isRec": true
+        },
+        "npdamage": {
+          "limit": "normal",
+          "plusTypes": [
+            "upNpdamage"
+          ],
+          "minusTypes": [
+            "downNpdamage"
+          ],
+          "baseParam": 1000,
+          "baseValue": 1000,
+          "isRec": true
+        },
+        "damageSpecial": {
+          "limit": "normal",
+          "plusTypes": [
+            "upSpecialdamage"
+          ],
+          "minusTypes": [
+            "downSpecialdamage"
+          ],
+          "baseParam": 1000,
+          "baseValue": 1000,
+          "isRec": true
+        },
+        "buffRate": {
+          "limit": "normal",
+          "plusTypes": [],
+          "minusTypes": [],
+          "baseParam": 1000,
+          "baseValue": 0,
+          "isRec": true
+        },
+        "chagetd": {
+          "limit": "normal",
+          "plusTypes": [
+            "upChagetd"
+          ],
+          "minusTypes": [],
+          "baseParam": 0,
+          "baseValue": 0,
+          "isRec": true
+        }
+      }
+    },
+    "baseSkills": {
+      "300101": {
+        "id": 300101,
+        "name": "SYN_DPS_S1_ARTS_NPGAIN",
+        "ruby": "SYN_DPS_S1_ARTS_NPGAIN",
+        "type": "active",
+        "coolDown": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          6,
+          6,
+          6,
+          6,
+          5
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7001,
+            "funcType": "addState",
+            "funcTargetType": "self",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6001,
+                "name": "SYN_ARTS_UP",
+                "detail": "SYN_ARTS_UP",
+                "type": "upCommandall",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [
+                  4001
+                ],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              }
+            ]
+          },
+          {
+            "funcId": 7002,
+            "funcType": "addState",
+            "funcTargetType": "self",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6003,
+                "name": "SYN_NP_GAIN_UP",
+                "detail": "SYN_NP_GAIN_UP",
+                "type": "upDropnp",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 100101,
+        "num": 1,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300102": {
+        "id": 300102,
+        "name": "SYN_DPS_S2_CHARGE_NPDMG",
+        "ruby": "SYN_DPS_S2_CHARGE_NPDMG",
+        "type": "active",
+        "coolDown": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          6,
+          6,
+          6,
+          6,
+          5
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7003,
+            "funcType": "gainNp",
+            "funcTargetType": "self",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              }
+            ]
+          },
+          {
+            "funcId": 7004,
+            "funcType": "addState",
+            "funcTargetType": "self",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6005,
+                "name": "SYN_NP_DMG_UP",
+                "detail": "SYN_NP_DMG_UP",
+                "type": "upNpdamage",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 100101,
+        "num": 2,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300201": {
+        "id": 300201,
+        "name": "SYN_SUPA_S1_PARTY_ARTS_NP",
+        "ruby": "SYN_SUPA_S1_PARTY_ARTS_NP",
+        "type": "active",
+        "coolDown": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          6,
+          6,
+          6,
+          6,
+          5
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7005,
+            "funcType": "addState",
+            "funcTargetType": "ptAll",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6001,
+                "name": "SYN_ARTS_UP",
+                "detail": "SYN_ARTS_UP",
+                "type": "upCommandall",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [
+                  4001
+                ],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 500
+              }
+            ]
+          },
+          {
+            "funcId": 7006,
+            "funcType": "gainNp",
+            "funcTargetType": "ptAll",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              },
+              {
+                "Rate": 1000,
+                "Value": 3000
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 100201,
+        "num": 1,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300202": {
+        "id": 300202,
+        "name": "SYN_SUPA_S2_TARGET_NP",
+        "ruby": "SYN_SUPA_S2_TARGET_NP",
+        "type": "active",
+        "coolDown": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          6,
+          6,
+          6,
+          6,
+          5
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7007,
+            "funcType": "gainNp",
+            "funcTargetType": "ptOne",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              },
+              {
+                "Rate": 1000,
+                "Value": 2000
+              }
+            ]
+          },
+          {
+            "funcId": 7008,
+            "funcType": "addState",
+            "funcTargetType": "ptOne",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6003,
+                "name": "SYN_NP_GAIN_UP",
+                "detail": "SYN_NP_GAIN_UP",
+                "type": "upDropnp",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 100201,
+        "num": 2,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300301": {
+        "id": 300301,
+        "name": "SYN_SUB_S1_ATK_CHARGE",
+        "ruby": "SYN_SUB_S1_ATK_CHARGE",
+        "type": "active",
+        "coolDown": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          6,
+          6,
+          6,
+          6,
+          5
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7009,
+            "funcType": "addState",
+            "funcTargetType": "ptAll",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6004,
+                "name": "SYN_ATK_UP",
+                "detail": "SYN_ATK_UP",
+                "type": "upAtk",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              }
+            ]
+          },
+          {
+            "funcId": 7010,
+            "funcType": "gainNp",
+            "funcTargetType": "self",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 100301,
+        "num": 1,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300401": {
+        "id": 300401,
+        "name": "SYN_SUPB_S1_PARTY_NP_NPDMG",
+        "ruby": "SYN_SUPB_S1_PARTY_NP_NPDMG",
+        "type": "active",
+        "coolDown": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          6,
+          6,
+          6,
+          6,
+          5
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7011,
+            "funcType": "gainNp",
+            "funcTargetType": "ptAll",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              },
+              {
+                "Rate": 1000,
+                "Value": 5000
+              }
+            ]
+          },
+          {
+            "funcId": 7012,
+            "funcType": "addState",
+            "funcTargetType": "ptAll",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6005,
+                "name": "SYN_NP_DMG_UP",
+                "detail": "SYN_NP_DMG_UP",
+                "type": "upNpdamage",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 300
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 100401,
+        "num": 1,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300402": {
+        "id": 300402,
+        "name": "SYN_SUPB_S2_BURST_TARGET",
+        "ruby": "SYN_SUPB_S2_BURST_TARGET",
+        "type": "active",
+        "coolDown": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          6,
+          6,
+          6,
+          6,
+          5
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7013,
+            "funcType": "addState",
+            "funcTargetType": "ptOne",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6001,
+                "name": "SYN_ARTS_UP",
+                "detail": "SYN_ARTS_UP",
+                "type": "upCommandall",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [
+                  4001
+                ],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              }
+            ]
+          },
+          {
+            "funcId": 7014,
+            "funcType": "addState",
+            "funcTargetType": "ptOne",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6002,
+                "name": "SYN_BUSTER_UP",
+                "detail": "SYN_BUSTER_UP",
+                "type": "upCommandall",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [
+                  4002
+                ],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              }
+            ]
+          },
+          {
+            "funcId": 7015,
+            "funcType": "addState",
+            "funcTargetType": "ptOne",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6004,
+                "name": "SYN_ATK_UP",
+                "detail": "SYN_ATK_UP",
+                "type": "upAtk",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 100401,
+        "num": 2,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300501": {
+        "id": 300501,
+        "name": "SYN_MC_S1_PARTY_ATK",
+        "ruby": "SYN_MC_S1_PARTY_ATK",
+        "type": "active",
+        "coolDown": [
+          12,
+          12,
+          12,
+          12,
+          12,
+          11,
+          11,
+          11,
+          11,
+          10
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7016,
+            "funcType": "addState",
+            "funcTargetType": "ptAll",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6004,
+                "name": "SYN_ATK_UP",
+                "detail": "SYN_ATK_UP",
+                "type": "upAtk",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 0,
+        "num": 1,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300502": {
+        "id": 300502,
+        "name": "SYN_MC_S2_GAIN_STAR",
+        "ruby": "SYN_MC_S2_GAIN_STAR",
+        "type": "active",
+        "coolDown": [
+          12,
+          12,
+          12,
+          12,
+          12,
+          11,
+          11,
+          11,
+          11,
+          10
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7017,
+            "funcType": "gainStar",
+            "funcTargetType": "ptAll",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              },
+              {
+                "Rate": 1000,
+                "Value": 15
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 0,
+        "num": 2,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300503": {
+        "id": 300503,
+        "name": "SYN_MC_S3_ORDER_CHANGE",
+        "ruby": "SYN_MC_S3_ORDER_CHANGE",
+        "type": "active",
+        "coolDown": [
+          15,
+          15,
+          15,
+          15,
+          15,
+          14,
+          14,
+          14,
+          14,
+          13
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7018,
+            "funcType": "replaceMember",
+            "funcTargetType": "ptselectOneSub",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              },
+              {
+                "Rate": 1000
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 0,
+        "num": 3,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      },
+      "300601": {
+        "id": 300601,
+        "name": "SYN_CE_50NP_ARTS",
+        "ruby": "SYN_CE_50NP_ARTS",
+        "type": "passive",
+        "coolDown": [
+          0
+        ],
+        "individuality": [],
+        "actIndividuality": [],
+        "functions": [
+          {
+            "funcId": 7019,
+            "funcType": "gainNp",
+            "funcTargetType": "self",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 5000
+              }
+            ]
+          },
+          {
+            "funcId": 7020,
+            "funcType": "addState",
+            "funcTargetType": "self",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6001,
+                "name": "SYN_ARTS_UP",
+                "detail": "SYN_ARTS_UP",
+                "type": "upCommandall",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [
+                  4001
+                ],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": -1,
+                "Count": -1,
+                "Value": 100
+              }
+            ]
+          }
+        ],
+        "skillSvts": [],
+        "svtId": 400101,
+        "num": 1,
+        "priority": 1,
+        "strengthStatus": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condLimitCount": 0,
+        "extraPassive": []
+      }
+    },
+    "baseTds": {
+      "200101": {
+        "id": 200101,
+        "name": "SYN_NP_ARTS_AOE",
+        "ruby": "SYN_NP_ARTS_AOE",
+        "rank": "A",
+        "type": "Synthetic NP",
+        "effectFlags": [
+          "attackEnemyAll"
+        ],
+        "npGain": {
+          "buster": [
+            60,
+            60,
+            60,
+            60,
+            60
+          ],
+          "arts": [
+            60,
+            60,
+            60,
+            60,
+            60
+          ],
+          "quick": [
+            60,
+            60,
+            60,
+            60,
+            60
+          ],
+          "extra": [
+            60,
+            60,
+            60,
+            60,
+            60
+          ],
+          "np": [
+            60,
+            60,
+            60,
+            60,
+            60
+          ],
+          "defence": [
+            300,
+            300,
+            300,
+            300,
+            300
+          ]
+        },
+        "individuality": [
+          4001
+        ],
+        "functions": [
+          {
+            "funcId": 7021,
+            "funcType": "addState",
+            "funcTargetType": "self",
+            "funcTargetTeam": "player",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6001,
+                "name": "SYN_ARTS_UP",
+                "detail": "SYN_ARTS_UP",
+                "type": "upCommandall",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [
+                  4001
+                ],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 200
+              }
+            ],
+            "svals2": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 300
+              }
+            ],
+            "svals3": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 400
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 400
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 400
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 400
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 400
+              }
+            ],
+            "svals4": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 500
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 500
+              }
+            ],
+            "svals5": [
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 600
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 600
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 600
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 600
+              },
+              {
+                "Rate": 1000,
+                "Turn": 1,
+                "Count": -1,
+                "Value": 600
+              }
+            ]
+          },
+          {
+            "funcId": 7022,
+            "funcType": "damageNp",
+            "funcTargetType": "enemyAll",
+            "funcTargetTeam": "enemy",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 4500
+              },
+              {
+                "Rate": 1000,
+                "Value": 6000
+              },
+              {
+                "Rate": 1000,
+                "Value": 6750
+              },
+              {
+                "Rate": 1000,
+                "Value": 7125
+              },
+              {
+                "Rate": 1000,
+                "Value": 7500
+              }
+            ]
+          }
+        ],
+        "npSvts": [],
+        "svtId": 100101,
+        "num": 1,
+        "npNum": 1,
+        "priority": 1,
+        "npDistribution": [
+          15,
+          25,
+          30,
+          30
+        ],
+        "strengthStatus": 0,
+        "flag": 0,
+        "imageIndex": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condFriendshipRank": 0,
+        "card": "arts",
+        "releaseConditions": []
+      },
+      "200201": {
+        "id": 200201,
+        "name": "SYN_NP_SUPA",
+        "ruby": "SYN_NP_SUPA",
+        "rank": "A",
+        "type": "Synthetic NP",
+        "effectFlags": [
+          "support"
+        ],
+        "npGain": {
+          "buster": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "arts": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "quick": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "extra": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "np": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "defence": [
+            300,
+            300,
+            300,
+            300,
+            300
+          ]
+        },
+        "individuality": [],
+        "functions": [],
+        "npSvts": [],
+        "svtId": 100201,
+        "num": 1,
+        "npNum": 1,
+        "priority": 1,
+        "npDistribution": [
+          100
+        ],
+        "strengthStatus": 0,
+        "flag": 0,
+        "imageIndex": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condFriendshipRank": 0,
+        "card": "arts",
+        "releaseConditions": []
+      },
+      "200301": {
+        "id": 200301,
+        "name": "SYN_NP_BUSTER_ST",
+        "ruby": "SYN_NP_BUSTER_ST",
+        "rank": "A",
+        "type": "Synthetic NP",
+        "effectFlags": [
+          "attackEnemyOne"
+        ],
+        "npGain": {
+          "buster": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "arts": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "quick": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "extra": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "np": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "defence": [
+            300,
+            300,
+            300,
+            300,
+            300
+          ]
+        },
+        "individuality": [
+          4002
+        ],
+        "functions": [
+          {
+            "funcId": 7023,
+            "funcType": "damageNp",
+            "funcTargetType": "enemy",
+            "funcTargetTeam": "enemy",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Value": 6000
+              },
+              {
+                "Rate": 1000,
+                "Value": 8000
+              },
+              {
+                "Rate": 1000,
+                "Value": 9000
+              },
+              {
+                "Rate": 1000,
+                "Value": 9500
+              },
+              {
+                "Rate": 1000,
+                "Value": 10000
+              }
+            ]
+          },
+          {
+            "funcId": 7024,
+            "funcType": "addState",
+            "funcTargetType": "enemy",
+            "funcTargetTeam": "enemy",
+            "funcPopupText": "",
+            "functvals": [],
+            "overWriteTvalsList": [],
+            "funcquestTvals": [],
+            "funcGroup": [],
+            "traitVals": [],
+            "buffs": [
+              {
+                "id": 6006,
+                "name": "SYN_DEF_DOWN",
+                "detail": "SYN_DEF_DOWN",
+                "type": "downDefence",
+                "buffGroup": 0,
+                "vals": [],
+                "tvals": [],
+                "ckSelfIndv": [],
+                "ckOpIndv": [],
+                "maxRate": 5000
+              }
+            ],
+            "svals": [
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              },
+              {
+                "Rate": 1000,
+                "Turn": 3,
+                "Count": -1,
+                "Value": 200
+              }
+            ]
+          }
+        ],
+        "npSvts": [],
+        "svtId": 100301,
+        "num": 1,
+        "npNum": 1,
+        "priority": 1,
+        "npDistribution": [
+          20,
+          30,
+          50
+        ],
+        "strengthStatus": 0,
+        "flag": 0,
+        "imageIndex": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condFriendshipRank": 0,
+        "card": "buster",
+        "releaseConditions": []
+      },
+      "200401": {
+        "id": 200401,
+        "name": "SYN_NP_SUPB",
+        "ruby": "SYN_NP_SUPB",
+        "rank": "A",
+        "type": "Synthetic NP",
+        "effectFlags": [
+          "support"
+        ],
+        "npGain": {
+          "buster": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "arts": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "quick": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "extra": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "np": [
+            50,
+            50,
+            50,
+            50,
+            50
+          ],
+          "defence": [
+            300,
+            300,
+            300,
+            300,
+            300
+          ]
+        },
+        "individuality": [],
+        "functions": [],
+        "npSvts": [],
+        "svtId": 100401,
+        "num": 1,
+        "npNum": 1,
+        "priority": 1,
+        "npDistribution": [
+          100
+        ],
+        "strengthStatus": 0,
+        "flag": 0,
+        "imageIndex": 0,
+        "condQuestId": 0,
+        "condQuestPhase": 0,
+        "condLv": 0,
+        "condFriendshipRank": 0,
+        "card": "arts",
+        "releaseConditions": []
+      }
+    },
+    "servants": [
+      {
+        "id": 100101,
+        "collectionNo": 101,
+        "name": "SYN_SVT_ARTS_DPS",
+        "ruby": "SYN_SVT_ARTS_DPS",
+        "battleName": "SYN_SVT_ARTS_DPS",
+        "classId": 5,
+        "type": "normal",
+        "flags": [],
+        "rarity": 5,
+        "cost": 16,
+        "lvMax": 90,
+        "gender": "female",
+        "attribute": "sky",
+        "atkBase": 1800,
+        "atkMax": 12200,
+        "hpBase": 2200,
+        "hpMax": 13800,
+        "traits": [
+          1000,
+          1001
+        ],
+        "starAbsorb": 50,
+        "starGen": 110,
+        "instantDeathChance": 350,
+        "cards": [
+          "arts",
+          "arts",
+          "arts",
+          "buster",
+          "quick"
+        ],
+        "cardDetails": {
+          "arts": {
+            "hitsDistribution": [
+              33,
+              33,
+              34
+            ],
+            "attackIndividuality": [
+              4001
+            ],
+            "attackType": "one"
+          },
+          "buster": {
+            "hitsDistribution": [
+              50,
+              50
+            ],
+            "attackIndividuality": [
+              4002
+            ],
+            "attackType": "one"
+          },
+          "quick": {
+            "hitsDistribution": [
+              25,
+              25,
+              25,
+              25
+            ],
+            "attackIndividuality": [
+              4003
+            ],
+            "attackType": "one"
+          },
+          "extra": {
+            "hitsDistribution": [
+              20,
+              20,
+              20,
+              40
+            ],
+            "attackIndividuality": [
+              4004
+            ],
+            "attackType": "one"
+          }
+        },
+        "growthCurve": 1,
+        "skills": [
+          {
+            "id": 300101,
+            "name": "SYN_DPS_S1_ARTS_NPGAIN",
+            "ruby": "SYN_DPS_S1_ARTS_NPGAIN",
+            "type": "active",
+            "coolDown": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              6,
+              6,
+              6,
+              6,
+              5
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7001,
+                "funcType": "addState",
+                "funcTargetType": "self",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6001,
+                    "name": "SYN_ARTS_UP",
+                    "detail": "SYN_ARTS_UP",
+                    "type": "upCommandall",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [
+                      4001
+                    ],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ]
+              },
+              {
+                "funcId": 7002,
+                "funcType": "addState",
+                "funcTargetType": "self",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6003,
+                    "name": "SYN_NP_GAIN_UP",
+                    "detail": "SYN_NP_GAIN_UP",
+                    "type": "upDropnp",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 100101,
+            "num": 1,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          },
+          {
+            "id": 300102,
+            "name": "SYN_DPS_S2_CHARGE_NPDMG",
+            "ruby": "SYN_DPS_S2_CHARGE_NPDMG",
+            "type": "active",
+            "coolDown": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              6,
+              6,
+              6,
+              6,
+              5
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7003,
+                "funcType": "gainNp",
+                "funcTargetType": "self",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  }
+                ]
+              },
+              {
+                "funcId": 7004,
+                "funcType": "addState",
+                "funcTargetType": "self",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6005,
+                    "name": "SYN_NP_DMG_UP",
+                    "detail": "SYN_NP_DMG_UP",
+                    "type": "upNpdamage",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 100101,
+            "num": 2,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          }
+        ],
+        "classPassive": [],
+        "extraPassive": [],
+        "appendPassive": [],
+        "noblePhantasms": [
+          {
+            "id": 200101,
+            "name": "SYN_NP_ARTS_AOE",
+            "ruby": "SYN_NP_ARTS_AOE",
+            "rank": "A",
+            "type": "Synthetic NP",
+            "effectFlags": [
+              "attackEnemyAll"
+            ],
+            "npGain": {
+              "buster": [
+                60,
+                60,
+                60,
+                60,
+                60
+              ],
+              "arts": [
+                60,
+                60,
+                60,
+                60,
+                60
+              ],
+              "quick": [
+                60,
+                60,
+                60,
+                60,
+                60
+              ],
+              "extra": [
+                60,
+                60,
+                60,
+                60,
+                60
+              ],
+              "np": [
+                60,
+                60,
+                60,
+                60,
+                60
+              ],
+              "defence": [
+                300,
+                300,
+                300,
+                300,
+                300
+              ]
+            },
+            "individuality": [
+              4001
+            ],
+            "functions": [
+              {
+                "funcId": 7021,
+                "funcType": "addState",
+                "funcTargetType": "self",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6001,
+                    "name": "SYN_ARTS_UP",
+                    "detail": "SYN_ARTS_UP",
+                    "type": "upCommandall",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [
+                      4001
+                    ],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 200
+                  }
+                ],
+                "svals2": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ],
+                "svals3": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 400
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 400
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 400
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 400
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 400
+                  }
+                ],
+                "svals4": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 500
+                  }
+                ],
+                "svals5": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 600
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 600
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 600
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 600
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 600
+                  }
+                ]
+              },
+              {
+                "funcId": 7022,
+                "funcType": "damageNp",
+                "funcTargetType": "enemyAll",
+                "funcTargetTeam": "enemy",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 4500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 6000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 6750
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 7125
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 7500
+                  }
+                ]
+              }
+            ],
+            "npSvts": [],
+            "svtId": 100101,
+            "num": 1,
+            "npNum": 1,
+            "priority": 1,
+            "npDistribution": [
+              15,
+              25,
+              30,
+              30
+            ],
+            "strengthStatus": 0,
+            "flag": 0,
+            "imageIndex": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condFriendshipRank": 0,
+            "card": "arts",
+            "releaseConditions": []
+          }
+        ]
+      },
+      {
+        "id": 100201,
+        "collectionNo": 102,
+        "name": "SYN_SVT_SUP_A",
+        "ruby": "SYN_SVT_SUP_A",
+        "battleName": "SYN_SVT_SUP_A",
+        "classId": 5,
+        "type": "normal",
+        "flags": [],
+        "rarity": 5,
+        "cost": 16,
+        "lvMax": 90,
+        "gender": "female",
+        "attribute": "earth",
+        "atkBase": 1800,
+        "atkMax": 10500,
+        "hpBase": 2200,
+        "hpMax": 14200,
+        "traits": [
+          1000,
+          1001
+        ],
+        "starAbsorb": 50,
+        "starGen": 110,
+        "instantDeathChance": 350,
+        "cards": [
+          "arts",
+          "arts",
+          "arts",
+          "buster",
+          "quick"
+        ],
+        "cardDetails": {
+          "arts": {
+            "hitsDistribution": [
+              33,
+              33,
+              34
+            ],
+            "attackIndividuality": [
+              4001
+            ],
+            "attackType": "one"
+          },
+          "buster": {
+            "hitsDistribution": [
+              50,
+              50
+            ],
+            "attackIndividuality": [
+              4002
+            ],
+            "attackType": "one"
+          },
+          "quick": {
+            "hitsDistribution": [
+              25,
+              25,
+              25,
+              25
+            ],
+            "attackIndividuality": [
+              4003
+            ],
+            "attackType": "one"
+          },
+          "extra": {
+            "hitsDistribution": [
+              20,
+              20,
+              20,
+              40
+            ],
+            "attackIndividuality": [
+              4004
+            ],
+            "attackType": "one"
+          }
+        },
+        "growthCurve": 1,
+        "skills": [
+          {
+            "id": 300201,
+            "name": "SYN_SUPA_S1_PARTY_ARTS_NP",
+            "ruby": "SYN_SUPA_S1_PARTY_ARTS_NP",
+            "type": "active",
+            "coolDown": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              6,
+              6,
+              6,
+              6,
+              5
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7005,
+                "funcType": "addState",
+                "funcTargetType": "ptAll",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6001,
+                    "name": "SYN_ARTS_UP",
+                    "detail": "SYN_ARTS_UP",
+                    "type": "upCommandall",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [
+                      4001
+                    ],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 500
+                  }
+                ]
+              },
+              {
+                "funcId": 7006,
+                "funcType": "gainNp",
+                "funcTargetType": "ptAll",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 3000
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 100201,
+            "num": 1,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          },
+          {
+            "id": 300202,
+            "name": "SYN_SUPA_S2_TARGET_NP",
+            "ruby": "SYN_SUPA_S2_TARGET_NP",
+            "type": "active",
+            "coolDown": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              6,
+              6,
+              6,
+              6,
+              5
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7007,
+                "funcType": "gainNp",
+                "funcTargetType": "ptOne",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 2000
+                  }
+                ]
+              },
+              {
+                "funcId": 7008,
+                "funcType": "addState",
+                "funcTargetType": "ptOne",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6003,
+                    "name": "SYN_NP_GAIN_UP",
+                    "detail": "SYN_NP_GAIN_UP",
+                    "type": "upDropnp",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 100201,
+            "num": 2,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          }
+        ],
+        "classPassive": [],
+        "extraPassive": [],
+        "appendPassive": [],
+        "noblePhantasms": [
+          {
+            "id": 200201,
+            "name": "SYN_NP_SUPA",
+            "ruby": "SYN_NP_SUPA",
+            "rank": "A",
+            "type": "Synthetic NP",
+            "effectFlags": [
+              "support"
+            ],
+            "npGain": {
+              "buster": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "arts": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "quick": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "extra": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "np": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "defence": [
+                300,
+                300,
+                300,
+                300,
+                300
+              ]
+            },
+            "individuality": [],
+            "functions": [],
+            "npSvts": [],
+            "svtId": 100201,
+            "num": 1,
+            "npNum": 1,
+            "priority": 1,
+            "npDistribution": [
+              100
+            ],
+            "strengthStatus": 0,
+            "flag": 0,
+            "imageIndex": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condFriendshipRank": 0,
+            "card": "arts",
+            "releaseConditions": []
+          }
+        ]
+      },
+      {
+        "id": 100301,
+        "collectionNo": 103,
+        "name": "SYN_SVT_BUSTER_SUB",
+        "ruby": "SYN_SVT_BUSTER_SUB",
+        "battleName": "SYN_SVT_BUSTER_SUB",
+        "classId": 5,
+        "type": "normal",
+        "flags": [],
+        "rarity": 5,
+        "cost": 16,
+        "lvMax": 90,
+        "gender": "female",
+        "attribute": "human",
+        "atkBase": 1800,
+        "atkMax": 11600,
+        "hpBase": 2200,
+        "hpMax": 13200,
+        "traits": [
+          1000,
+          1001
+        ],
+        "starAbsorb": 50,
+        "starGen": 110,
+        "instantDeathChance": 350,
+        "cards": [
+          "buster",
+          "buster",
+          "arts",
+          "arts",
+          "quick"
+        ],
+        "cardDetails": {
+          "arts": {
+            "hitsDistribution": [
+              33,
+              33,
+              34
+            ],
+            "attackIndividuality": [
+              4001
+            ],
+            "attackType": "one"
+          },
+          "buster": {
+            "hitsDistribution": [
+              50,
+              50
+            ],
+            "attackIndividuality": [
+              4002
+            ],
+            "attackType": "one"
+          },
+          "quick": {
+            "hitsDistribution": [
+              25,
+              25,
+              25,
+              25
+            ],
+            "attackIndividuality": [
+              4003
+            ],
+            "attackType": "one"
+          },
+          "extra": {
+            "hitsDistribution": [
+              20,
+              20,
+              20,
+              40
+            ],
+            "attackIndividuality": [
+              4004
+            ],
+            "attackType": "one"
+          }
+        },
+        "growthCurve": 1,
+        "skills": [
+          {
+            "id": 300301,
+            "name": "SYN_SUB_S1_ATK_CHARGE",
+            "ruby": "SYN_SUB_S1_ATK_CHARGE",
+            "type": "active",
+            "coolDown": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              6,
+              6,
+              6,
+              6,
+              5
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7009,
+                "funcType": "addState",
+                "funcTargetType": "ptAll",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6004,
+                    "name": "SYN_ATK_UP",
+                    "detail": "SYN_ATK_UP",
+                    "type": "upAtk",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  }
+                ]
+              },
+              {
+                "funcId": 7010,
+                "funcType": "gainNp",
+                "funcTargetType": "self",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 100301,
+            "num": 1,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          }
+        ],
+        "classPassive": [],
+        "extraPassive": [],
+        "appendPassive": [],
+        "noblePhantasms": [
+          {
+            "id": 200301,
+            "name": "SYN_NP_BUSTER_ST",
+            "ruby": "SYN_NP_BUSTER_ST",
+            "rank": "A",
+            "type": "Synthetic NP",
+            "effectFlags": [
+              "attackEnemyOne"
+            ],
+            "npGain": {
+              "buster": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "arts": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "quick": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "extra": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "np": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "defence": [
+                300,
+                300,
+                300,
+                300,
+                300
+              ]
+            },
+            "individuality": [
+              4002
+            ],
+            "functions": [
+              {
+                "funcId": 7023,
+                "funcType": "damageNp",
+                "funcTargetType": "enemy",
+                "funcTargetTeam": "enemy",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 6000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 8000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 9000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 9500
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 10000
+                  }
+                ]
+              },
+              {
+                "funcId": 7024,
+                "funcType": "addState",
+                "funcTargetType": "enemy",
+                "funcTargetTeam": "enemy",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6006,
+                    "name": "SYN_DEF_DOWN",
+                    "detail": "SYN_DEF_DOWN",
+                    "type": "downDefence",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 200
+                  }
+                ]
+              }
+            ],
+            "npSvts": [],
+            "svtId": 100301,
+            "num": 1,
+            "npNum": 1,
+            "priority": 1,
+            "npDistribution": [
+              20,
+              30,
+              50
+            ],
+            "strengthStatus": 0,
+            "flag": 0,
+            "imageIndex": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condFriendshipRank": 0,
+            "card": "buster",
+            "releaseConditions": []
+          }
+        ]
+      },
+      {
+        "id": 100401,
+        "collectionNo": 104,
+        "name": "SYN_SVT_SUP_B",
+        "ruby": "SYN_SVT_SUP_B",
+        "battleName": "SYN_SVT_SUP_B",
+        "classId": 5,
+        "type": "normal",
+        "flags": [],
+        "rarity": 5,
+        "cost": 16,
+        "lvMax": 90,
+        "gender": "female",
+        "attribute": "sky",
+        "atkBase": 1800,
+        "atkMax": 10400,
+        "hpBase": 2200,
+        "hpMax": 14500,
+        "traits": [
+          1000,
+          1001
+        ],
+        "starAbsorb": 50,
+        "starGen": 110,
+        "instantDeathChance": 350,
+        "cards": [
+          "arts",
+          "arts",
+          "arts",
+          "buster",
+          "quick"
+        ],
+        "cardDetails": {
+          "arts": {
+            "hitsDistribution": [
+              33,
+              33,
+              34
+            ],
+            "attackIndividuality": [
+              4001
+            ],
+            "attackType": "one"
+          },
+          "buster": {
+            "hitsDistribution": [
+              50,
+              50
+            ],
+            "attackIndividuality": [
+              4002
+            ],
+            "attackType": "one"
+          },
+          "quick": {
+            "hitsDistribution": [
+              25,
+              25,
+              25,
+              25
+            ],
+            "attackIndividuality": [
+              4003
+            ],
+            "attackType": "one"
+          },
+          "extra": {
+            "hitsDistribution": [
+              20,
+              20,
+              20,
+              40
+            ],
+            "attackIndividuality": [
+              4004
+            ],
+            "attackType": "one"
+          }
+        },
+        "growthCurve": 1,
+        "skills": [
+          {
+            "id": 300401,
+            "name": "SYN_SUPB_S1_PARTY_NP_NPDMG",
+            "ruby": "SYN_SUPB_S1_PARTY_NP_NPDMG",
+            "type": "active",
+            "coolDown": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              6,
+              6,
+              6,
+              6,
+              5
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7011,
+                "funcType": "gainNp",
+                "funcTargetType": "ptAll",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  }
+                ]
+              },
+              {
+                "funcId": 7012,
+                "funcType": "addState",
+                "funcTargetType": "ptAll",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6005,
+                    "name": "SYN_NP_DMG_UP",
+                    "detail": "SYN_NP_DMG_UP",
+                    "type": "upNpdamage",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 3,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 100401,
+            "num": 1,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          },
+          {
+            "id": 300402,
+            "name": "SYN_SUPB_S2_BURST_TARGET",
+            "ruby": "SYN_SUPB_S2_BURST_TARGET",
+            "type": "active",
+            "coolDown": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              6,
+              6,
+              6,
+              6,
+              5
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7013,
+                "funcType": "addState",
+                "funcTargetType": "ptOne",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6001,
+                    "name": "SYN_ARTS_UP",
+                    "detail": "SYN_ARTS_UP",
+                    "type": "upCommandall",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [
+                      4001
+                    ],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ]
+              },
+              {
+                "funcId": 7014,
+                "funcType": "addState",
+                "funcTargetType": "ptOne",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6002,
+                    "name": "SYN_BUSTER_UP",
+                    "detail": "SYN_BUSTER_UP",
+                    "type": "upCommandall",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [
+                      4002
+                    ],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ]
+              },
+              {
+                "funcId": 7015,
+                "funcType": "addState",
+                "funcTargetType": "ptOne",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6004,
+                    "name": "SYN_ATK_UP",
+                    "detail": "SYN_ATK_UP",
+                    "type": "upAtk",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 100401,
+            "num": 2,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          }
+        ],
+        "classPassive": [],
+        "extraPassive": [],
+        "appendPassive": [],
+        "noblePhantasms": [
+          {
+            "id": 200401,
+            "name": "SYN_NP_SUPB",
+            "ruby": "SYN_NP_SUPB",
+            "rank": "A",
+            "type": "Synthetic NP",
+            "effectFlags": [
+              "support"
+            ],
+            "npGain": {
+              "buster": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "arts": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "quick": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "extra": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "np": [
+                50,
+                50,
+                50,
+                50,
+                50
+              ],
+              "defence": [
+                300,
+                300,
+                300,
+                300,
+                300
+              ]
+            },
+            "individuality": [],
+            "functions": [],
+            "npSvts": [],
+            "svtId": 100401,
+            "num": 1,
+            "npNum": 1,
+            "priority": 1,
+            "npDistribution": [
+              100
+            ],
+            "strengthStatus": 0,
+            "flag": 0,
+            "imageIndex": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condFriendshipRank": 0,
+            "card": "arts",
+            "releaseConditions": []
+          }
+        ]
+      }
+    ],
+    "craftEssences": [
+      {
+        "region": "jp",
+        "id": 400101,
+        "collectionNo": 401,
+        "name": "SYN_CE_50NP",
+        "ruby": "SYN_CE_50NP",
+        "type": "servantEquip",
+        "flags": [],
+        "rarity": 5,
+        "cost": 12,
+        "lvMax": 100,
+        "atkBase": 500,
+        "atkMax": 2000,
+        "hpBase": 0,
+        "hpMax": 0,
+        "growthCurve": 2,
+        "skills": [
+          {
+            "id": 300601,
+            "name": "SYN_CE_50NP_ARTS",
+            "ruby": "SYN_CE_50NP_ARTS",
+            "type": "passive",
+            "coolDown": [
+              0
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7019,
+                "funcType": "gainNp",
+                "funcTargetType": "self",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 5000
+                  }
+                ]
+              },
+              {
+                "funcId": 7020,
+                "funcType": "addState",
+                "funcTargetType": "self",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6001,
+                    "name": "SYN_ARTS_UP",
+                    "detail": "SYN_ARTS_UP",
+                    "type": "upCommandall",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [
+                      4001
+                    ],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": -1,
+                    "Count": -1,
+                    "Value": 100
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 400101,
+            "num": 1,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          }
+        ]
+      }
+    ],
+    "mysticCodes": {
+      "500101": {
+        "id": 500101,
+        "name": "SYN_MC_ORDER_CHANGE",
+        "detail": "Synthetic Order Change Mystic Code",
+        "extraAssets": {
+          "item": {
+            "male": "",
+            "female": ""
+          },
+          "masterFace": {
+            "male": "",
+            "female": ""
+          },
+          "masterFigure": {
+            "male": "",
+            "female": ""
+          }
+        },
+        "skills": [
+          {
+            "id": 300501,
+            "name": "SYN_MC_S1_PARTY_ATK",
+            "ruby": "SYN_MC_S1_PARTY_ATK",
+            "type": "active",
+            "coolDown": [
+              12,
+              12,
+              12,
+              12,
+              12,
+              11,
+              11,
+              11,
+              11,
+              10
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7016,
+                "funcType": "addState",
+                "funcTargetType": "ptAll",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [
+                  {
+                    "id": 6004,
+                    "name": "SYN_ATK_UP",
+                    "detail": "SYN_ATK_UP",
+                    "type": "upAtk",
+                    "buffGroup": 0,
+                    "vals": [],
+                    "tvals": [],
+                    "ckSelfIndv": [],
+                    "ckOpIndv": [],
+                    "maxRate": 5000
+                  }
+                ],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  },
+                  {
+                    "Rate": 1000,
+                    "Turn": 1,
+                    "Count": -1,
+                    "Value": 300
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 0,
+            "num": 1,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          },
+          {
+            "id": 300502,
+            "name": "SYN_MC_S2_GAIN_STAR",
+            "ruby": "SYN_MC_S2_GAIN_STAR",
+            "type": "active",
+            "coolDown": [
+              12,
+              12,
+              12,
+              12,
+              12,
+              11,
+              11,
+              11,
+              11,
+              10
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7017,
+                "funcType": "gainStar",
+                "funcTargetType": "ptAll",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  },
+                  {
+                    "Rate": 1000,
+                    "Value": 15
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 0,
+            "num": 2,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          },
+          {
+            "id": 300503,
+            "name": "SYN_MC_S3_ORDER_CHANGE",
+            "ruby": "SYN_MC_S3_ORDER_CHANGE",
+            "type": "active",
+            "coolDown": [
+              15,
+              15,
+              15,
+              15,
+              15,
+              14,
+              14,
+              14,
+              14,
+              13
+            ],
+            "individuality": [],
+            "actIndividuality": [],
+            "functions": [
+              {
+                "funcId": 7018,
+                "funcType": "replaceMember",
+                "funcTargetType": "ptselectOneSub",
+                "funcTargetTeam": "player",
+                "funcPopupText": "",
+                "functvals": [],
+                "overWriteTvalsList": [],
+                "funcquestTvals": [],
+                "funcGroup": [],
+                "traitVals": [],
+                "buffs": [],
+                "svals": [
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  },
+                  {
+                    "Rate": 1000
+                  }
+                ]
+              }
+            ],
+            "skillSvts": [],
+            "svtId": 0,
+            "num": 3,
+            "priority": 1,
+            "strengthStatus": 0,
+            "condQuestId": 0,
+            "condQuestPhase": 0,
+            "condLv": 0,
+            "condLimitCount": 0,
+            "extraPassive": []
+          }
+        ],
+        "expRequired": [
+          0,
+          100,
+          200,
+          300,
+          400,
+          500,
+          600,
+          700,
+          800,
+          900
+        ],
+        "costumes": []
+      }
+    },
+    "questPhases": {
+      "9100101": {
+        "id": 91001,
+        "name": "SYN_QUEST_3WAVE_FARM",
+        "type": "free",
+        "flags": [],
+        "consumeType": "ap",
+        "consume": 40,
+        "afterClear": "repeatLast",
+        "recommendLv": "90",
+        "spotId": 1,
+        "warId": 1,
+        "phase": 1,
+        "className": [
+          "assassin"
+        ],
+        "individuality": [
+          9001
+        ],
+        "phaseIndividuality": [],
+        "exp": 1000,
+        "bond": 815,
+        "stages": [
+          {
+            "wave": 1,
+            "enemyFieldPosCount": 3,
+            "enemies": [
+              {
+                "deck": "enemy",
+                "deckId": 1,
+                "npcId": 1,
+                "roleType": "normal",
+                "name": "SYN_MOB_W1_A",
+                "svt": {
+                  "id": 109001,
+                  "collectionNo": 0,
+                  "name": "SYN_MOB_W1_A",
+                  "classId": 6,
+                  "type": "enemy",
+                  "rarity": 3,
+                  "attribute": "earth",
+                  "face": "",
+                  "traits": [
+                    1001
+                  ],
+                  "starGen": 100,
+                  "instantDeathChance": 500
+                },
+                "lv": 80,
+                "atk": 6000,
+                "hp": 24000,
+                "deathRate": 500,
+                "criticalRate": 100,
+                "chargeTurn": 3,
+                "traits": [
+                  1001
+                ],
+                "serverMod": {
+                  "tdRate": 1000,
+                  "tdAttackRate": 1000,
+                  "starRate": 1000
+                }
+              },
+              {
+                "deck": "enemy",
+                "deckId": 2,
+                "npcId": 2,
+                "roleType": "normal",
+                "name": "SYN_MOB_W1_B",
+                "svt": {
+                  "id": 109001,
+                  "collectionNo": 0,
+                  "name": "SYN_MOB_W1_B",
+                  "classId": 6,
+                  "type": "enemy",
+                  "rarity": 3,
+                  "attribute": "earth",
+                  "face": "",
+                  "traits": [
+                    1001
+                  ],
+                  "starGen": 100,
+                  "instantDeathChance": 500
+                },
+                "lv": 80,
+                "atk": 6000,
+                "hp": 28000,
+                "deathRate": 500,
+                "criticalRate": 100,
+                "chargeTurn": 3,
+                "traits": [
+                  1001
+                ],
+                "serverMod": {
+                  "tdRate": 1000,
+                  "tdAttackRate": 1000,
+                  "starRate": 1000
+                }
+              },
+              {
+                "deck": "enemy",
+                "deckId": 3,
+                "npcId": 3,
+                "roleType": "normal",
+                "name": "SYN_MOB_W1_C",
+                "svt": {
+                  "id": 109001,
+                  "collectionNo": 0,
+                  "name": "SYN_MOB_W1_C",
+                  "classId": 6,
+                  "type": "enemy",
+                  "rarity": 3,
+                  "attribute": "earth",
+                  "face": "",
+                  "traits": [
+                    1001
+                  ],
+                  "starGen": 100,
+                  "instantDeathChance": 500
+                },
+                "lv": 80,
+                "atk": 6000,
+                "hp": 24000,
+                "deathRate": 500,
+                "criticalRate": 100,
+                "chargeTurn": 3,
+                "traits": [
+                  1001
+                ],
+                "serverMod": {
+                  "tdRate": 1000,
+                  "tdAttackRate": 1000,
+                  "starRate": 1000
+                }
+              }
+            ]
+          },
+          {
+            "wave": 2,
+            "enemyFieldPosCount": 3,
+            "enemies": [
+              {
+                "deck": "enemy",
+                "deckId": 1,
+                "npcId": 4,
+                "roleType": "normal",
+                "name": "SYN_MOB_W2_A",
+                "svt": {
+                  "id": 109001,
+                  "collectionNo": 0,
+                  "name": "SYN_MOB_W2_A",
+                  "classId": 6,
+                  "type": "enemy",
+                  "rarity": 3,
+                  "attribute": "earth",
+                  "face": "",
+                  "traits": [
+                    1001
+                  ],
+                  "starGen": 100,
+                  "instantDeathChance": 500
+                },
+                "lv": 80,
+                "atk": 6000,
+                "hp": 55000,
+                "deathRate": 500,
+                "criticalRate": 100,
+                "chargeTurn": 3,
+                "traits": [
+                  1001
+                ],
+                "serverMod": {
+                  "tdRate": 1000,
+                  "tdAttackRate": 1000,
+                  "starRate": 1000
+                }
+              },
+              {
+                "deck": "enemy",
+                "deckId": 2,
+                "npcId": 5,
+                "roleType": "normal",
+                "name": "SYN_MIDBOSS_W2_B",
+                "svt": {
+                  "id": 109001,
+                  "collectionNo": 0,
+                  "name": "SYN_MIDBOSS_W2_B",
+                  "classId": 6,
+                  "type": "enemy",
+                  "rarity": 3,
+                  "attribute": "earth",
+                  "face": "",
+                  "traits": [
+                    1001,
+                    2001
+                  ],
+                  "starGen": 100,
+                  "instantDeathChance": 500
+                },
+                "lv": 80,
+                "atk": 6000,
+                "hp": 124000,
+                "deathRate": 500,
+                "criticalRate": 100,
+                "chargeTurn": 3,
+                "traits": [
+                  1001,
+                  2001
+                ],
+                "serverMod": {
+                  "tdRate": 1000,
+                  "tdAttackRate": 1000,
+                  "starRate": 1000
+                }
+              }
+            ]
+          },
+          {
+            "wave": 3,
+            "enemyFieldPosCount": 3,
+            "enemies": [
+              {
+                "deck": "enemy",
+                "deckId": 1,
+                "npcId": 6,
+                "roleType": "normal",
+                "name": "SYN_MOB_W3_A",
+                "svt": {
+                  "id": 109001,
+                  "collectionNo": 0,
+                  "name": "SYN_MOB_W3_A",
+                  "classId": 6,
+                  "type": "enemy",
+                  "rarity": 3,
+                  "attribute": "earth",
+                  "face": "",
+                  "traits": [
+                    1001
+                  ],
+                  "starGen": 100,
+                  "instantDeathChance": 500
+                },
+                "lv": 80,
+                "atk": 6000,
+                "hp": 85000,
+                "deathRate": 500,
+                "criticalRate": 100,
+                "chargeTurn": 3,
+                "traits": [
+                  1001
+                ],
+                "serverMod": {
+                  "tdRate": 1000,
+                  "tdAttackRate": 1000,
+                  "starRate": 1000
+                }
+              },
+              {
+                "deck": "enemy",
+                "deckId": 2,
+                "npcId": 7,
+                "roleType": "normal",
+                "name": "SYN_BOSS_W3_B",
+                "svt": {
+                  "id": 109001,
+                  "collectionNo": 0,
+                  "name": "SYN_BOSS_W3_B",
+                  "classId": 6,
+                  "type": "enemy",
+                  "rarity": 3,
+                  "attribute": "earth",
+                  "face": "",
+                  "traits": [
+                    1001,
+                    2001,
+                    2002
+                  ],
+                  "starGen": 100,
+                  "instantDeathChance": 500
+                },
+                "lv": 80,
+                "atk": 6000,
+                "hp": 340000,
+                "deathRate": 500,
+                "criticalRate": 100,
+                "chargeTurn": 3,
+                "traits": [
+                  1001,
+                  2001,
+                  2002
+                ],
+                "serverMod": {
+                  "tdRate": 1000,
+                  "tdAttackRate": 1000,
+                  "starRate": 1000
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

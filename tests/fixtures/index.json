@@ -70,6 +70,34 @@
       "synthetic": true,
       "bytes": 2692,
       "sha256": "46d72139518f951c308881896693c2ee723b1f4f6f1f2558098a910b235f314a"
+    },
+    {
+      "id": "laplace_3wave_scenario",
+      "domain": "laplace",
+      "path": "tests/fixtures/laplace/synthetic_3wave_scenario.json",
+      "usedBySteps": [
+        "P0.04",
+        "P5.01",
+        "P5.02"
+      ],
+      "purpose": "Synthetic anonymized 3-wave quest, 4-servant team, Order-Change Mystic Code, and 12-action Arts loop + OC+1 NP chain scenario for Laplace differential verification.",
+      "synthetic": true,
+      "bytes": 167161,
+      "sha256": "9b6f488531d77a41debe9907f74df3b0b61837ae4cb669de163b252f68726010"
+    },
+    {
+      "id": "laplace_3wave_golden_min_roll",
+      "domain": "laplace",
+      "path": "tests/fixtures/laplace/golden_3wave_min_roll.json",
+      "usedBySteps": [
+        "P0.04",
+        "P5.01",
+        "P5.02"
+      ],
+      "purpose": "Per-action minimum-roll (random=900) golden trace generated directly from unmodified locked upstream Chaldea 980ee5c7664f8707dce58c3dc35e417f298eb74d.",
+      "synthetic": true,
+      "bytes": 10220,
+      "sha256": "adc8c9512b57b67e3645b8eb420ee79ffb596980638263f8b9184e0d7403e9bf"
     }
   ]
 }

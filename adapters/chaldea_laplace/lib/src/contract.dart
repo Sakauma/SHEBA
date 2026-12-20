@@ -139,21 +139,93 @@ final class LaplaceTraceStep {
     required List<int> damageByTarget,
     required this.waveChanged,
     required this.isBattleWin,
+    List<String?> backupAllies = const <String?>[],
+    this.enemyTargetIndex = 0,
+    this.playerTargetIndex = 0,
+    List<int> allyHp = const <int>[],
+    List<int> npDelta = const <int>[],
+    this.criticalStarsX100 = 0,
+    List<int> buffCounts = const <int>[],
   })  : onFieldAllies = List<String?>.unmodifiable(onFieldAllies),
+        backupAllies = List<String?>.unmodifiable(backupAllies),
+        allyHp = List<int>.unmodifiable(allyHp),
         enemyHp = List<int>.unmodifiable(enemyHp),
         allyNp = List<int>.unmodifiable(allyNp),
-        damageByTarget = List<int>.unmodifiable(damageByTarget);
+        npDelta = List<int>.unmodifiable(npDelta),
+        damageByTarget = List<int>.unmodifiable(damageByTarget),
+        buffCounts = List<int>.unmodifiable(buffCounts);
+
+  factory LaplaceTraceStep.fromJson(Map<String, Object?> json) {
+    List<int> readIntList(String key) {
+      final Object? raw = json[key];
+      if (raw is! List<Object?>) return const <int>[];
+      return raw.map((Object? e) => (e! as num).toInt()).toList(growable: false);
+    }
+
+    List<String?> readNullableStringList(String key) {
+      final Object? raw = json[key];
+      if (raw is! List<Object?>) return const <String?>[];
+      return raw.map((Object? e) => e as String?).toList(growable: false);
+    }
+
+    return LaplaceTraceStep(
+      actionIndex: (json['actionIndex']! as num).toInt(),
+      wave: (json['wave']! as num).toInt(),
+      turn: (json['turn']! as num).toInt(),
+      actionId: json['actionId']! as String,
+      onFieldAllies: readNullableStringList('onFieldAllies'),
+      backupAllies: readNullableStringList('backupAllies'),
+      enemyTargetIndex: (json['enemyTargetIndex'] as num?)?.toInt() ?? 0,
+      playerTargetIndex: (json['playerTargetIndex'] as num?)?.toInt() ?? 0,
+      allyHp: readIntList('allyHp'),
+      enemyHp: readIntList('enemyHp'),
+      allyNp: readIntList('allyNp'),
+      npDelta: readIntList('npDelta'),
+      damageByTarget: readIntList('damageByTarget'),
+      criticalStarsX100: (json['criticalStarsX100'] as num?)?.toInt() ?? 0,
+      buffCounts: readIntList('buffCounts'),
+      waveChanged: json['waveChanged']! as bool,
+      isBattleWin: json['isBattleWin']! as bool,
+    );
+  }
 
   final int actionIndex;
   final int wave;
   final int turn;
   final String actionId;
   final List<String?> onFieldAllies;
+  final List<String?> backupAllies;
+  final int enemyTargetIndex;
+  final int playerTargetIndex;
+  final List<int> allyHp;
   final List<int> enemyHp;
   final List<int> allyNp;
+  final List<int> npDelta;
   final List<int> damageByTarget;
+  final int criticalStarsX100;
+  final List<int> buffCounts;
   final bool waveChanged;
   final bool isBattleWin;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'actionIndex': actionIndex,
+        'wave': wave,
+        'turn': turn,
+        'actionId': actionId,
+        'onFieldAllies': onFieldAllies,
+        'backupAllies': backupAllies,
+        'enemyTargetIndex': enemyTargetIndex,
+        'playerTargetIndex': playerTargetIndex,
+        'allyHp': allyHp,
+        'enemyHp': enemyHp,
+        'allyNp': allyNp,
+        'npDelta': npDelta,
+        'damageByTarget': damageByTarget,
+        'criticalStarsX100': criticalStarsX100,
+        'buffCounts': buffCounts,
+        'waveChanged': waveChanged,
+        'isBattleWin': isBattleWin,
+      };
 }
 
 /// First field-level mismatch located by the Laplace differential comparator.
@@ -178,6 +250,80 @@ final class LaplaceTraceMismatch {
   String toString() =>
       'Wave $wave, Turn $turn, Action $actionIndex, field $field: '
       'expected=$expected, actual=$actual';
+}
+
+/// Compares two per-action Laplace traces and returns the first field-level
+/// mismatch (`Wave W, Turn T, Action A, field <F>`), or `null` if identical.
+LaplaceTraceMismatch? diffLaplaceTraces(
+  List<LaplaceTraceStep> expected,
+  List<LaplaceTraceStep> actual,
+) {
+  final int minLen =
+      expected.length < actual.length ? expected.length : actual.length;
+  for (int i = 0; i < minLen; i++) {
+    final LaplaceTraceStep exp = expected[i];
+    final LaplaceTraceStep act = actual[i];
+    final List<(String, Object?, Object?)> checks = <(String, Object?, Object?)>[
+      ('actionIndex', exp.actionIndex, act.actionIndex),
+      ('wave', exp.wave, act.wave),
+      ('turn', exp.turn, act.turn),
+      ('actionId', exp.actionId, act.actionId),
+      ('onFieldAllies', exp.onFieldAllies, act.onFieldAllies),
+      ('backupAllies', exp.backupAllies, act.backupAllies),
+      ('enemyTargetIndex', exp.enemyTargetIndex, act.enemyTargetIndex),
+      ('playerTargetIndex', exp.playerTargetIndex, act.playerTargetIndex),
+      ('allyHp', exp.allyHp, act.allyHp),
+      ('enemyHp', exp.enemyHp, act.enemyHp),
+      ('allyNp', exp.allyNp, act.allyNp),
+      ('npDelta', exp.npDelta, act.npDelta),
+      ('damageByTarget', exp.damageByTarget, act.damageByTarget),
+      ('criticalStarsX100', exp.criticalStarsX100, act.criticalStarsX100),
+      ('buffCounts', exp.buffCounts, act.buffCounts),
+      ('waveChanged', exp.waveChanged, act.waveChanged),
+      ('isBattleWin', exp.isBattleWin, act.isBattleWin),
+    ];
+    for (final (String field, Object? expVal, Object? actVal) in checks) {
+      if (!_deepEquals(expVal, actVal)) {
+        return LaplaceTraceMismatch(
+          wave: exp.wave,
+          turn: exp.turn,
+          actionIndex: exp.actionIndex,
+          field: field,
+          expected: expVal,
+          actual: actVal,
+        );
+      }
+    }
+  }
+  if (expected.length != actual.length) {
+    final int wave = expected.isNotEmpty
+        ? expected.last.wave
+        : (actual.isNotEmpty ? actual.last.wave : 1);
+    final int turn = expected.isNotEmpty
+        ? expected.last.turn
+        : (actual.isNotEmpty ? actual.last.turn : 1);
+    return LaplaceTraceMismatch(
+      wave: wave,
+      turn: turn,
+      actionIndex: minLen,
+      field: 'traceLength',
+      expected: expected.length,
+      actual: actual.length,
+    );
+  }
+  return null;
+}
+
+bool _deepEquals(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is List<Object?> && b is List<Object?>) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (!_deepEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
 }
 
 /// Structured error factories shared by headless Laplace execution.

@@ -1,0 +1,688 @@
+{
+  "schemaVersion": 1,
+  "sourceId": "chaldea",
+  "repo": "chaldea-center/chaldea",
+  "commit": "980ee5c7664f8707dce58c3dc35e417f298eb74d",
+  "license": "AGPL-3.0",
+  "syncedFileCount": 113,
+  "files": [
+    {
+      "upstreamPath": "lib/app/battle/functions/add_field_change_to_field.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/add_field_change_to_field.dart",
+      "sourceSha256": "2aa5ab43feea919e8fd19eab7885c0db6b62ac0c3aab2d83b9feef174f4743c0",
+      "syncedBytes": 1279
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/add_state.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/add_state.dart",
+      "sourceSha256": "6d13e91622ce90c933d57afa158ecfbab4ccb3c9edf77dba9fcbb88b77f955e4",
+      "syncedBytes": 13353
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/battle_point_calc.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/battle_point_calc.dart",
+      "sourceSha256": "81c0f5c0e7bbc5edb892addb809d85077d2a44b69a54722e2cf1676ac51a2cf2",
+      "syncedBytes": 6986
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/break_gauge_up.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/break_gauge_up.dart",
+      "sourceSha256": "7256bfc789688046ee544674840d376d3eb6693bccbdc7abca1a01bb9676ed97",
+      "syncedBytes": 1703
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/buff_turn_count.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/buff_turn_count.dart",
+      "sourceSha256": "8e83c23de010feecac73e23e51bba28bfc7381af573d5391012c7e5759db97e2",
+      "syncedBytes": 2229
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/call_servant.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/call_servant.dart",
+      "sourceSha256": "fe679e5fd86e53f778900ce63e6861c9169ff4d193eb347fabe566aba578afe3",
+      "syncedBytes": 1948
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/damage.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/damage.dart",
+      "sourceSha256": "4367cdce70840defe656bd757c61883303ff6c673ac7944689799d24374fb09c",
+      "syncedBytes": 37637
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/damage_np_counter.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/damage_np_counter.dart",
+      "sourceSha256": "80121d3fd39d1e8abd314d078bc425e12e0cb144764fa02369f9bb2cc0689641",
+      "syncedBytes": 3277
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/function_executor.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/function_executor.dart",
+      "sourceSha256": "0273c4bf2700ad5d1bb0f0122a43b759d25bc9770d40de4bf7adbf323690c72e",
+      "syncedBytes": 49580
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/gain_hp.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/gain_hp.dart",
+      "sourceSha256": "016a9938d96b87462890542c1068f4d09fff98af1401a2081e1d5a34fb006212",
+      "syncedBytes": 4571
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/gain_hp_from_targets.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/gain_hp_from_targets.dart",
+      "sourceSha256": "ef9b2a5d14c0177efd9ab6c9fb45e4cf3853a2df6a9c58d13a4a627d75811dc1",
+      "syncedBytes": 2627
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/gain_np.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/gain_np.dart",
+      "sourceSha256": "13fbc1c65b897d5107324dc616f372d9a9c618044f331927e44c90ab38aef4e8",
+      "syncedBytes": 5864
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/gain_np_from_targets.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/gain_np_from_targets.dart",
+      "sourceSha256": "997929c1c97539d779c38adc3e2742a94837bff3772518af4fabcb489401573e",
+      "syncedBytes": 3026
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/gain_np_target_sum.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/gain_np_target_sum.dart",
+      "sourceSha256": "cd183b613366f879d635fde1808763651ed8413c414351820ed2079459772e7c",
+      "syncedBytes": 1848
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/gain_star.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/gain_star.dart",
+      "sourceSha256": "207814d34a0a93874cae36e2bd318f28981fb04e3239edecc1e6acde84519735",
+      "syncedBytes": 1146
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/hasten_npturn.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/hasten_npturn.dart",
+      "sourceSha256": "3000774d106a5d9a7ef8a1eda8cc1fcec6c1fd826ef77c341a6b5cecbd4ccd7c",
+      "syncedBytes": 2415
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/instant_death.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/instant_death.dart",
+      "sourceSha256": "f7b81642c8696e9ab296b7c50fe2654eaf4d63fa8151ad32e9c83737ec43721a",
+      "syncedBytes": 6134
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/move_state.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/move_state.dart",
+      "sourceSha256": "72842d4e324f74e3444c2510f2e2e25c647a83668ce256d600ede87cb7cc63b9",
+      "syncedBytes": 2398
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/move_to_last_sub_member.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/move_to_last_sub_member.dart",
+      "sourceSha256": "42ec1cf11b21ebbc350b074c4fe791aed51e3ced3cfe0a0b4b1d35bb9825abab",
+      "syncedBytes": 1744
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/replace_member.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/replace_member.dart",
+      "sourceSha256": "9f896c0c3bcf46bc22e7df7d1d7aa5b595c00ce209842f4457e8772d4b76e8a6",
+      "syncedBytes": 2321
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/shift_servant.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/shift_servant.dart",
+      "sourceSha256": "68a713f78c64167cb060c694d278b62e6264fe8856d0482aab938092dca29b83",
+      "syncedBytes": 2139
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/skill_charge_turn.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/skill_charge_turn.dart",
+      "sourceSha256": "499699672ac838007af67224fcc4fc79f3bc074b25143296920fb7c7bae79447",
+      "syncedBytes": 2581
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/sub_field_buff.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/sub_field_buff.dart",
+      "sourceSha256": "315ff050018fdfcac4b4e3c6ec7c41d93f076cb20381d573c7dbe24259f5e694",
+      "syncedBytes": 3634
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/sub_state.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/sub_state.dart",
+      "sourceSha256": "6595af2b27ab00be9ebd71c59a3a654420203c40d6e4c7f5951efbe0d8118db6",
+      "syncedBytes": 5707
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/transform_servant.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/transform_servant.dart",
+      "sourceSha256": "2290afb3779d5ddaadbc3abec7d93808a5d3e3ca9153abdfe0da454a540774fb",
+      "syncedBytes": 2324
+    },
+    {
+      "upstreamPath": "lib/app/battle/functions/update_entry_positions.dart",
+      "localPath": "lib/src/upstream/app/battle/functions/update_entry_positions.dart",
+      "sourceSha256": "bcb6f06f6303b824a3ff1d7b8d97e118f830a870245ac1e08246d6e45eba1c43",
+      "syncedBytes": 1262
+    },
+    {
+      "upstreamPath": "lib/app/battle/interactions/_delegate.dart",
+      "localPath": "lib/src/upstream/app/battle/interactions/_delegate.dart",
+      "sourceSha256": "3946b5855dc9a8ef298b6b11698d4c2d2847068250f94792678cfb6f1cd1b882",
+      "syncedBytes": 4281
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/ai.dart",
+      "localPath": "lib/src/upstream/app/battle/models/ai.dart",
+      "sourceSha256": "9ae6e8625b73a18f703eff39c8b48d44df2e30a56cb65d638a8e4d8a4a891811",
+      "syncedBytes": 14542
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/battle.dart",
+      "localPath": "lib/src/upstream/app/battle/models/battle.dart",
+      "sourceSha256": "299b21dedf00d020a14a40553d638e445268c4c6c77abc7b1f0419cf4ba52556",
+      "syncedBytes": 66466
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/buff.dart",
+      "localPath": "lib/src/upstream/app/battle/models/buff.dart",
+      "sourceSha256": "d756b90a69b4f5613458528642243664b86e23d5787f88be4f8da9398ad0dcbb",
+      "syncedBytes": 31915
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/card_dmg.dart",
+      "localPath": "lib/src/upstream/app/battle/models/card_dmg.dart",
+      "sourceSha256": "a4ecf3867f1b895007dcc9834a3da8be9dd968986ca626c713864b11b558f7b4",
+      "syncedBytes": 770
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/command_card.dart",
+      "localPath": "lib/src/upstream/app/battle/models/command_card.dart",
+      "sourceSha256": "b0356a6db43569f7c808fb2b8529e0f71fae0b80b0a4d965a0c7539507036fa0",
+      "syncedBytes": 6426
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/craft_essence_entity.dart",
+      "localPath": "lib/src/upstream/app/battle/models/craft_essence_entity.dart",
+      "sourceSha256": "c46912c0d0e6dd6d0afe687c5e7d8032916171f9599122fa50f64981e0bcd582",
+      "syncedBytes": 2556
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/skill.dart",
+      "localPath": "lib/src/upstream/app/battle/models/skill.dart",
+      "sourceSha256": "6a89d44acf69c8b55c3cce2222c2ee44651406fa119ae980b7b90c705626bfa5",
+      "syncedBytes": 16047
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/svt_entity.dart",
+      "localPath": "lib/src/upstream/app/battle/models/svt_entity.dart",
+      "sourceSha256": "c82c4259a19495a0e69c83c5f11320b0da31c863fa5d79afa81b7f8a5d5a4e36",
+      "syncedBytes": 99243
+    },
+    {
+      "upstreamPath": "lib/app/battle/models/user.dart",
+      "localPath": "lib/src/upstream/app/battle/models/user.dart",
+      "sourceSha256": "00081cd8db5f2b119ab9cca47c0d59c2e391c2e001db7666bc8227f8ea65b0cd",
+      "syncedBytes": 23666
+    },
+    {
+      "upstreamPath": "lib/app/battle/utils/battle_exception.dart",
+      "localPath": "lib/src/upstream/app/battle/utils/battle_exception.dart",
+      "sourceSha256": "f49e832908b96b3a749c9ed430c2f00337db783d378bdfe20cc0ec27b0a9f6ee",
+      "syncedBytes": 450
+    },
+    {
+      "upstreamPath": "lib/app/battle/utils/battle_logger.dart",
+      "localPath": "lib/src/upstream/app/battle/utils/battle_logger.dart",
+      "sourceSha256": "373f04bcac38cc433be33753bda53515990034034984b4ef963ed4f54b019313",
+      "syncedBytes": 32115
+    },
+    {
+      "upstreamPath": "lib/app/battle/utils/battle_utils.dart",
+      "localPath": "lib/src/upstream/app/battle/utils/battle_utils.dart",
+      "sourceSha256": "05957f4d7153a7b1e515f0e6b55616a4e23fe6406027342745f6bdf93392674f",
+      "syncedBytes": 22146
+    },
+    {
+      "upstreamPath": "lib/app/battle/utils/buff_utils.dart",
+      "localPath": "lib/src/upstream/app/battle/utils/buff_utils.dart",
+      "sourceSha256": "f75e1f7723e140aafab60172eb551e9e7b038776d69a0551ce926864efb0efd6",
+      "syncedBytes": 5908
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/ai.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/ai.g.dart",
+      "sourceSha256": "9f8c12dd9d1e484dfa8c1417577ed0bcce1014538d36ed0952824143f99b7b5b",
+      "syncedBytes": 21051
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/buff.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/buff.g.dart",
+      "sourceSha256": "c26fa5121fd88962f0a9e07944a2c00ea1d235c53059452aa283f886f81f1369",
+      "syncedBytes": 20339
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/class_board.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/class_board.g.dart",
+      "sourceSha256": "a21bbde0eac6a3b140ff89cc5d23e1534aae29150518815d0796aa9fab38a714",
+      "syncedBytes": 9890
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/command_code.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/command_code.g.dart",
+      "sourceSha256": "14080f32e28fb00d3e228c4550ba19de2b9509e648bfbe0182915e0ecf765cc6",
+      "syncedBytes": 1930
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/common.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/common.g.dart",
+      "sourceSha256": "1755b9b9210ffa0b0af4e65ae77c610852ad9857590385c00201e55907b93f99",
+      "syncedBytes": 23937
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/const_data.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/const_data.g.dart",
+      "sourceSha256": "b23b1cacf2e19027d78bfc41abe5b8fdc7a13d869bbe746d428be6499ec9843c",
+      "syncedBytes": 78135
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/daily_bonus.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/daily_bonus.g.dart",
+      "sourceSha256": "97dc32a10e4e125f30f65842307c6a288ea16575836e115626be8b607055dbb8",
+      "syncedBytes": 1309
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/drop_rate.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/drop_rate.g.dart",
+      "sourceSha256": "90428011111a7e791e3d3155a2a5274a43158204ae1abdfa952d34f5bcab50d9",
+      "syncedBytes": 3303
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/enemy_master.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/enemy_master.g.dart",
+      "sourceSha256": "63a72dcb9e56d8991a4b39e793685989025e7f65d83136e7df0ec2efcb66b103",
+      "syncedBytes": 3269
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/event.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/event.g.dart",
+      "sourceSha256": "e88cb63578b7f4e2cab698ac52a290911dba776dedea0b5357b99346fddcdd2f",
+      "syncedBytes": 72816
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/func.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/func.g.dart",
+      "sourceSha256": "80009507f02a0e49336f21082e5967f432bd3692daebf017d911d8eaa8f7b1f1",
+      "syncedBytes": 16635
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/gacha.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/gacha.g.dart",
+      "sourceSha256": "164b562f35ab841457a7fac6add7c0d578fe864d25ac03f09d1f9ed0e9d62459",
+      "syncedBytes": 7878
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/gamedata.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/gamedata.g.dart",
+      "sourceSha256": "4963fe9685747102d906afa11f00ba3ea503915b29f549a1763964154081240f",
+      "syncedBytes": 11383
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/gift.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/gift.g.dart",
+      "sourceSha256": "a1bcfed2e236999aa356a98545f8494b168f274b984802456b4a5c60180e8ed4",
+      "syncedBytes": 785
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/item.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/item.g.dart",
+      "sourceSha256": "0ebde3c8e5a2dde81bc0d56caaddb3954c9a66ed8dc9b4948ab77a92efb880bd",
+      "syncedBytes": 7754
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/mappings.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/mappings.g.dart",
+      "sourceSha256": "0e22b6391d16a9b3f4dcf1be48f594a9b341325a3a68770e159cd86b56a11eed",
+      "syncedBytes": 25193
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/message.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/message.g.dart",
+      "sourceSha256": "6d351a7929539603bf59407786d1dccc9de3fcf331b0f6db7286415d5706a381",
+      "syncedBytes": 3315
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/misc.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/misc.g.dart",
+      "sourceSha256": "b3a598eedb9d144419ab7a0873bf7f3d9c0ef87b0cc4cc4dcc558b365e20edb3",
+      "syncedBytes": 5749
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/mystic_code.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/mystic_code.g.dart",
+      "sourceSha256": "eeb3640758cf182f671b72d51704816a75e0d9c99f4bc8e24672bf212f6c15ee",
+      "syncedBytes": 2926
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/quest.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/quest.g.dart",
+      "sourceSha256": "6fb67ffc01663dde21eab6f8afb0c1074e233050e6b4a7976262385b4451fc5d",
+      "syncedBytes": 62219
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/raw.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/raw.g.dart",
+      "sourceSha256": "bfe1a04a0bb00e3f8fde477ff446fcbeb60cca5b75f1e964b0acb293e5f7f082",
+      "syncedBytes": 8814
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/script.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/script.g.dart",
+      "sourceSha256": "0333d819918c2e7fd434e5540ce380ecab98156c338735917bf1a15b61749a28",
+      "syncedBytes": 1662
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/servant.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/servant.g.dart",
+      "sourceSha256": "f071dc93d266bb89503a70dfef39ef3472ec1b5d180696f18b4c0f761e7ee7b3",
+      "syncedBytes": 63264
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/skill.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/skill.g.dart",
+      "sourceSha256": "2ed3cc8bfdfce82e8223a639fdeb62cf5cdf6ed2a01277529c11c6014d1ae6d7",
+      "syncedBytes": 26671
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/vals.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/vals.g.dart",
+      "sourceSha256": "5540c12c8920ca7849a15f6fc8d2226870785f61fdfbf820ba045b2a60fec4e6",
+      "syncedBytes": 1794
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/war.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/war.g.dart",
+      "sourceSha256": "15d2ebd3475da5cb7eb1e23b9c4e0753f128aea6c6901c9e862b0e9dd74fc55f",
+      "syncedBytes": 19215
+    },
+    {
+      "upstreamPath": "lib/generated/models/gamedata/wiki_data.g.dart",
+      "localPath": "lib/src/upstream/generated/models/gamedata/wiki_data.g.dart",
+      "sourceSha256": "efe1f15e7c1bff8b827d62034d7adb19cfa5008caff5392822f577eea878c52f",
+      "syncedBytes": 12819
+    },
+    {
+      "upstreamPath": "lib/generated/models/userdata/battle.g.dart",
+      "localPath": "lib/src/upstream/generated/models/share_data/battle.g.dart",
+      "sourceSha256": "fb1ad883e56e98912fb7a985a139dcaff8c57ec09a2c400ddec01627c2304d5c",
+      "syncedBytes": 38955
+    },
+    {
+      "upstreamPath": "lib/generated/models/userdata/version.g.dart",
+      "localPath": "lib/src/upstream/generated/models/share_data/version.g.dart",
+      "sourceSha256": "d0a14278c1b8d655f8f4c19f5931a7647270a1284106e84209606991e7fd8566",
+      "syncedBytes": 2236
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/_helper.dart",
+      "localPath": "lib/src/upstream/models/gamedata/_helper.dart",
+      "sourceSha256": "3e84d842e642e7efa8997707677bbdcb46ff9066ad84cf79f2dad47a6a640e1e",
+      "syncedBytes": 437
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/ai.dart",
+      "localPath": "lib/src/upstream/models/gamedata/ai.dart",
+      "sourceSha256": "4e0cb4dad61cfdba7a9fdc75b4a705734e8a84b4dff3c9b6529cf2cffa2e280e",
+      "syncedBytes": 10319
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/buff.dart",
+      "localPath": "lib/src/upstream/models/gamedata/buff.dart",
+      "sourceSha256": "e6e0f43461737e50d1c2510dcef88383d2daaeeb5bfaa70712b1b26269126867",
+      "syncedBytes": 25509
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/class_board.dart",
+      "localPath": "lib/src/upstream/models/gamedata/class_board.dart",
+      "sourceSha256": "010bfd1e78e1aa0738c52d5ee57f64f0f984eea1e14c9d64f352b86bed1b36e5",
+      "syncedBytes": 13032
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/command_code.dart",
+      "localPath": "lib/src/upstream/models/gamedata/command_code.dart",
+      "sourceSha256": "b4d5dfffdf04ac367aebe4dd8913753c7db61bf97bc3a1527e97dce19fc95a1a",
+      "syncedBytes": 2653
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/common.dart",
+      "localPath": "lib/src/upstream/models/gamedata/common.dart",
+      "sourceSha256": "680a16717193d6d354a4c1ba075eae2e6347230c4a553cdd005ef8f411ea228d",
+      "syncedBytes": 45562
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/common_helper.dart",
+      "localPath": "lib/src/upstream/models/gamedata/common_helper.dart",
+      "sourceSha256": "bfb4a71b06ba776741f05ea0b741593f841c1c15607eb93beaa7301a78341a14",
+      "syncedBytes": 1543
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/const_data.dart",
+      "localPath": "lib/src/upstream/models/gamedata/const_data.dart",
+      "sourceSha256": "bd9baa6dde61bb9e0979f3fa8706b1cc7379aa78ec063c011f326bc23d9ef0b9",
+      "syncedBytes": 56242
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/constants.dart",
+      "localPath": "lib/src/upstream/models/gamedata/constants.dart",
+      "sourceSha256": "165b155e91f794d12bbb2625a4194717b08a4fcc7d2fda40954b1b00b8b17efb",
+      "syncedBytes": 418
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/daily_bonus.dart",
+      "localPath": "lib/src/upstream/models/gamedata/daily_bonus.dart",
+      "sourceSha256": "b05365ace4e844518f7f40c94f49fe7653d20a22366cb2da837c959699a50572",
+      "syncedBytes": 1481
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/drop_rate.dart",
+      "localPath": "lib/src/upstream/models/gamedata/drop_rate.dart",
+      "sourceSha256": "dbfc1141acee6a6571ec294a5e66f0d3033abcd7dd29294f290348af23adddc6",
+      "syncedBytes": 5837
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/effect.dart",
+      "localPath": "lib/src/upstream/models/gamedata/effect.dart",
+      "sourceSha256": "2fbced0af460094c4f63a523b659c8235c46d046c44a0a81fe7f576d7a8035ae",
+      "syncedBytes": 13855
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/enemy_master.dart",
+      "localPath": "lib/src/upstream/models/gamedata/enemy_master.dart",
+      "sourceSha256": "babc51d8652234bfc3b9ae1cb27ba8656470a9316bec84181d23370fcc9f5946",
+      "syncedBytes": 2474
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/event.dart",
+      "localPath": "lib/src/upstream/models/gamedata/event.dart",
+      "sourceSha256": "9c7a904c77c94f549209dcf8e9b37a04d7b25cbb4f819ddb3341a043da47171f",
+      "syncedBytes": 66945
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/func.dart",
+      "localPath": "lib/src/upstream/models/gamedata/func.dart",
+      "sourceSha256": "24127a12ee12ca25f334c9b46730a4d1a24a50a2c48b37a2db4c76e0c4aa33ea",
+      "syncedBytes": 25654
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/gacha.dart",
+      "localPath": "lib/src/upstream/models/gamedata/gacha.dart",
+      "sourceSha256": "6315f65a1b283a90dc95eb8bfa8e6dba131f08cdd413f5e1c5da10a1358b2664",
+      "syncedBytes": 12545
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/game_card.dart",
+      "localPath": "lib/src/upstream/models/gamedata/game_card.dart",
+      "sourceSha256": "ac130b5a1f2286423072fd502022e7cc89296b77b6624e32ec93015ef48f01b6",
+      "syncedBytes": 12091
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/gamedata.dart",
+      "localPath": "lib/src/upstream/models/gamedata/gamedata.dart",
+      "sourceSha256": "b6580c34727416c374c2803f1425caa3055be50bc36258d6cb47ed1f9703855f",
+      "syncedBytes": 36161
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/gift.dart",
+      "localPath": "lib/src/upstream/models/gamedata/gift.dart",
+      "sourceSha256": "4b4be9fd65a9b32adcc180ac5da973fddf046c4b6264151da2cbc4065e55f728",
+      "syncedBytes": 810
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/individuality.dart",
+      "localPath": "lib/src/upstream/models/gamedata/individuality.dart",
+      "sourceSha256": "9406ec2abd65b16146311f3fc8ee3b4f1b9927fc3d10e0eeefdff6f03c0165fb",
+      "syncedBytes": 15948
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/item.dart",
+      "localPath": "lib/src/upstream/models/gamedata/item.dart",
+      "sourceSha256": "f2ba7e2c971b2ab9ca5480c8146b091f78e8e08eb1cf6e887ae65ea68be116a5",
+      "syncedBytes": 19634
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/mappings.dart",
+      "localPath": "lib/src/upstream/models/gamedata/mappings.dart",
+      "sourceSha256": "64c9ee5db3c82e38595dc2d84489ba163294477663131bbd38be00a372a902e5",
+      "syncedBytes": 30512
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/message.dart",
+      "localPath": "lib/src/upstream/models/gamedata/message.dart",
+      "sourceSha256": "c9566a51d780e605f9f910abb9adaeb1ff4133044125acae129d7c8a6bf46f7e",
+      "syncedBytes": 4006
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/misc.dart",
+      "localPath": "lib/src/upstream/models/gamedata/misc.dart",
+      "sourceSha256": "69bd609cda8f0f6c644835d52b168b5684eff6e2339e0b4a17690caf04df2658",
+      "syncedBytes": 4438
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/mst_result.dart",
+      "localPath": "lib/src/upstream/models/gamedata/mst_result.dart",
+      "sourceSha256": "b279fa8a34ae21078fc32f2279958cdefe16bb8cc0d8a714e590c8c9c8c05ee9",
+      "syncedBytes": 9837
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/mystic_code.dart",
+      "localPath": "lib/src/upstream/models/gamedata/mystic_code.dart",
+      "sourceSha256": "adce1b039e20fb6a34af7b35d416ba2ac83218e0979bb98bd0fbc03e30f646b5",
+      "syncedBytes": 2594
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/quest.dart",
+      "localPath": "lib/src/upstream/models/gamedata/quest.dart",
+      "sourceSha256": "991ef8412b2ed183ce07b184436474686a41c67b32a71864d4c0d08061fa5887",
+      "syncedBytes": 73257
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/raw.dart",
+      "localPath": "lib/src/upstream/models/gamedata/raw.dart",
+      "sourceSha256": "6571121f5735da82b8ffc568d7572d8d0cd8e988a258ae169bcf2dacd389350b",
+      "syncedBytes": 7639
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/recover.dart",
+      "localPath": "lib/src/upstream/models/gamedata/recover.dart",
+      "sourceSha256": "7fba9606763e5e7af07e883a3fb48d25bb0019b58fde090a355f342b624b09a0",
+      "syncedBytes": 2765
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/reverse.dart",
+      "localPath": "lib/src/upstream/models/gamedata/reverse.dart",
+      "sourceSha256": "860448021acc93ee2802731ec191e3776404f29b30aefcd37d2e4b824c0a5fa6",
+      "syncedBytes": 2471
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/script.dart",
+      "localPath": "lib/src/upstream/models/gamedata/script.dart",
+      "sourceSha256": "0416176031b8a795b6d39f67254952c98468360094043825ff02547e4c2159ec",
+      "syncedBytes": 3881
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/servant.dart",
+      "localPath": "lib/src/upstream/models/gamedata/servant.dart",
+      "sourceSha256": "193077d26bed54c117175f32ad42decf0ce9199dab99dfadcb3754bd65abd140",
+      "syncedBytes": 70706
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/skill.dart",
+      "localPath": "lib/src/upstream/models/gamedata/skill.dart",
+      "sourceSha256": "37a60d2ae2cd0bba05b4644ba266d20a571f47ee95e1d42c8e8072b46aae90fb",
+      "syncedBytes": 39124
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/vals.dart",
+      "localPath": "lib/src/upstream/models/gamedata/vals.dart",
+      "sourceSha256": "b9fcbef28cb5edcadbf6874869d438f3816635786f3028c6a6c51e3b6baee1cd",
+      "syncedBytes": 31610
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/war.dart",
+      "localPath": "lib/src/upstream/models/gamedata/war.dart",
+      "sourceSha256": "4deab35760852639ea837e789196f0512a488f11e515039495430007d36b0132",
+      "syncedBytes": 24129
+    },
+    {
+      "upstreamPath": "lib/models/gamedata/wiki_data.dart",
+      "localPath": "lib/src/upstream/models/gamedata/wiki_data.dart",
+      "sourceSha256": "eb0ebf8de074e877c23a6a702fe41350f0d10287e1c3f26048146dff394213a6",
+      "syncedBytes": 16364
+    },
+    {
+      "upstreamPath": "lib/models/shared/shared.dart",
+      "localPath": "lib/src/upstream/models/shared/shared.dart",
+      "sourceSha256": "ce7a2d4b7c43b30b652269fc8f6ef1646b5a07f5f5681a2747913a6cad60ca4f",
+      "syncedBytes": 2156
+    },
+    {
+      "upstreamPath": "lib/models/userdata/_helper.dart",
+      "localPath": "lib/src/upstream/models/share_data/_helper.dart",
+      "sourceSha256": "8ed9196d84cb125a365b025cddc0a30d1c1f3e78b6fc1c1196bda53363fb2a43",
+      "syncedBytes": 433
+    },
+    {
+      "upstreamPath": "lib/models/userdata/battle.dart",
+      "localPath": "lib/src/upstream/models/share_data/battle.dart",
+      "sourceSha256": "afba119c17a41cedfc92008e79e0816551aa8e6d6ce3d1d800d45eafe82421fe",
+      "syncedBytes": 44707
+    },
+    {
+      "upstreamPath": "lib/models/userdata/version.dart",
+      "localPath": "lib/src/upstream/models/share_data/version.dart",
+      "sourceSha256": "45ef3726095e4cb8c14f9abe643d55fb4f039c931ace82a9e23794a30929621f",
+      "syncedBytes": 5240
+    },
+    {
+      "upstreamPath": "lib/packages/float.dart",
+      "localPath": "lib/src/upstream/packages/float.dart",
+      "sourceSha256": "2ef9739c5281fb7c68d168fec18de7c16f0639250adf06c58eb5b081a142a461",
+      "syncedBytes": 2965
+    },
+    {
+      "upstreamPath": "lib/utils/basic.dart",
+      "localPath": "lib/src/upstream/utils/basic.dart",
+      "sourceSha256": "dd22215dd11bc6a18109580ca3ba6c3fc8a65a1128f9de18068c472924f9737f",
+      "syncedBytes": 9396
+    },
+    {
+      "upstreamPath": "lib/utils/constants.dart",
+      "localPath": "lib/src/upstream/utils/constants.dart",
+      "sourceSha256": "f5ffd30c593e539f26d069425af5a811d2fef9a14ad66db56d941ebe49eef53d",
+      "syncedBytes": 4034
+    },
+    {
+      "upstreamPath": "lib/utils/extension.dart",
+      "localPath": "lib/src/upstream/utils/extension.dart",
+      "sourceSha256": "1aebcb6353c0a7df175148137316c403b8383809ef9c8e4afe717d1f16585955",
+      "syncedBytes": 20246
+    }
+  ]
+}

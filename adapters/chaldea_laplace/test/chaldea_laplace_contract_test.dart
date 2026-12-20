@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:sheba_adapter_chaldea_laplace/sheba_adapter_chaldea_laplace.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
-import 'package:test/test.dart';
 
 void main() {
   group('chaldea_laplace contract', () {

@@ -2,3 +2,9 @@
 library;
 
 export 'src/contract.dart';
+export 'src/laplace_runner.dart';
+export 'src/ports/session_context.dart'
+    show
+        MemoryBattleLoggerPort,
+        OfflineStrictResourcePort,
+        QueueBattleDecisionPort;

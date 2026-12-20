@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Synced verbatim from chaldea-center/chaldea@980ee5c7664f8707dce58c3dc35e417f298eb74d (app/battle/functions/sub_state.dart)
+// ignore_for_file: type=lint, unused_import, unused_element, unused_local_variable, dead_code
+import 'dart:math';
+
+import 'package:sheba_adapter_chaldea_laplace/src/upstream/app/battle/functions/function_executor.dart';
+import 'package:sheba_adapter_chaldea_laplace/src/upstream/app/battle/models/battle.dart';
+import 'package:sheba_adapter_chaldea_laplace/src/upstream/generated/l10n.dart';
+import 'package:sheba_adapter_chaldea_laplace/src/upstream/models/gamedata/gamedata.dart';
+import 'package:sheba_adapter_chaldea_laplace/src/upstream/models/gamedata/individuality.dart';
+
+class SubState {
+  SubState._();
+
+  static Future<void> subState(
+    BattleData battleData,
+    List<int> affectTraits,
+    DataVals dataVals,
+    BattleServantData? activator,
+    List<BattleServantData> targets,
+  ) async {
+    for (final target in targets) {
+      final removeFromStart = dataVals.Value != null && dataVals.Value! > 0;
+      final removeTargetCount = dataVals.Value != null && dataVals.Value2 != null
+          ? max(dataVals.Value!, dataVals.Value2!)
+          : null;
+      int removeCount = 0;
+      final List<BuffData> listToInspect = removeFromStart
+          ? target.battleBuff.originalActiveList.reversed.toList()
+          : target.battleBuff.originalActiveList.toList();
+      final List<int> removedFamilyIndiv = [];
+      final List<BuffData> removedBuffs = [];
+
+      for (int index = listToInspect.length - 1; index >= 0; index -= 1) {
+        final buff = listToInspect[index];
+
+        final substituteAddState = await target.getBuff(battleData, BuffAction.substituteAddState);
+        if (buff.checkField() &&
+            await shouldSubState(
+              battleData,
+              buff,
+              affectTraits,
+              dataVals,
+              activator,
+              target,
+              substituteAddState: substituteAddState,
+            )) {
+          if (substituteAddState != null && substituteAddState.vals.SubstituteSkillId != null) {
+            await FunctionExecutor.executeCustomSkill(
+              battleData: battleData,
+              skillId: substituteAddState.vals.SubstituteSkillId!,
+              activator: target,
+              target: activator,
+              skillLv: substituteAddState.vals.SubstituteSkillLv,
+            );
+          } else {
+            removedBuffs.add(listToInspect.removeAt(index));
+            removeCount += 1;
+            if (buff.vals.AddLinkageTargetIndividualty != null && buff.vals.isBehaveAsFamilyBuff) {
+              removedFamilyIndiv.add(buff.vals.AddLinkageTargetIndividualty!);
+            }
+          }
+        } else if (substituteAddState != null && substituteAddState.vals.ResistSkillId != null) {
+          await FunctionExecutor.executeCustomSkill(
+            battleData: battleData,
+            skillId: substituteAddState.vals.ResistSkillId!,
+            activator: target,
+            target: activator,
+            skillLv: substituteAddState.vals.ResistSkillLv,
+          );
+        }
+
+        if (removeTargetCount != null && removeCount == removeTargetCount) {
+          break;
+        }
+      }
+
+      listToInspect.removeWhere((buff) {
+        final shouldRemove =
+            buff.vals.isBehaveAsFamilyBuff &&
+            buff.vals.getAddIndividuality().any((indiv) => removedFamilyIndiv.contains(indiv));
+        if (shouldRemove) {
+          removedBuffs.add(buff);
+        }
+        return shouldRemove;
+      });
+
+      target.battleBuff.setActiveList(removeFromStart ? listToInspect.reversed.toList() : listToInspect.toList());
+      target.postSubStateProcessing(removedBuffs);
+
+      if (removeCount > 0) {
+        battleData.setFuncResult(target.uniqueId, true);
+      }
+    }
+  }
+
+  static Future<bool> shouldSubState(
+    BattleData battleData,
+    BuffData buff,
+    List<int> affectTraits,
+    DataVals dataVals,
+    BattleServantData? activator,
+    BattleServantData target, {
+    BuffData? substituteAddState,
+  }) async {
+    if (!Individuality.checkSignedIndivPartialMatch(self: buff.getTraits(), signedTarget: affectTraits)) {
+      return false;
+    }
+
+    if (buff.vals.isIgnoreIndividuality || buff.vals.isUnSubStateWhileLinkedToOthers) return false;
+    if (buff.vals.isUnSubState && !dataVals.isForceSubState) return false;
+    if (dataVals.isForceSubState) return true;
+
+    final toleranceSubState = await target.getBuffValue(
+      battleData,
+      BuffAction.toleranceSubstate,
+      opponent: activator,
+      addTraits: affectTraits,
+    );
+    final grantSubState =
+        await activator?.getBuffValue(
+          battleData,
+          BuffAction.grantSubstate,
+          opponent: target,
+          addTraits: affectTraits,
+        ) ??
+        0;
+
+    final substituteRate = substituteAddState?.vals.SubstituteRate ?? 0;
+    final substituteResist = substituteAddState?.vals.SubstituteResist ?? 0;
+    final functionRate = dataVals.Rate ?? 1000;
+    final activationRate = functionRate + grantSubState - substituteRate;
+    final resistRate = toleranceSubState + substituteResist;
+    final success = await battleData.canActivateFunction(activationRate - resistRate);
+    final resultsString = success
+        ? S.current.success
+        : resistRate > 0
+        ? 'GUARD'
+        : 'MISS';
+
+    battleData.battleLogger.debug(
+      '${S.current.effect_target}: ${target.lBattleName} - ${buff.buff.lName.l}'
+      '$resultsString'
+      '${battleData.options.tailoredExecution ? '' : ' [($activationRate - $resistRate) vs ${battleData.options.threshold}]'}',
+    );
+
+    return success;
+  }
+}
