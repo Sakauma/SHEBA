@@ -15,6 +15,7 @@ import '../design/sheba_theme.dart';
 import '../features/bond/bond_overview_view.dart';
 import '../features/events/event_drops_view.dart';
 import '../features/material/material_development_view.dart';
+import '../features/planner/planner_panels.dart';
 import '../features/quartz/quartz_ledger_view.dart';
 import '../features/roster/roster_dex_view.dart';
 import 'sheba_lens_mark.dart';
@@ -3438,6 +3439,14 @@ final class _PrimaryPlanColumn extends StatelessWidget {
     final colors = context.shebaColors;
     final curve = evaluation?.curve ?? const <PlanCurvePoint>[];
     final rows = evaluation?.rows ?? const <PlanSegmentRow>[];
+    final payload = evaluation?.solverPayload;
+    final activeTab = controller.activeTab;
+    final isComputing = activeTab?.jobStatus == WorkspaceJobStatus.computing;
+    final isAdopted =
+        activeTab != null && controller.isTabAdopted(activeTab.key);
+    final adoptedSteps = activeTab == null
+        ? const <int>{}
+        : controller.adoptedStepsForTab(activeTab.key);
     final hasAnyEvents = draft.events.isNotEmpty;
     final noSelectedEvents = hasAnyEvents && draft.selectedEventCount == 0;
 
@@ -3451,6 +3460,44 @@ final class _PrimaryPlanColumn extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (payload != null || isComputing) ...[
+          PlannerActionStrip(
+            isComputing: isComputing,
+            payload: payload,
+            isAdopted: isAdopted,
+            adoptedSteps: adoptedSteps,
+            comparisonVisible: controller.comparisonVisible,
+            onAdoptPlan: controller.adoptActivePlan,
+            onToggleComparison: controller.toggleComparisonPanel,
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (payload?.switchDelta != null) ...[
+          PlannerSwitchDeltaCard(delta: payload!.switchDelta!),
+          const SizedBox(height: 12),
+        ],
+        if (payload != null && !payload.hasPlan) ...[
+          PlannerConflictPanel(payload: payload),
+          const SizedBox(height: 12),
+        ],
+        if (controller.comparisonVisible) ...[
+          PlannerComparisonPanel(
+            activeSnapshot: payload?.toComparisonSnapshot(
+              activeTab?.title ?? draft.mode.label,
+            ),
+            comparisonSnapshot: controller.comparisonSnapshot,
+            selectedComparisonMode: controller.comparisonMode,
+            otherTabs: [
+              for (final t in controller.tabs)
+                if (activeTab == null || t.key != activeTab.key) t,
+            ],
+            selectedTabKey: controller.comparisonTabKey,
+            isLoadingComparison: controller.isLoadingComparison,
+            onSelectMode: (m) => unawaited(controller.selectComparisonMode(m)),
+            onSelectTab: controller.selectComparisonTab,
+          ),
+          const SizedBox(height: 12),
+        ],
         ShebaSurfacePanel(
           padding: insetPad,
           child: Column(
@@ -3625,6 +3672,15 @@ final class _PrimaryPlanColumn extends StatelessWidget {
             ],
           ),
         ),
+        if (payload != null && payload.stepBreakdowns.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          PlannerStepDetailList(
+            steps: payload.stepBreakdowns,
+            isComputing: isComputing,
+            adoptedSteps: adoptedSteps,
+            onAdoptStep: controller.adoptStepOnActiveTab,
+          ),
+        ],
       ],
     );
   }
@@ -3941,7 +3997,38 @@ final class _BudgetSettingsPanel extends StatelessWidget {
               }
             },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
+          SwitchListTile.adaptive(
+            key: const Key('planner_stones_first_switch'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              '羁绊石优先',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            value: draft.stonesFirst,
+            onChanged: (v) => unawaited(
+              controller.updateActivePlanDraft(
+                (c) => c.copyWith(stonesFirst: v),
+              ),
+            ),
+          ),
+          SwitchListTile.adaptive(
+            key: const Key('planner_switch_loss_switch'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              '减少换队（容差 1%）',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            value: draft.switchLoss > 0,
+            onChanged: (v) => unawaited(
+              controller.updateActivePlanDraft(
+                (c) => c.copyWith(switchLoss: v ? 0.01 : 0.0),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(

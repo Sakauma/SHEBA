@@ -8,9 +8,11 @@ import 'package:sheba_adapter_chaldea_data/sheba_adapter_chaldea_data.dart';
 import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
+import 'package:sheba_optimizer/sheba_optimizer.dart';
 
 import 'data/shell_repositories.dart';
 import 'data/sqlite_storage.dart';
+import 'features/planner/optimizer_workspace_evaluator.dart';
 import 'shell/workspace_controller.dart';
 import 'shell/workspace_models.dart';
 
@@ -89,7 +91,7 @@ final class AppDependencies {
     final accountStore = AccountStore(storage);
     final preferences = SqliteAppPreferencesRepository(storage);
     final draftPersistence = SqliteWorkspaceDraftRepository(storage);
-    const evaluator = EmptyWorkspaceEvaluator();
+    final evaluator = OptimizerWorkspaceEvaluator();
     const parser = ChaldeaCatalogParser();
     final transport = catalogTransport ?? HttpCatalogTransport();
     final resolvedCaptureRunner = captureRunner ?? ProcessFgoCaptureRunner();
@@ -142,6 +144,7 @@ final class AppDependencies {
     CapturePreferencesPort? capturePreferences,
     WorkspaceDraftPersistencePort? draftPersistence,
     WorkspaceEvaluatorPort? evaluator,
+    SolverWorkerPort? solverWorker,
     GameDataCatalogStore? catalogStore,
     CatalogParserPort? catalogParser,
     CatalogTransportPort? catalogTransport,
@@ -218,7 +221,8 @@ final class AppDependencies {
     final resolvedCapturePrefs = capturePreferences ?? defaultPrefs;
     final resolvedDrafts =
         draftPersistence ?? SqliteWorkspaceDraftRepository(resolvedStorage);
-    final resolvedEvaluator = evaluator ?? const EmptyWorkspaceEvaluator();
+    final resolvedEvaluator =
+        evaluator ?? OptimizerWorkspaceEvaluator(worker: solverWorker);
     final resolvedParser = catalogParser ?? const ChaldeaCatalogParser();
     final resolvedTransport =
         catalogTransport ?? const OfflineCatalogTransport();

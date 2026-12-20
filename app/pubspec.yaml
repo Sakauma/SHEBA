@@ -21,6 +21,8 @@ dependencies:
     path: ../adapters/fgocapture
   sheba_adapter_js_host:
     path: ../adapters/js_host
+  sheba_adapter_solver_js:
+    path: ../adapters/solver_js
   sheba_bond:
     path: ../packages/bond
   sheba_contracts:
@@ -29,6 +31,8 @@ dependencies:
     path: ../packages/game_data
   sheba_material:
     path: ../packages/material
+  sheba_optimizer:
+    path: ../packages/optimizer
   sheba_quartz:
     path: ../packages/quartz
   sqlite3: ^3.0.0

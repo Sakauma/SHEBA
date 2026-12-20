@@ -2,6 +2,8 @@
 
 import 'package:sheba_contracts/sheba_contracts.dart';
 
+import '../features/planner/planner_models.dart';
+
 /// Top-level sections currently implemented in the desktop shell.
 enum ShellRoute {
   workspace,
@@ -299,6 +301,7 @@ final class PlanEvaluationResult {
     this.actualSpent = const DataPresence<int>.missing(),
     this.remainingBudget = const DataPresence<int>.missing(),
     this.conflict,
+    this.solverPayload,
   });
 
   final RequestContext stamp;
@@ -310,6 +313,7 @@ final class PlanEvaluationResult {
   final DataPresence<int> actualSpent;
   final DataPresence<int> remainingBudget;
   final ShebaError? conflict;
+  final PlannerSolverPayload? solverPayload;
 
   int get totalRuns => rows.fold<int>(0, (sum, row) => sum + row.runs);
   int get totalAp => rows.fold<int>(0, (sum, row) => sum + row.apCost);
@@ -321,6 +325,8 @@ final class PlanDraftConfig {
   PlanDraftConfig({
     this.mode = PlannerPreferenceMode.balanced,
     this.metric = ChartMetricKind.materialSatisfaction,
+    this.stonesFirst = false,
+    this.switchLoss = 0.0,
     this.budgetUnits = 0,
     this.maxBudgetUnits = 120,
     this.budgetStep = 1,
@@ -333,6 +339,8 @@ final class PlanDraftConfig {
 
   final PlannerPreferenceMode mode;
   final ChartMetricKind metric;
+  final bool stonesFirst;
+  final double switchLoss;
   final int budgetUnits;
   final int maxBudgetUnits;
   final int budgetStep;
@@ -349,13 +357,15 @@ final class PlanDraftConfig {
         .map((e) => '${e.eventId}:${e.selected ? 1 : 0}:${e.hasStats ? 1 : 0}')
         .join(',');
     final tgtPart = targets.map((t) => '${t.itemId}:${t.requested}').join(',');
-    return '${mode.code}|${metric.code}|$budgetUnits|$maxBudgetUnits|$evPart|$tgtPart';
+    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|$evPart|$tgtPart';
   }
 
   PlanDraftConfig deepCopy() {
     return PlanDraftConfig(
       mode: mode,
       metric: metric,
+      stonesFirst: stonesFirst,
+      switchLoss: switchLoss,
       budgetUnits: budgetUnits,
       maxBudgetUnits: maxBudgetUnits,
       budgetStep: budgetStep,
@@ -369,6 +379,8 @@ final class PlanDraftConfig {
   PlanDraftConfig copyWith({
     PlannerPreferenceMode? mode,
     ChartMetricKind? metric,
+    bool? stonesFirst,
+    double? switchLoss,
     int? budgetUnits,
     int? maxBudgetUnits,
     int? budgetStep,
@@ -380,6 +392,8 @@ final class PlanDraftConfig {
     return PlanDraftConfig(
       mode: mode ?? this.mode,
       metric: metric ?? this.metric,
+      stonesFirst: stonesFirst ?? this.stonesFirst,
+      switchLoss: switchLoss ?? this.switchLoss,
       budgetUnits: budgetUnits ?? this.budgetUnits,
       maxBudgetUnits: maxBudgetUnits ?? this.maxBudgetUnits,
       budgetStep: budgetStep ?? this.budgetStep,
@@ -393,6 +407,8 @@ final class PlanDraftConfig {
   Map<String, Object?> toJson() => {
         'mode': mode.code,
         'metric': metric.code,
+        'stonesFirst': stonesFirst,
+        'switchLoss': switchLoss,
         'budgetUnits': budgetUnits,
         'maxBudgetUnits': maxBudgetUnits,
         'budgetStep': budgetStep,
@@ -413,6 +429,8 @@ final class PlanDraftConfig {
         (json['metric'] as String?) ??
             ChartMetricKind.materialSatisfaction.code,
       ),
+      stonesFirst: (json['stonesFirst'] as bool?) ?? false,
+      switchLoss: ((json['switchLoss'] as num?) ?? 0.0).toDouble(),
       budgetUnits: (json['budgetUnits'] as int?) ?? 0,
       maxBudgetUnits: (json['maxBudgetUnits'] as int?) ?? 120,
       budgetStep: (json['budgetStep'] as int?) ?? 1,
@@ -443,6 +461,8 @@ final class PlanDraftConfig {
     }
     if (mode != other.mode ||
         metric != other.metric ||
+        stonesFirst != other.stonesFirst ||
+        switchLoss != other.switchLoss ||
         budgetUnits != other.budgetUnits ||
         maxBudgetUnits != other.maxBudgetUnits ||
         budgetStep != other.budgetStep ||
@@ -469,6 +489,8 @@ final class PlanDraftConfig {
   int get hashCode => Object.hash(
         mode,
         metric,
+        stonesFirst,
+        switchLoss,
         budgetUnits,
         maxBudgetUnits,
         budgetStep,

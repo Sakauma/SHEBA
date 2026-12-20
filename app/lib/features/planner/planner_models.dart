@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:sheba_optimizer/sheba_optimizer.dart';
+
+/// Optional metadata accompanying a [SolverRequest] so the desktop planner UI
+/// can display exact unscaled quantities, off-solver byproducts, and verified
+/// bond-threshold dates without altering solver math.
+final class PlannerProblemContext {
+  PlannerProblemContext({
+    required this.request,
+    this.appleUnitAp = 1,
+    this.beam = 0,
+    this.maxNodes = 100000,
+    this.dataVersion = 'local',
+    this.ruleVersion = 'v1',
+    this.planRevision = 1,
+    Map<String, int> itemScaleById = const <String, int>{},
+    Map<String, String> itemNames = const <String, String>{},
+    Map<String, String> eventNames = const <String, String>{},
+    Map<String, String> questNames = const <String, String>{},
+    Map<String, String> teamNames = const <String, String>{},
+    Map<String, String> personNames = const <String, String>{},
+    Map<String, DateTime> windowDateUtcById = const <String, DateTime>{},
+    List<ByproductProjection> byproducts = const <ByproductProjection>[],
+    Map<String, String> choiceIdBySignature = const <String, String>{},
+  })  : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
+        itemNames = Map<String, String>.unmodifiable(itemNames),
+        eventNames = Map<String, String>.unmodifiable(eventNames),
+        questNames = Map<String, String>.unmodifiable(questNames),
+        teamNames = Map<String, String>.unmodifiable(teamNames),
+        personNames = Map<String, String>.unmodifiable(personNames),
+        windowDateUtcById =
+            Map<String, DateTime>.unmodifiable(windowDateUtcById),
+        byproducts = List<ByproductProjection>.unmodifiable(byproducts),
+        choiceIdBySignature =
+            Map<String, String>.unmodifiable(choiceIdBySignature);
+
+  final SolverRequest request;
+
+  /// AP represented by 1 slider/stepper budget unit (e.g. `1` when budget is in
+  /// AP, or `140` / `120` when budget is in golden apple equivalents).
+  final int appleUnitAp;
+  final int beam;
+  final int maxNodes;
+  final String dataVersion;
+  final String ruleVersion;
+  final int planRevision;
+  final Map<String, int> itemScaleById;
+  final Map<String, String> itemNames;
+  final Map<String, String> eventNames;
+  final Map<String, String> questNames;
+  final Map<String, String> teamNames;
+  final Map<String, String> personNames;
+  final Map<String, DateTime> windowDateUtcById;
+  final List<ByproductProjection> byproducts;
+  final Map<String, String> choiceIdBySignature;
+
+  int scaleForItem(String itemId) {
+    final s = itemScaleById[itemId];
+    return (s != null && s > 0) ? s : 1;
+  }
+
+  String labelForItem(String id) => itemNames[id] ?? id;
+  String labelForEvent(String id) => eventNames[id] ?? id;
+  String labelForQuest(String id) => questNames[id] ?? id;
+  String labelForTeam(String id) => teamNames[id] ?? id;
+  String labelForPerson(String id) => personNames[id] ?? id;
+}
+
+/// Verified unlocked bond-stone threshold crossed during a specific step.
+/// NEVER includes unconfirmed dreamfire levels.
+final class PlannerBondStoneCrossing {
+  const PlannerBondStoneCrossing({
+    required this.personId,
+    required this.personName,
+    required this.thresholdAt,
+    required this.stones,
+    required this.windowId,
+    this.estimatedDateUtc,
+  });
+
+  final String personId;
+  final String personName;
+  final int thresholdAt;
+  final int stones;
+  final String windowId;
+  final DateTime? estimatedDateUtc;
+}
+
+/// Per-segment execution delta derived strictly by differencing consecutive
+/// `plan.steps[i].after` cumulative states (`docs/handoff/02-OPTIMIZER.md`).
+final class PlannerStepBreakdown {
+  PlannerStepBreakdown({
+    required this.stepIndex,
+    required this.windowId,
+    required this.eventId,
+    required this.eventName,
+    required this.questId,
+    required this.questName,
+    required this.teamId,
+    required this.teamName,
+    required this.setup,
+    required this.tea,
+    required this.runs,
+    required this.apDelta,
+    required this.grossAppleApDelta,
+    required this.returnedAppleApDelta,
+    required this.netAppleApDelta,
+    required Map<String, int> applesUsedDelta,
+    required Map<String, int> applesReturnedDelta,
+    required Map<String, double> materialDeltas,
+    required Map<String, double> byproductDeltas,
+    required Map<String, int> bondDeltas,
+    required List<PlannerBondStoneCrossing> crossedStones,
+  })  : applesUsedDelta = Map<String, int>.unmodifiable(applesUsedDelta),
+        applesReturnedDelta = Map<String, int>.unmodifiable(applesReturnedDelta),
+        materialDeltas = Map<String, double>.unmodifiable(materialDeltas),
+        byproductDeltas = Map<String, double>.unmodifiable(byproductDeltas),
+        bondDeltas = Map<String, int>.unmodifiable(bondDeltas),
+        crossedStones = List<PlannerBondStoneCrossing>.unmodifiable(
+          crossedStones,
+        );
+
+  final int stepIndex;
+  final String windowId;
+  final String eventId;
+  final String eventName;
+  final String questId;
+  final String questName;
+  final String teamId;
+  final String teamName;
+  final String setup;
+  final bool tea;
+  final int runs;
+  final int apDelta;
+  final int grossAppleApDelta;
+  final int returnedAppleApDelta;
+  final int netAppleApDelta;
+  final Map<String, int> applesUsedDelta;
+  final Map<String, int> applesReturnedDelta;
+  final Map<String, double> materialDeltas;
+  final Map<String, double> byproductDeltas;
+  final Map<String, int> bondDeltas;
+  final List<PlannerBondStoneCrossing> crossedStones;
+
+  int get totalBondDelta =>
+      bondDeltas.values.fold<int>(0, (sum, v) => sum + v);
+}
+
+/// Before/after diff shown when `switchLoss > 0` reduces team switches.
+final class PlannerSwitchDelta {
+  const PlannerSwitchDelta({
+    required this.previousSwaps,
+    required this.reducedSwaps,
+    required this.previousRuns,
+    required this.reducedRuns,
+    required this.previousGrossAppleAp,
+    required this.reducedGrossAppleAp,
+    required this.previousTotalBond,
+    required this.reducedTotalBond,
+    required this.previousStones,
+    required this.reducedStones,
+  });
+
+  final int previousSwaps;
+  final int reducedSwaps;
+  final int previousRuns;
+  final int reducedRuns;
+  final int previousGrossAppleAp;
+  final int reducedGrossAppleAp;
+  final int previousTotalBond;
+  final int reducedTotalBond;
+  final int previousStones;
+  final int reducedStones;
+
+  int get swapsSaved => previousSwaps - reducedSwaps;
+  int get bondDelta => reducedTotalBond - previousTotalBond;
+  int get stonesDelta => reducedStones - previousStones;
+}
+
+/// Compact summary snapshot used for side-by-side plan comparison (2 modes or
+/// 2 open tabs).
+final class PlannerComparisonSnapshot {
+  const PlannerComparisonSnapshot({
+    required this.label,
+    required this.solverStatus,
+    required this.hasPlan,
+    required this.runs,
+    required this.usedAp,
+    required this.grossAppleAp,
+    required this.returnedAppleAp,
+    required this.netAppleAp,
+    required this.swaps,
+    required this.materialRate,
+    required this.totalBond,
+    required this.weightedBond,
+    required this.stones,
+  });
+
+  final String label;
+  final String solverStatus;
+  final bool hasPlan;
+  final int runs;
+  final int usedAp;
+  final int grossAppleAp;
+  final int returnedAppleAp;
+  final int netAppleAp;
+  final int swaps;
+  final double materialRate;
+  final int totalBond;
+  final int weightedBond;
+  final int stones;
+}
+
+/// Rich optimizer output attached to [PlanEvaluationResult] when evaluated by
+/// [OptimizerWorkspaceEvaluator].
+final class PlannerSolverPayload {
+  PlannerSolverPayload({
+    required this.solverStatus,
+    required this.isExhaustive,
+    required this.hasPlan,
+    required this.grossAppleAp,
+    required this.returnedAppleAp,
+    required this.netAppleAp,
+    required this.leftAp,
+    required this.swaps,
+    required this.totalBond,
+    required this.weightedBond,
+    required this.stones,
+    required this.materialRate,
+    required this.curveFromCache,
+    this.closestRuns,
+    this.closestUsedAp,
+    Map<String, double> closestMissingByItem = const <String, double>{},
+    this.conflictAnalysis,
+    this.switchDelta,
+    List<PlannerStepBreakdown> stepBreakdowns = const <PlannerStepBreakdown>[],
+    Map<String, int> applesUsed = const <String, int>{},
+    Map<String, int> applesReturned = const <String, int>{},
+    List<String> skipped = const <String>[],
+  })  : stepBreakdowns = List<PlannerStepBreakdown>.unmodifiable(stepBreakdowns),
+        applesUsed = Map<String, int>.unmodifiable(applesUsed),
+        applesReturned = Map<String, int>.unmodifiable(applesReturned),
+        skipped = List<String>.unmodifiable(skipped),
+        closestMissingByItem = Map<String, double>.unmodifiable(
+          closestMissingByItem,
+        );
+
+  final String solverStatus;
+  final bool isExhaustive;
+  final bool hasPlan;
+  final int grossAppleAp;
+  final int returnedAppleAp;
+  final int netAppleAp;
+  final int leftAp;
+  final int swaps;
+  final int totalBond;
+  final int weightedBond;
+  final int stones;
+  final double materialRate;
+  final bool curveFromCache;
+  final int? closestRuns;
+  final int? closestUsedAp;
+  final Map<String, double> closestMissingByItem;
+  final ConflictAnalysis? conflictAnalysis;
+  final PlannerSwitchDelta? switchDelta;
+  final List<PlannerStepBreakdown> stepBreakdowns;
+  final Map<String, int> applesUsed;
+  final Map<String, int> applesReturned;
+  final List<String> skipped;
+
+  bool get canAdopt => hasPlan;
+
+  PlannerComparisonSnapshot toComparisonSnapshot(String label) {
+    final runs = stepBreakdowns.fold<int>(0, (s, b) => s + b.runs);
+    final usedAp = stepBreakdowns.fold<int>(0, (s, b) => s + b.apDelta);
+    return PlannerComparisonSnapshot(
+      label: label,
+      solverStatus: solverStatus,
+      hasPlan: hasPlan,
+      runs: runs,
+      usedAp: usedAp,
+      grossAppleAp: grossAppleAp,
+      returnedAppleAp: returnedAppleAp,
+      netAppleAp: netAppleAp,
+      swaps: swaps,
+      materialRate: materialRate,
+      totalBond: totalBond,
+      weightedBond: weightedBond,
+      stones: stones,
+    );
+  }
+}
+
+/// Deterministic cache key for `SHEBA.curve` results (`02-OPTIMIZER.md` § P4.05).
+final class PlannerCurveCacheKey {
+  const PlannerCurveCacheKey({
+    required this.inputHash,
+    required this.mode,
+    required this.stonesFirst,
+    required this.switchLoss,
+    required this.beam,
+    required this.maxNodes,
+    required this.budgetsSignature,
+  });
+
+  final String inputHash;
+  final SolverMode mode;
+  final bool stonesFirst;
+  final double switchLoss;
+  final int beam;
+  final int maxNodes;
+  final String budgetsSignature;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlannerCurveCacheKey &&
+          other.inputHash == inputHash &&
+          other.mode == mode &&
+          other.stonesFirst == stonesFirst &&
+          other.switchLoss == switchLoss &&
+          other.beam == beam &&
+          other.maxNodes == maxNodes &&
+          other.budgetsSignature == budgetsSignature;
+
+  @override
+  int get hashCode => Object.hash(
+        inputHash,
+        mode,
+        stonesFirst,
+        switchLoss,
+        beam,
+        maxNodes,
+        budgetsSignature,
+      );
+}

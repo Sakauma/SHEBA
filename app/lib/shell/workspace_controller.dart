@@ -19,6 +19,8 @@ import '../features/bond/bond_snapshot_mapper.dart';
 import '../features/bond/bond_template_state.dart';
 import '../features/events/event_scope_state.dart';
 import '../features/material/material_state.dart';
+import '../features/planner/optimizer_workspace_evaluator.dart';
+import '../features/planner/planner_models.dart';
 import '../features/quartz/quartz_plan_state.dart';
 import '../features/quartz/quartz_snapshot_mapper.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
@@ -111,6 +113,11 @@ final class WorkspaceController extends ChangeNotifier {
     this._captureTasksRootDir,
     this._startupError,
   }) : _imageFetcher = imageFetcher ?? const OfflineImageFetchPort() {
+    if (_evaluator is OptimizerWorkspaceEvaluator) {
+      _evaluator.setProblemProvider(
+        (context, draft) => _plannerProblems[context.accountKey],
+      );
+    }
     if (_startupError == null) {
       _loadInitialState();
     }
@@ -220,6 +227,152 @@ final class WorkspaceController extends ChangeNotifier {
   int _requestSeq = 0;
   int _draftSerial = 0;
   bool _disposed = false;
+
+  final Map<AccountKey, PlannerProblemContext> _plannerProblems = {};
+  final Set<WorkspaceTabKey> _adoptedPlanTabs = {};
+  final Map<WorkspaceTabKey, Set<int>> _adoptedStepsByTab = {};
+  bool _comparisonVisible = false;
+  PlannerPreferenceMode? _comparisonMode;
+  WorkspaceTabKey? _comparisonTabKey;
+  PlannerComparisonSnapshot? _comparisonSnapshot;
+  bool _isLoadingComparison = false;
+
+  bool get comparisonVisible => _comparisonVisible;
+  PlannerPreferenceMode? get comparisonMode => _comparisonMode;
+  WorkspaceTabKey? get comparisonTabKey => _comparisonTabKey;
+  PlannerComparisonSnapshot? get comparisonSnapshot => _comparisonSnapshot;
+  bool get isLoadingComparison => _isLoadingComparison;
+
+  OptimizerWorkspaceEvaluator? get optimizerEvaluator =>
+      _evaluator is OptimizerWorkspaceEvaluator ? _evaluator : null;
+
+  bool isTabAdopted(WorkspaceTabKey key) => _adoptedPlanTabs.contains(key);
+
+  Set<int> adoptedStepsForTab(WorkspaceTabKey key) =>
+      Set<int>.unmodifiable(_adoptedStepsByTab[key] ?? const <int>{});
+
+  PlannerProblemContext? plannerProblemForAccount(AccountKey accountKey) =>
+      _plannerProblems[accountKey];
+
+  /// Binds or clears a compiled [PlannerProblemContext] for [accountKey]
+  /// (strictly per-account isolated) and re-evaluates the active tab if it
+  /// belongs to [accountKey].
+  Future<void> setPlannerProblemForAccount(
+    AccountKey accountKey,
+    PlannerProblemContext? problem,
+  ) async {
+    if (problem == null) {
+      _plannerProblems.remove(accountKey);
+    } else {
+      _plannerProblems[accountKey] = problem;
+    }
+    if (_activeAccountKey == accountKey) {
+      final current = activeTab;
+      if (current != null && current.planDraft != null) {
+        await _evaluateTab(current.key);
+      } else {
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Adopts the currently solved plan on the active tab. Strictly blocked while
+  /// computing or when `plan == null` (`infeasible` / `unknown`).
+  bool adoptActivePlan() {
+    final tab = activeTab;
+    if (tab == null || tab.jobStatus == WorkspaceJobStatus.computing) {
+      return false;
+    }
+    final payload = tab.evaluation?.solverPayload;
+    if (payload == null || !payload.canAdopt) {
+      return false;
+    }
+    _adoptedPlanTabs.add(tab.key);
+    notifyListeners();
+    return true;
+  }
+
+  /// Adopts a single step segment on the active tab. Strictly blocked while
+  /// computing or when `plan == null`.
+  bool adoptStepOnActiveTab(int stepIndex) {
+    final tab = activeTab;
+    if (tab == null || tab.jobStatus == WorkspaceJobStatus.computing) {
+      return false;
+    }
+    final payload = tab.evaluation?.solverPayload;
+    if (payload == null || !payload.canAdopt) {
+      return false;
+    }
+    final set = _adoptedStepsByTab.putIfAbsent(tab.key, () => <int>{});
+    set.add(stepIndex);
+    notifyListeners();
+    return true;
+  }
+
+  void toggleComparisonPanel() {
+    _comparisonVisible = !_comparisonVisible;
+    if (!_comparisonVisible) {
+      _comparisonMode = null;
+      _comparisonTabKey = null;
+      _comparisonSnapshot = null;
+      _isLoadingComparison = false;
+    }
+    notifyListeners();
+  }
+
+  Future<void> selectComparisonMode(PlannerPreferenceMode mode) async {
+    final tab = activeTab;
+    final draft = tab?.planDraft;
+    final evaluator = optimizerEvaluator;
+    if (tab == null || draft == null || evaluator == null) {
+      return;
+    }
+    final accountAtStart = _activeAccountKey;
+    final seqAtStart = _requestSeq;
+    _comparisonVisible = true;
+    _comparisonMode = mode;
+    _comparisonTabKey = null;
+    _isLoadingComparison = true;
+    notifyListeners();
+
+    final stamp = RequestContext(
+      accountKey: tab.key.accountKey,
+      requestId: seqAtStart,
+      snapshotId: draft.baseSnapshotId,
+      planId: tab.key.instanceUuid,
+      inputHash: draft.computeInputSignature(),
+    );
+    final snap = await evaluator.evaluateModeForComparison(
+      context: stamp,
+      draft: draft.deepCopy(),
+      comparisonMode: mode,
+    );
+    if (_disposed || _activeAccountKey != accountAtStart) {
+      return;
+    }
+    _isLoadingComparison = false;
+    _comparisonSnapshot = snap;
+    notifyListeners();
+  }
+
+  void selectComparisonTab(WorkspaceTabKey tabKey) {
+    final bucket = _activeBucket;
+    if (bucket == null) {
+      return;
+    }
+    final idx = bucket.tabs.indexWhere((t) => t.key == tabKey);
+    if (idx < 0) {
+      return;
+    }
+    final otherTab = bucket.tabs[idx];
+    final payload = otherTab.evaluation?.solverPayload;
+    _comparisonVisible = true;
+    _comparisonMode = null;
+    _comparisonTabKey = tabKey;
+    _isLoadingComparison = false;
+    _comparisonSnapshot = payload?.toComparisonSnapshot(otherTab.title);
+    notifyListeners();
+  }
 
   ShellRoute get route => _route;
   ThemePreference get themePreference => _themePreference;
@@ -647,6 +800,14 @@ final class WorkspaceController extends ChangeNotifier {
     // is invalidated on arrival.
     _requestSeq++;
     _activeAccountKey = accountKey;
+    _comparisonVisible = false;
+    _comparisonMode = null;
+    _comparisonTabKey = null;
+    _comparisonSnapshot = null;
+    _isLoadingComparison = false;
+    if (_evaluator is OptimizerWorkspaceEvaluator) {
+      unawaited(_evaluator.cancelActive());
+    }
     _materialError = null;
     _eventScopeError = null;
     _conflictPreviewDiff = null;
@@ -3814,6 +3975,9 @@ final class WorkspaceController extends ChangeNotifier {
     _disposed = true;
     if (isCaptureRunning && _captureCoordinator != null) {
       unawaited(_captureCoordinator!.cancel(_activeCaptureTaskId));
+    }
+    if (_evaluator is OptimizerWorkspaceEvaluator) {
+      unawaited(_evaluator.dispose());
     }
     super.dispose();
   }

@@ -1,0 +1,863 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:sheba_adapter_solver_js/sheba_adapter_solver_js.dart';
+import 'package:sheba_contracts/sheba_contracts.dart';
+import 'package:sheba_optimizer/sheba_optimizer.dart';
+
+import '../../shell/workspace_models.dart';
+import 'planner_models.dart';
+
+/// Callback resolving the active [PlannerProblemContext] for a tab evaluation.
+/// Returning `null` indicates that the account/tab has no compiled solver input
+/// yet, causing [OptimizerWorkspaceEvaluator] to return an honest `waitingData`
+/// result with zero fabricated figures.
+typedef PlannerProblemProvider = PlannerProblemContext? Function(
+  RequestContext context,
+  PlanDraftConfig draft,
+);
+
+/// Production [WorkspaceEvaluatorPort] backed by [SolverJobCoordinator] and
+/// [QuickJsSolverWorker] (`docs/handoff/02-OPTIMIZER.md` § P4.05).
+///
+/// Guarantees:
+/// - Solves the user's current budget point FIRST before populating the
+///   marginal curve.
+/// - Caches `SHEBA.curve` results per `(inputHash, options, budgetsGrid)`.
+/// - Derives per-step deltas strictly by differencing `plan.steps[i].after`.
+/// - Runs [ConflictExplainer] on cloned inputs when `plan == null` without
+///   mutating user locks.
+/// - Returns honest `waitingData` with zero fake figures when no compiled
+///   problem context is available.
+final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
+  OptimizerWorkspaceEvaluator({
+    SolverWorkerPort? worker,
+    PlannerProblemProvider? problemProvider,
+  }) : _injectedWorker = worker {
+    _problemProvider = problemProvider;
+  }
+
+  final SolverWorkerPort? _injectedWorker;
+  PlannerProblemProvider? _problemProvider;
+
+  SolverWorkerPort? _lazyWorker;
+  SolverJobCoordinator? _coordinator;
+  final Map<PlannerCurveCacheKey, List<PlanCurvePoint>> _curveCache =
+      <PlannerCurveCacheKey, List<PlanCurvePoint>>{};
+
+  int _curveCacheHits = 0;
+  int _curveCacheMisses = 0;
+
+  int get curveCacheHits => _curveCacheHits;
+  int get curveCacheMisses => _curveCacheMisses;
+
+  void setProblemProvider(PlannerProblemProvider? provider) {
+    _problemProvider = provider;
+  }
+
+  SolverWorkerPort _ensureWorker() {
+    if (_injectedWorker != null) {
+      return _injectedWorker;
+    }
+    return _lazyWorker ??= QuickJsSolverWorker();
+  }
+
+  SolverJobCoordinator _ensureCoordinator() {
+    return _coordinator ??= SolverJobCoordinator(worker: _ensureWorker());
+  }
+
+  static SolverMode toSolverMode(PlannerPreferenceMode mode) {
+    return switch (mode) {
+      PlannerPreferenceMode.saveApples => SolverMode.save,
+      PlannerPreferenceMode.materialFirst => SolverMode.material,
+      PlannerPreferenceMode.bondFirst => SolverMode.bond,
+      PlannerPreferenceMode.balanced => SolverMode.balanced,
+    };
+  }
+
+  @override
+  Future<PlanEvaluationResult> evaluate({
+    required RequestContext context,
+    required PlanDraftConfig draft,
+  }) async {
+    final problem = _problemProvider?.call(context, draft);
+    if (problem == null) {
+      return PlanEvaluationResult(
+        stamp: context,
+        status: WorkspaceJobStatus.waitingData,
+        targets: draft.targets,
+      );
+    }
+
+    final filteredRequest = _applySelectedEventsFilter(problem.request, draft);
+    if (filteredRequest.selectedEvents.isEmpty) {
+      return PlanEvaluationResult(
+        stamp: context,
+        status: WorkspaceJobStatus.waitingData,
+        targets: draft.targets,
+      );
+    }
+
+    final canonicalJson = filteredRequest.toCanonicalJson();
+    final inputHash = _stableHexHash(canonicalJson);
+    final inputMap =
+        Map<String, Object?>.from(jsonDecode(canonicalJson) as Map);
+    final solverMode = toSolverMode(draft.mode);
+    final unitAp = math.max(1, problem.appleUnitAp);
+    final currentGrossLimit = math.max(0, draft.budgetUnits * unitAp);
+
+    final options = SolverOptions(
+      mode: solverMode,
+      stonesFirst: draft.stonesFirst,
+      switchLoss: draft.switchLoss,
+      grossLimit: currentGrossLimit,
+      beam: problem.beam,
+      maxNodes: problem.maxNodes,
+    );
+
+    final coordinator = _ensureCoordinator();
+    final solveStamp = SolverJobStamp(
+      requestId: coordinator.latestRequestId + 1,
+      accountKey: context.accountKey,
+      snapshotId: context.snapshotId,
+      planRevision: problem.planRevision,
+      dataVersion: problem.dataVersion,
+      ruleVersion: problem.ruleVersion,
+      inputHash: inputHash,
+    );
+
+    // 1. Solve the user's current budget point FIRST.
+    final solveOutcome = await coordinator.submitSolve(
+      SolverJobRequest(
+        stamp: solveStamp,
+        inputJson: inputMap,
+        options: options,
+      ),
+    );
+
+    if (solveOutcome.error != null) {
+      return PlanEvaluationResult(
+        stamp: context,
+        status: WorkspaceJobStatus.conflict,
+        targets: draft.targets,
+        conflict: solveOutcome.error,
+      );
+    }
+    final response = solveOutcome.response;
+    if (solveOutcome.status != SolverOutcomeStatus.accepted ||
+        response == null) {
+      return PlanEvaluationResult(
+        stamp: context,
+        status: WorkspaceJobStatus.waitingData,
+        targets: draft.targets,
+      );
+    }
+
+    // 2. Populate or reuse cached discrete marginal curve.
+    final budgetsUnits = _buildBudgetGridUnits(
+      maxBudgetUnits: draft.maxBudgetUnits,
+      stepUnits: draft.budgetStep,
+      currentUnits: draft.budgetUnits,
+    );
+    final budgetsAp = <int>[for (final u in budgetsUnits) u * unitAp];
+    final cacheKey = PlannerCurveCacheKey(
+      inputHash: inputHash,
+      mode: solverMode,
+      stonesFirst: draft.stonesFirst,
+      switchLoss: draft.switchLoss,
+      beam: problem.beam,
+      maxNodes: problem.maxNodes,
+      budgetsSignature: budgetsAp.join(','),
+    );
+
+    List<PlanCurvePoint> curvePoints;
+    bool curveFromCache;
+    final cached = _curveCache[cacheKey];
+    if (cached != null) {
+      curvePoints = cached;
+      curveFromCache = true;
+      _curveCacheHits++;
+    } else {
+      curveFromCache = false;
+      _curveCacheMisses++;
+      final curveOptions = SolverOptions(
+        mode: solverMode,
+        stonesFirst: draft.stonesFirst,
+        switchLoss: draft.switchLoss,
+        beam: problem.beam,
+        maxNodes: problem.maxNodes,
+      );
+      final curveStamp = SolverJobStamp(
+        requestId: coordinator.latestRequestId + 1,
+        accountKey: context.accountKey,
+        snapshotId: context.snapshotId,
+        planRevision: problem.planRevision,
+        dataVersion: problem.dataVersion,
+        ruleVersion: problem.ruleVersion,
+        inputHash: inputHash,
+      );
+      final curveOutcome = await coordinator.submitCurve(
+        SolverCurveRequest(
+          stamp: curveStamp,
+          inputJson: inputMap,
+          budgets: budgetsAp,
+          options: curveOptions,
+        ),
+      );
+      final curveResp = curveOutcome.response;
+      if (curveResp != null &&
+          curveOutcome.status == SolverOutcomeStatus.accepted) {
+        curvePoints = _mapCurvePoints(
+          curveResp.points,
+          filteredRequest,
+          unitAp,
+        );
+        _curveCache[cacheKey] = curvePoints;
+      } else {
+        curvePoints = const <PlanCurvePoint>[];
+      }
+    }
+
+    // 3. Run ConflictExplainer on cloned inputs whenever plan == null.
+    ConflictAnalysis? conflictAnalysis;
+    if (response.plan == null &&
+        (response.status == 'infeasible' || response.status == 'unknown')) {
+      final worker = _ensureWorker();
+      var probeSeq = 900000;
+      conflictAnalysis = await ConflictExplainer.analyze(
+        originalRequest: filteredRequest,
+        response: response,
+        options: options,
+        probeSolve: (counterfactualReq, probeOpts) async {
+          final probeJson = counterfactualReq.toCanonicalJson();
+          final probeHash = _stableHexHash(probeJson);
+          final probeStamp = SolverJobStamp(
+            requestId: ++probeSeq,
+            accountKey: context.accountKey,
+            snapshotId: context.snapshotId,
+            planRevision: problem.planRevision,
+            dataVersion: problem.dataVersion,
+            ruleVersion: problem.ruleVersion,
+            inputHash: probeHash,
+          );
+          return worker.solve(
+            SolverJobRequest(
+              stamp: probeStamp,
+              inputJson: Map<String, Object?>.from(
+                jsonDecode(probeJson) as Map,
+              ),
+              options: probeOpts,
+            ),
+          );
+        },
+      );
+    }
+
+    return _buildEvaluationResult(
+      context: context,
+      draft: draft,
+      problem: problem,
+      request: filteredRequest,
+      response: response,
+      curvePoints: curvePoints,
+      curveFromCache: curveFromCache,
+      conflictAnalysis: conflictAnalysis,
+    );
+  }
+
+  /// Solves an alternate [PlannerPreferenceMode] on the same frozen problem
+  /// context for side-by-side comparison without mutating the active tab.
+  Future<PlannerComparisonSnapshot?> evaluateModeForComparison({
+    required RequestContext context,
+    required PlanDraftConfig draft,
+    required PlannerPreferenceMode comparisonMode,
+  }) async {
+    final problem = _problemProvider?.call(context, draft);
+    if (problem == null) {
+      return null;
+    }
+    final filteredRequest = _applySelectedEventsFilter(problem.request, draft);
+    if (filteredRequest.selectedEvents.isEmpty) {
+      return null;
+    }
+    final canonicalJson = filteredRequest.toCanonicalJson();
+    final inputHash = _stableHexHash(canonicalJson);
+    final unitAp = math.max(1, problem.appleUnitAp);
+    final options = SolverOptions(
+      mode: toSolverMode(comparisonMode),
+      stonesFirst: draft.stonesFirst,
+      switchLoss: draft.switchLoss,
+      grossLimit: math.max(0, draft.budgetUnits * unitAp),
+      beam: problem.beam,
+      maxNodes: problem.maxNodes,
+    );
+    final worker = _ensureWorker();
+    final resp = await worker.solve(
+      SolverJobRequest(
+        stamp: SolverJobStamp(
+          requestId: context.requestId + 500000,
+          accountKey: context.accountKey,
+          snapshotId: context.snapshotId,
+          planRevision: problem.planRevision,
+          dataVersion: problem.dataVersion,
+          ruleVersion: problem.ruleVersion,
+          inputHash: inputHash,
+        ),
+        inputJson: Map<String, Object?>.from(jsonDecode(canonicalJson) as Map),
+        options: options,
+      ),
+    );
+    final plan = resp.plan;
+    if (plan == null) {
+      return PlannerComparisonSnapshot(
+        label: comparisonMode.label,
+        solverStatus: resp.status,
+        hasPlan: false,
+        runs: 0,
+        usedAp: 0,
+        grossAppleAp: 0,
+        returnedAppleAp: 0,
+        netAppleAp: 0,
+        swaps: 0,
+        materialRate: 0,
+        totalBond: 0,
+        weightedBond: 0,
+        stones: 0,
+      );
+    }
+    final gross = _asInt(plan['grossAppleAp']);
+    final net = _asInt(plan['netAppleAp']);
+    return PlannerComparisonSnapshot(
+      label: comparisonMode.label,
+      solverStatus: resp.status,
+      hasPlan: true,
+      runs: _asInt(plan['runs']),
+      usedAp: _asInt(plan['usedAp']),
+      grossAppleAp: gross,
+      returnedAppleAp: gross - net,
+      netAppleAp: net,
+      swaps: _asInt(plan['switches']),
+      materialRate: _computeMaterialRate(plan, filteredRequest),
+      totalBond: _asInt(plan['totalBond']),
+      weightedBond: _asInt(plan['weightedBond']),
+      stones: _asInt(plan['stones']),
+    );
+  }
+
+  Future<void> cancelActive() async {
+    if (_coordinator?.activeStamp != null) {
+      await _coordinator!.cancelActive();
+    }
+  }
+
+  Future<void> dispose() async {
+    _curveCache.clear();
+    if (_coordinator != null) {
+      await _coordinator!.dispose();
+      _coordinator = null;
+    } else if (_lazyWorker != null) {
+      await _lazyWorker!.dispose();
+    }
+    _lazyWorker = null;
+  }
+
+  SolverRequest _applySelectedEventsFilter(
+    SolverRequest request,
+    PlanDraftConfig draft,
+  ) {
+    if (draft.events.isEmpty) {
+      return request;
+    }
+    final selectedSet = <String>{
+      for (final e in draft.events)
+        if (e.selected) e.eventId,
+    };
+    final filteredSelected = <String>[
+      for (final id in request.selectedEvents)
+        if (selectedSet.contains(id)) id,
+    ];
+    return SolverRequest(
+      version: request.version,
+      selectedEvents: filteredSelected,
+      targets: request.targets,
+      people: request.people,
+      apples: request.apples,
+      windows: request.windows,
+      choices: request.choices,
+      locks: request.locks,
+      tracks: request.tracks,
+      rewards: request.rewards,
+    );
+  }
+
+  List<int> _buildBudgetGridUnits({
+    required int maxBudgetUnits,
+    required int stepUnits,
+    required int currentUnits,
+  }) {
+    final safeMax = math.max(0, maxBudgetUnits);
+    final safeStep = math.max(1, stepUnits);
+    final points = <int>{0, safeMax};
+    // Keep grid compact (<= 17 discrete points) for fast interactive curves.
+    final effectiveStep =
+        safeMax > safeStep * 16 ? (safeMax / 12).ceil() : safeStep;
+    for (var b = 0; b <= safeMax; b += effectiveStep) {
+      points.add(b);
+    }
+    if (currentUnits >= 0 && currentUnits <= safeMax) {
+      points.add(currentUnits);
+    }
+    final sorted = points.toList()..sort();
+    return sorted;
+  }
+
+  List<PlanCurvePoint> _mapCurvePoints(
+    List<SolverCurvePoint> rawPoints,
+    SolverRequest request,
+    int unitAp,
+  ) {
+    final result = <PlanCurvePoint>[];
+    for (final pt in rawPoints) {
+      final plan = pt.plan;
+      final budgetUnits = (pt.grossLimit / unitAp).round();
+      if (plan == null) {
+        result.add(
+          PlanCurvePoint(
+            budgetUnits: budgetUnits,
+            totalRuns: 0,
+            totalAp: 0,
+            materialRate: 0,
+            effectiveBond: 0,
+            bondQuartz: 0,
+          ),
+        );
+      } else {
+        result.add(
+          PlanCurvePoint(
+            budgetUnits: budgetUnits,
+            totalRuns: _asInt(plan['runs']),
+            totalAp: _asInt(plan['usedAp']),
+            materialRate: _computeMaterialRate(plan, request),
+            effectiveBond: _asInt(plan['totalBond']),
+            bondQuartz: _asInt(plan['stones']),
+          ),
+        );
+      }
+    }
+    return result;
+  }
+
+  PlanEvaluationResult _buildEvaluationResult({
+    required RequestContext context,
+    required PlanDraftConfig draft,
+    required PlannerProblemContext problem,
+    required SolverRequest request,
+    required SolverSolveResponse response,
+    required List<PlanCurvePoint> curvePoints,
+    required bool curveFromCache,
+    required ConflictAnalysis? conflictAnalysis,
+  }) {
+    final plan = response.plan;
+    final naturalApTotal =
+        request.windows.fold<int>(0, (sum, w) => sum + w.ap);
+    final unitAp = math.max(1, problem.appleUnitAp);
+
+    final jobStatus = switch (response.status) {
+      'optimal' => WorkspaceJobStatus.provenOptimal,
+      'candidate' => WorkspaceJobStatus.currentBest,
+      'infeasible' || 'unknown' => WorkspaceJobStatus.conflict,
+      _ => WorkspaceJobStatus.waitingData,
+    };
+
+    if (plan == null) {
+      final closest = response.closest;
+      final closestMissing = <String, double>{};
+      if (closest != null) {
+        final rawMissing = _asMap(closest['missing']);
+        for (final entry in rawMissing.entries) {
+          final scale = problem.scaleForItem(entry.key);
+          closestMissing[entry.key] = _asNum(entry.value) / scale;
+        }
+      }
+      final payload = PlannerSolverPayload(
+        solverStatus: response.status,
+        isExhaustive: response.exhaustive,
+        hasPlan: false,
+        grossAppleAp: 0,
+        returnedAppleAp: 0,
+        netAppleAp: 0,
+        leftAp: 0,
+        swaps: 0,
+        totalBond: 0,
+        weightedBond: 0,
+        stones: 0,
+        materialRate: 0,
+        curveFromCache: curveFromCache,
+        closestRuns: closest == null ? null : _asInt(closest['runs']),
+        closestUsedAp: closest == null ? null : _asInt(closest['usedAp']),
+        closestMissingByItem: closestMissing,
+        conflictAnalysis: conflictAnalysis,
+        skipped: response.skipped,
+      );
+      return PlanEvaluationResult(
+        stamp: context,
+        status: jobStatus,
+        curve: curvePoints,
+        rows: const <PlanSegmentRow>[],
+        targets: _buildTargetLines(
+          request: request,
+          draftTargets: draft.targets,
+          problem: problem,
+          materialsMap: closest == null
+              ? const <String, Object?>{}
+              : _asMap(closest['materials']),
+        ),
+        naturalAp: DataPresence<int>.present(naturalApTotal),
+        actualSpent: const DataPresence<int>.missing(),
+        remainingBudget: DataPresence<int>.present(draft.budgetUnits),
+        conflict: ShebaError(
+          kind: ShebaFailureKind.invalidInput,
+          summary: response.status == 'unknown'
+              ? '搜索达到上限，尚未找到可行方案'
+              : '当前硬目标与约束冲突，无法生成可执行方案',
+          nextAction: '查看下方理论 AP 缺口与单约束放宽建议',
+          causeCode: response.status,
+        ),
+        solverPayload: payload,
+      );
+    }
+
+    final stepBreakdowns = _deriveStepBreakdowns(
+      plan: plan,
+      request: request,
+      problem: problem,
+    );
+    final rows = <PlanSegmentRow>[
+      for (final step in stepBreakdowns)
+        PlanSegmentRow(
+          eventName: step.eventName,
+          stageName: '${step.windowId} · ${step.questName}',
+          teamName: step.tea ? '${step.teamName}（茶壶）' : step.teamName,
+          runs: step.runs,
+          apCost: step.apDelta,
+          effectiveBond: step.totalBondDelta,
+        ),
+    ];
+
+    final grossAppleAp = _asInt(plan['grossAppleAp']);
+    final netAppleAp = _asInt(plan['netAppleAp']);
+    final returnedAppleAp = grossAppleAp - netAppleAp;
+    final spentUnits = (grossAppleAp / unitAp).ceil();
+    final remainingUnits = math.max(0, draft.budgetUnits - spentUnits);
+    final materialRate = _computeMaterialRate(plan, request);
+
+    PlannerSwitchDelta? switchDelta;
+    final rawBefore = response.beforeSwitchReduction;
+    if (rawBefore != null) {
+      switchDelta = PlannerSwitchDelta(
+        previousSwaps: _asInt(rawBefore['switches']),
+        reducedSwaps: _asInt(plan['switches']),
+        previousRuns: _asInt(rawBefore['runs']),
+        reducedRuns: _asInt(plan['runs']),
+        previousGrossAppleAp: _asInt(rawBefore['grossAppleAp']),
+        reducedGrossAppleAp: grossAppleAp,
+        previousTotalBond: _asInt(rawBefore['totalBond']),
+        reducedTotalBond: _asInt(plan['totalBond']),
+        previousStones: _asInt(rawBefore['stones']),
+        reducedStones: _asInt(plan['stones']),
+      );
+    }
+
+    final payload = PlannerSolverPayload(
+      solverStatus: response.status,
+      isExhaustive: response.exhaustive,
+      hasPlan: true,
+      grossAppleAp: grossAppleAp,
+      returnedAppleAp: returnedAppleAp,
+      netAppleAp: netAppleAp,
+      leftAp: _asInt(plan['leftAp']),
+      swaps: _asInt(plan['switches']),
+      totalBond: _asInt(plan['totalBond']),
+      weightedBond: _asInt(plan['weightedBond']),
+      stones: _asInt(plan['stones']),
+      materialRate: materialRate,
+      curveFromCache: curveFromCache,
+      switchDelta: switchDelta,
+      stepBreakdowns: stepBreakdowns,
+      applesUsed: _asIntMap(plan['apples']),
+      applesReturned: _asIntMap(plan['returned']),
+      skipped: response.skipped,
+    );
+
+    return PlanEvaluationResult(
+      stamp: context,
+      status: jobStatus,
+      curve: curvePoints,
+      rows: rows,
+      targets: _buildTargetLines(
+        request: request,
+        draftTargets: draft.targets,
+        problem: problem,
+        materialsMap: _asMap(plan['materials']),
+      ),
+      naturalAp: DataPresence<int>.present(naturalApTotal),
+      actualSpent: DataPresence<int>.present(spentUnits),
+      remainingBudget: DataPresence<int>.present(remainingUnits),
+      solverPayload: payload,
+    );
+  }
+
+  /// Derives per-segment deltas strictly by differencing consecutive `after`
+  /// cumulative states (`02-OPTIMIZER.md`: `after` is cumulative, NOT delta!).
+  List<PlannerStepBreakdown> _deriveStepBreakdowns({
+    required Map<String, Object?> plan,
+    required SolverRequest request,
+    required PlannerProblemContext problem,
+  }) {
+    final rawSteps = (plan['steps'] as List<Object?>?) ?? const <Object?>[];
+    final appleApById = <String, int>{
+      for (final a in request.apples) a.id: a.ap,
+    };
+    final choiceById = <String, SolverChoice>{
+      for (final c in request.choices) c.id: c,
+    };
+    final personById = <String, SolverPerson>{
+      for (final p in request.people) p.id: p,
+    };
+
+    var prevUsedAp = 0;
+    var prevGrossAppleAp = 0;
+    var prevReturnedAppleAp = 0;
+    var prevApplesUsed = <String, int>{};
+    var prevApplesReturned = <String, int>{};
+    var prevMaterials = <String, int>{};
+    var prevBond = <String, int>{};
+
+    final breakdowns = <PlannerStepBreakdown>[];
+    for (var i = 0; i < rawSteps.length; i++) {
+      final stepMap = _asMap(rawSteps[i]);
+      final windowId = (stepMap['window'] as String?) ?? '';
+      final choiceId = (stepMap['choice'] as String?) ?? '';
+      final choice = choiceById[choiceId];
+      final eventId = choice?.event ?? (stepMap['event'] as String?) ?? '';
+      final questId = (stepMap['quest'] as String?) ?? '';
+      final teamId = (stepMap['team'] as String?) ?? '';
+      final setup = (stepMap['setup'] as String?) ?? '';
+      final tea = (stepMap['tea'] as bool?) ?? false;
+      final runs = _asInt(stepMap['runs']);
+
+      final after = _asMap(stepMap['after']);
+      final curUsedAp = _asInt(after['usedAp']);
+      final curApplesUsed = _asIntMap(after['apples']);
+      final curApplesReturned = _asIntMap(after['returned']);
+      final curMaterials = _asIntMap(after['materials']);
+      final curBond = _asIntMap(after['bond']);
+
+      final applesUsedDelta = _diffIntMap(curApplesUsed, prevApplesUsed);
+      final applesReturnedDelta = _diffIntMap(
+        curApplesReturned,
+        prevApplesReturned,
+      );
+
+      final curGrossAppleAp = _sumAppleAp(curApplesUsed, appleApById);
+      final curReturnedAppleAp = _sumAppleAp(curApplesReturned, appleApById);
+      final grossAppleApDelta = curGrossAppleAp - prevGrossAppleAp;
+      final returnedAppleApDelta = curReturnedAppleAp - prevReturnedAppleAp;
+      final netAppleApDelta = grossAppleApDelta - returnedAppleApDelta;
+
+      final apDelta = curUsedAp > prevUsedAp
+          ? curUsedAp - prevUsedAp
+          : (choice?.ap ?? 0) * runs;
+
+      final rawMatDelta = _diffIntMap(curMaterials, prevMaterials);
+      final materialDeltas = <String, double>{
+        for (final e in rawMatDelta.entries)
+          e.key: e.value / problem.scaleForItem(e.key),
+      };
+
+      final byproductDeltas = <String, double>{};
+      if (choiceId.isNotEmpty && problem.byproducts.isNotEmpty) {
+        for (final bp in problem.byproducts) {
+          final rate = bp.ratePerRunByChoiceId[choiceId];
+          if (rate != null && rate.numerator > 0) {
+            final gain = (rate.numerator * runs) / rate.denominator;
+            if (gain > 0) {
+              byproductDeltas[bp.itemId.value] =
+                  (byproductDeltas[bp.itemId.value] ?? 0) + gain;
+            }
+          }
+        }
+      }
+
+      final bondDeltas = _diffIntMap(curBond, prevBond);
+
+      // Compute verified unlocked bond-stone crossings in this segment.
+      final crossedStones = <PlannerBondStoneCrossing>[];
+      for (final entry in personById.entries) {
+        final pid = entry.key;
+        final beforeVal = prevBond[pid] ?? 0;
+        final afterVal = curBond[pid] ?? beforeVal;
+        if (afterVal <= beforeVal) {
+          continue;
+        }
+        for (final stone in entry.value.stones) {
+          if (beforeVal < stone.at && afterVal >= stone.at) {
+            crossedStones.add(
+              PlannerBondStoneCrossing(
+                personId: pid,
+                personName: problem.labelForPerson(pid),
+                thresholdAt: stone.at,
+                stones: stone.amount,
+                windowId: windowId,
+                estimatedDateUtc: problem.windowDateUtcById[windowId],
+              ),
+            );
+          }
+        }
+      }
+
+      breakdowns.add(
+        PlannerStepBreakdown(
+          stepIndex: i,
+          windowId: windowId,
+          eventId: eventId,
+          eventName: problem.labelForEvent(eventId),
+          questId: questId,
+          questName: problem.labelForQuest(questId),
+          teamId: teamId,
+          teamName: problem.labelForTeam(teamId),
+          setup: setup,
+          tea: tea,
+          runs: runs,
+          apDelta: apDelta,
+          grossAppleApDelta: grossAppleApDelta,
+          returnedAppleApDelta: returnedAppleApDelta,
+          netAppleApDelta: netAppleApDelta,
+          applesUsedDelta: applesUsedDelta,
+          applesReturnedDelta: applesReturnedDelta,
+          materialDeltas: materialDeltas,
+          byproductDeltas: byproductDeltas,
+          bondDeltas: bondDeltas,
+          crossedStones: crossedStones,
+        ),
+      );
+
+      prevUsedAp = curUsedAp;
+      prevGrossAppleAp = curGrossAppleAp;
+      prevReturnedAppleAp = curReturnedAppleAp;
+      prevApplesUsed = curApplesUsed;
+      prevApplesReturned = curApplesReturned;
+      prevMaterials = curMaterials;
+      prevBond = curBond;
+    }
+    return breakdowns;
+  }
+
+  List<PlanTargetLine> _buildTargetLines({
+    required SolverRequest request,
+    required List<PlanTargetLine> draftTargets,
+    required PlannerProblemContext problem,
+    required Map<String, Object?> materialsMap,
+  }) {
+    final stockById = <String, DataPresence<int>>{
+      for (final t in draftTargets) t.itemId: t.stock,
+    };
+    final result = <PlanTargetLine>[];
+    for (var i = 0; i < request.targets.length; i++) {
+      final t = request.targets[i];
+      final scale = problem.scaleForItem(t.id);
+      final gainedScaled = _asNum(materialsMap[t.id]);
+      result.add(
+        PlanTargetLine(
+          itemId: t.id,
+          name: problem.labelForItem(t.id),
+          stock: stockById[t.id] ?? const DataPresence<int>.missing(),
+          requested: (t.need / scale).round(),
+          projectedGain: gainedScaled / scale,
+          colorSlot: i % 5,
+        ),
+      );
+    }
+    return result;
+  }
+
+  static double _computeMaterialRate(
+    Map<String, Object?> plan,
+    SolverRequest request,
+  ) {
+    if (request.targets.isEmpty) {
+      return 1.0;
+    }
+    final materials = _asMap(plan['materials']);
+    var sum = 0.0;
+    for (final t in request.targets) {
+      if (t.need <= 0) {
+        sum += 1.0;
+      } else {
+        final gained = _asNum(materials[t.id]);
+        sum += (gained / t.need).clamp(0.0, 1.0);
+      }
+    }
+    return sum / request.targets.length;
+  }
+
+  static Map<String, int> _diffIntMap(
+    Map<String, int> cur,
+    Map<String, int> prev,
+  ) {
+    final out = <String, int>{};
+    for (final e in cur.entries) {
+      final delta = e.value - (prev[e.key] ?? 0);
+      if (delta != 0) {
+        out[e.key] = delta;
+      }
+    }
+    return out;
+  }
+
+  static int _sumAppleAp(
+    Map<String, int> counts,
+    Map<String, int> appleApById,
+  ) {
+    var total = 0;
+    for (final e in counts.entries) {
+      total += e.value * (appleApById[e.key] ?? 0);
+    }
+    return total;
+  }
+
+  static Map<String, Object?> _asMap(Object? value) {
+    if (value is Map<Object?, Object?>) {
+      return <String, Object?>{
+        for (final e in value.entries) e.key.toString(): e.value,
+      };
+    }
+    return const <String, Object?>{};
+  }
+
+  static Map<String, int> _asIntMap(Object? value) {
+    final map = _asMap(value);
+    return <String, int>{
+      for (final e in map.entries) e.key: _asInt(e.value),
+    };
+  }
+
+  static int _asInt(Object? value) => value is num ? value.toInt() : 0;
+  static double _asNum(Object? value) => value is num ? value.toDouble() : 0.0;
+
+  /// Deterministic FNV-1a 64-bit hex digest over UTF-8 canonical JSON so
+  /// `app/` needs zero runtime `crypto` dependency.
+  static String _stableHexHash(String canonicalJson) {
+    final bytes = utf8.encode(canonicalJson);
+    var hash = BigInt.parse('cbf29ce484222325', radix: 16);
+    final prime = BigInt.parse('100000001b3', radix: 16);
+    final mask = BigInt.parse('ffffffffffffffff', radix: 16);
+    for (final b in bytes) {
+      hash = ((hash ^ BigInt.from(b)) * prime) & mask;
+    }
+    return hash.toRadixString(16).padLeft(16, '0');
+  }
+}
