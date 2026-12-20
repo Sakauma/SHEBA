@@ -192,6 +192,7 @@ final class WorkspaceController extends ChangeNotifier {
   static const BannerTimelineEngine _bannerTimelineEngine =
       BannerTimelineEngine();
   static const BondQuartzLinker _bondQuartzLinker = BondQuartzLinker();
+  static const SummonSimulator _summonSimulator = SummonSimulator();
   BondAccountOverview? _activeBondOverview;
   BondDreamfireRecommendation? _activeBondAdvisory;
   final Map<AccountKey, BondTemplateState> _bondTemplateStates = {};
@@ -208,6 +209,13 @@ final class WorkspaceController extends ChangeNotifier {
   BondQuartzTargetRequest? _pendingBondTargetRequest;
   List<ProjectedBondRewardEvent> _pendingReverseBondCandidates = const [];
   ShebaError? _quartzError;
+
+  AccountKey? _summonSimAccountKey;
+  int _summonSimSeed = 20260701;
+  int _summonSimTrials = 200;
+  final Map<String, int> _summonTargetCopiesByBanner = {};
+  SummonReplayResult? _lastSummonReplay;
+  SummonMonteCarloSummary? _lastSummonMonteCarlo;
 
   int _requestSeq = 0;
   int _draftSerial = 0;
@@ -260,6 +268,17 @@ final class WorkspaceController extends ChangeNotifier {
   List<ProjectedBondRewardEvent> get pendingReverseBondCandidates =>
       _pendingReverseBondCandidates;
   ShebaError? get quartzError => _quartzError;
+
+  int get summonSimSeed => _summonSimSeed;
+  int get summonSimTrials => _summonSimTrials;
+  SummonReplayResult? get lastSummonReplay =>
+      _summonSimAccountKey == _activeAccountKey ? _lastSummonReplay : null;
+  SummonMonteCarloSummary? get lastSummonMonteCarlo =>
+      _summonSimAccountKey == _activeAccountKey ? _lastSummonMonteCarlo : null;
+  int summonTargetCopiesFor(String bannerId) =>
+      _summonSimAccountKey == _activeAccountKey
+          ? (_summonTargetCopiesByBanner[bannerId] ?? 1)
+          : 1;
   MaterialDevelopmentState get activeMaterialState {
     final key = _activeAccountKey;
     if (key == null) {
@@ -1549,6 +1568,13 @@ final class WorkspaceController extends ChangeNotifier {
       _pendingBondTargetRequest = null;
       _pendingReverseBondCandidates = const [];
     }
+    if (_summonSimAccountKey != null &&
+        _summonSimAccountKey != acct?.accountKey) {
+      _lastSummonReplay = null;
+      _lastSummonMonteCarlo = null;
+      _summonTargetCopiesByBanner.clear();
+      _summonSimAccountKey = acct?.accountKey;
+    }
     if (acct != null) {
       _ensureQuartzPlanStateLoaded(acct.accountKey);
     }
@@ -1883,6 +1909,136 @@ final class WorkspaceController extends ChangeNotifier {
     );
     _recomputeQuartzLedger();
     notifyListeners();
+  }
+
+  void setSummonSimSeed(int seed) {
+    _summonSimSeed = seed;
+    notifyListeners();
+  }
+
+  void setSummonSimTrials(int trials) {
+    if (trials <= 0) return;
+    _summonSimTrials = trials;
+    notifyListeners();
+  }
+
+  void setSummonTargetCopies(String bannerId, int copies) {
+    final key = _activeAccountKey;
+    if (key == null || copies < 1) return;
+    _summonSimAccountKey = key;
+    _summonTargetCopiesByBanner[bannerId] = copies;
+    notifyListeners();
+  }
+
+  SummonScenario? _buildActiveSummonScenario() {
+    final key = _activeAccountKey;
+    final timeline = _activeQuartzTimeline;
+    if (key == null || timeline == null || timeline.settlements.isEmpty) {
+      return null;
+    }
+    _summonSimAccountKey = key;
+    final rules = <String, PoolRule>{
+      for (final s in timeline.settlements)
+        s.banner.bannerId: s.banner.paidOnly
+            ? PoolRule.paidOnlyGssr(
+                region: s.banner.region,
+                poolId: s.banner.bannerId,
+                name: s.banner.name,
+              )
+            : PoolRule.standardPickup(
+                region: s.banner.region,
+                poolId: s.banner.bannerId,
+                name: s.banner.name,
+              ),
+    };
+    return SummonScenario.fromTimeline(
+      scenarioId: 'sim_${timeline.ledger.scenarioId}',
+      timeline: timeline,
+      poolRulesByBannerId: rules,
+      targetCopiesByBannerId: Map<String, int>.from(_summonTargetCopiesByBanner),
+    );
+  }
+
+  /// Runs a deterministic single-run summon replay cloned read-only from the
+  /// active P3.03 timeline (never mutates main ledger or real snapshot!).
+  SummonReplayResult? runSummonReplay({int? seed}) {
+    if (seed != null) {
+      _summonSimSeed = seed;
+    }
+    final scenario = _buildActiveSummonScenario();
+    if (scenario == null) return null;
+    try {
+      final result = _summonSimulator.runSingleReplay(
+        scenario: scenario,
+        seed: _summonSimSeed,
+      );
+      _lastSummonReplay = result;
+      _quartzError = null;
+      notifyListeners();
+      return result;
+    } on ShebaError catch (err) {
+      _quartzError = err;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Runs an independent multi-trial Monte Carlo simulation cloned read-only
+  /// from the active P3.03 timeline (never mutates main ledger!).
+  SummonMonteCarloSummary? runSummonMonteCarlo({int? baseSeed, int? trials}) {
+    if (baseSeed != null) _summonSimSeed = baseSeed;
+    if (trials != null && trials > 0) _summonSimTrials = trials;
+    final scenario = _buildActiveSummonScenario();
+    if (scenario == null) return null;
+    try {
+      final summary = _summonSimulator.runMonteCarlo(
+        scenario: scenario,
+        baseSeed: _summonSimSeed,
+        trials: _summonSimTrials,
+      );
+      _lastSummonMonteCarlo = summary;
+      _quartzError = null;
+      notifyListeners();
+      return summary;
+    } on ShebaError catch (err) {
+      _quartzError = err;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Clears transient simulator outputs without modifying the main ledger.
+  void clearSummonSimulation() {
+    _lastSummonReplay = null;
+    _lastSummonMonteCarlo = null;
+    notifyListeners();
+  }
+
+  /// Explicitly adopts [_lastSummonReplay]'s simulated spend into a NEW
+  /// Layer-3 [QuartzPlanState] revision (`userConfirmed == true`), leaving real
+  /// account snapshot balances completely untouched.
+  bool adoptSummonReplayIntoNewBudgetRevision({required bool userConfirmed}) {
+    final key = _activeAccountKey;
+    final replay = lastSummonReplay;
+    if (key == null || replay == null) return false;
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    try {
+      final adoptedBanners = _summonSimulator.buildAdoptedBudgetBanners(
+        originalBanners: current.banners,
+        replay: replay,
+        userConfirmed: userConfirmed,
+      );
+      _persistQuartzPlanState(key, current.copyWith(banners: adoptedBanners));
+      _quartzError = null;
+      _recomputeQuartzLedger();
+      notifyListeners();
+      return true;
+    } on ShebaError catch (err) {
+      _quartzError = err;
+      notifyListeners();
+      return false;
+    }
   }
 
   /// Updates one ordered slot (`0..5`) in the active account's Layer-3

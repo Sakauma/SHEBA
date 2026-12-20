@@ -11,6 +11,15 @@ import '../../shell/workspace_controller.dart';
 import '../../shell/workspace_models.dart';
 import 'quartz_plan_state.dart';
 import 'quartz_snapshot_mapper.dart';
+import 'summon_simulator_panel.dart';
+
+enum _QuartzViewTab {
+  ledger('攒石台账'),
+  simulator('抽卡模拟');
+
+  const _QuartzViewTab(this.label);
+  final String label;
+}
 
 /// Desktop P3.03 Per-Banner Quartz Savings Ledger & Bidirectional Bond Linkage
 /// Workspace (`ShellRoute.summon`, `召唤`).
@@ -24,7 +33,7 @@ import 'quartz_snapshot_mapper.dart';
 ///   separation, and JP known/manual schedule clarity.
 /// - Chronological multi-banner deduction & explicit user-confirmed reverse
 ///   bond shortfall linkage.
-final class QuartzLedgerView extends StatelessWidget {
+final class QuartzLedgerView extends StatefulWidget {
   const QuartzLedgerView({
     super.key,
     required this.controller,
@@ -35,8 +44,16 @@ final class QuartzLedgerView extends StatelessWidget {
   final double availableWidth;
 
   @override
+  State<QuartzLedgerView> createState() => _QuartzLedgerViewState();
+}
+
+final class _QuartzLedgerViewState extends State<QuartzLedgerView> {
+  _QuartzViewTab _activeTab = _QuartzViewTab.ledger;
+
+  @override
   Widget build(BuildContext context) {
     final ShebaColors colors = context.shebaColors;
+    final WorkspaceController controller = widget.controller;
     final account = controller.activeAccount;
     final QuartzSnapshotBaseline? baseline = controller.activeQuartzBaseline;
     final BannerTimelineResult? timeline = controller.activeQuartzTimeline;
@@ -171,6 +188,13 @@ final class QuartzLedgerView extends StatelessWidget {
                       color: colors.dim,
                       borderColor: colors.edge,
                     ),
+                    for (final _QuartzViewTab tab in _QuartzViewTab.values)
+                      ChoiceChip(
+                        key: Key('quartz_tab_${tab.name}'),
+                        label: Text(tab.label),
+                        selected: _activeTab == tab,
+                        onSelected: (_) => setState(() => _activeTab = tab),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -221,6 +245,14 @@ final class QuartzLedgerView extends StatelessWidget {
 
           const SizedBox(height: 10),
 
+          if (_activeTab == _QuartzViewTab.simulator)
+            Expanded(
+              child: SummonSimulatorPanel(
+                controller: controller,
+                timeline: timeline,
+              ),
+            )
+          else ...[
           // 2. Four Evidence Layer Toggles + Add Actions
           Wrap(
             key: const Key('quartz_layer_toggles_bar'),
@@ -507,6 +539,7 @@ final class QuartzLedgerView extends StatelessWidget {
               ],
             ),
           ),
+          ],
         ],
       ),
     );
@@ -517,6 +550,7 @@ final class QuartzLedgerView extends StatelessWidget {
     required Region region,
     required DateTime snapshotAtUtc,
   }) async {
+    final WorkspaceController controller = widget.controller;
     final TextEditingController nameCtrl = TextEditingController();
     final TextEditingController daysCtrl = TextEditingController(text: '14');
     final TextEditingController freeCtrl = TextEditingController(text: '60');
@@ -709,6 +743,7 @@ final class QuartzLedgerView extends StatelessWidget {
     required DateTime snapshotAtUtc,
     required int revision,
   }) async {
+    final WorkspaceController controller = widget.controller;
     final TextEditingController labelCtrl = TextEditingController();
     final TextEditingController daysCtrl = TextEditingController(text: '7');
     final TextEditingController qtyCtrl = TextEditingController(text: '10');
