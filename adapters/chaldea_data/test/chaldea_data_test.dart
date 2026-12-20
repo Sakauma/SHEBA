@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:sheba_adapter_chaldea_data/sheba_adapter_chaldea_data.dart';
+import 'package:sheba_contracts/sheba_contracts.dart';
+import 'package:sheba_game_data/sheba_game_data.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('ChaldeaCatalogParser & GameDataCatalogStore End-to-End', () {
+    test('parses dynamic Chaldea version.json shards, merges multi-shard keys, separates CN/JP, and keeps missing groups as DataMissing', () async {
+      final tempDir = Directory.systemTemp.createTempSync('sheba_chaldea_data_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final shardContents = <String, String>{
+        'servants_part_a.json': jsonEncode([
+          {
+            'id': 100100,
+            'collectionNo': 1,
+            'name': '合成从者甲',
+            'rarity': 5,
+            'cost': 16,
+            'regions': ['JP', 'CN'],
+            'bondPoints': [0, 1000, 3000],
+          },
+        ]),
+        'servants_part_b.json': jsonEncode([
+          {
+            'id': 100200,
+            'collectionNo': 2,
+            'name': '日服先行从者',
+            'rarity': 5,
+            'cost': 16,
+            'regions': ['JP'],
+          },
+        ]),
+        'items.json': jsonEncode({
+          '6501': {'id': 6501, 'name': '合成素材甲', 'category': 'material'},
+          '94001': {'id': 94001, 'name': '活动货币甲', 'category': 'event'},
+          '94002': {'id': 94002, 'name': '活动点数', 'category': 'eventPoint'},
+        }),
+        'events.json': jsonEncode({
+          '8001': {
+            'id': 8001,
+            'name': '冬夜合成祭',
+            'startedAt': 1764547200, // 2025-12-01 UTC (JP)
+            'endedAt': 1765756800, // 2025-12-15 UTC (JP)
+            'shopClosedAt': 1766361600,
+            'warIds': [9101],
+          },
+          '8002': {
+            'id': 8002,
+            'name': '未统计未来视活动',
+            'startedAt': 1767225600,
+            'endedAt': 1768435200,
+            'warIds': [9102],
+          },
+        }),
+        'wiki_events.json': jsonEncode({
+          '8001': {
+            'id': 8001,
+            'startTime': {'cn': 1796083200}, // 2026-12-01 UTC (CN confirmed)
+            'endTime': {'cn': 1797292800}, // 2026-12-15 UTC (CN confirmed)
+            'shopClosedAt': {'cn': 1797897600},
+          },
+        }),
+        'wars.json': jsonEncode({
+          '100': {
+            'id': 100,
+            'quests': [
+              {'id': 100001, 'warId': 100, 'name': '常驻主线自由本', 'type': 'free', 'consume': 21},
+            ],
+          },
+          '9101': {
+            'id': 9101,
+            'quests': [
+              {'id': 910101, 'warId': 9101, 'name': '90++', 'type': 'free', 'consume': 40},
+            ],
+          },
+          '9102': {
+            'id': 9102,
+            'quests': [
+              {'id': 910201, 'warId': 9102, 'name': '未来视90++', 'type': 'free', 'consume': 40},
+            ],
+          },
+        }),
+        'drop_data.json': jsonEncode({
+          'freeDrops': {
+            // Permanent main story free quest (warId=100 < 2000) -> excluded from eventFreeDrops
+            '10000101': {
+              'runs': 500,
+              'items': {'6501': 250},
+              'groups': {'6501': 250},
+            },
+            // Event quest (questId*100+phase = 91010101): retains BOTH material AND event items!
+            // Item 94002 omits `groups` -> must stay DataMissing (not 100).
+            '91010101': {
+              'runs': 100,
+              'items': {'6501': 120, '94001': 5400, '94002': 10000},
+              'groups': {'6501': 120, '94001': 1800},
+            },
+          },
+        }),
+      };
+
+      final shardBytes = <String, Uint8List>{};
+      final filesMap = <String, Object?>{};
+      void register(String key, String filename) {
+        final bytes = Uint8List.fromList(utf8.encode(shardContents[filename]!));
+        shardBytes[filename] = bytes;
+        filesMap[filename] = {
+          'key': key,
+          'filename': filename,
+          'size': bytes.length,
+          'timestamp': 1796000000,
+          'hash': crypto.md5.convert(bytes).toString(),
+        };
+      }
+
+      register('servants', 'servants_part_a.json');
+      register('servants', 'servants_part_b.json');
+      register('items', 'items.json');
+      register('events', 'events.json');
+      register('wiki.events', 'wiki_events.json');
+      register('wars', 'wars.json');
+      register('dropData', 'drop_data.json');
+
+      final manifestBytes = Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({
+            'timestamp': 1796000000,
+            'utc': '2026-11-30 00:00:00',
+            'minimalApp': '2.6.0',
+            'regions': ['CN', 'JP'],
+            'files': filesMap,
+          }),
+        ),
+      );
+
+      final store = GameDataCatalogStore(
+        rootDirectory: '${tempDir.path}${Platform.pathSeparator}gamedata',
+      )..open();
+      addTearDown(store.close);
+
+      const parser = ChaldeaCatalogParser();
+      final result = await store.updateCatalog(
+        region: Region.cn,
+        transport: _MapTransport(manifestBytes, shardBytes),
+        parser: parser,
+      );
+      expect(result.outcome, equals(CatalogUpdateOutcome.updated));
+      expect(result.downloadedShards, equals(7));
+
+      final catalog = store.loadActiveCatalog(region: Region.cn, parser: parser)!;
+      // Multi-shard merge succeeded without hardcoded shard indices.
+      expect(catalog.servantsById.length, equals(2));
+      expect(catalog.findServant(DecimalId('100100'))!.isReleasedIn(Region.cn), isTrue);
+      expect(catalog.findServant(DecimalId('100200'))!.isReleasedIn(Region.cn), isFalse);
+
+      // Permanent main free quest excluded from eventFreeDrops; event quest retains all 3 item categories.
+      expect(catalog.eventFreeDropsByQuestId.containsKey(DecimalId('100001')), isFalse);
+      final evDrop = catalog.eventFreeDropsByQuestId[DecimalId('910101')]!;
+      expect(evDrop.runs, equals(100));
+      expect(evDrop.items[DecimalId('6501')], equals(120));
+      expect(evDrop.items[DecimalId('94001')], equals(5400));
+      expect(evDrop.items[DecimalId('94002')], equals(10000));
+      expect(evDrop.groupsPerRun(DecimalId('94001')).valueOrNull, equals(RationalQuantity(18, 1)));
+      expect(evDrop.groupsPerRun(DecimalId('94002')).isMissing, isTrue);
+
+      // Event 8001 has confirmed CN window; Event 8002 is estimatedFromJp & has no stats.
+      expect(
+        catalog.findEvent(DecimalId('8001'))!.windowFor(Region.cn)!.evidenceKind,
+        equals(TimeEvidenceKind.confirmed),
+      );
+      expect(
+        catalog.findEvent(DecimalId('8002'))!.windowFor(Region.cn)!.evidenceKind,
+        equals(TimeEvidenceKind.estimatedFromJp),
+      );
+
+      final scope = EventScopeFilter.resolve(
+        catalog: catalog,
+        region: Region.cn,
+        selectedEventIds: {DecimalId('8001'), DecimalId('8002')},
+        checkFarmingWindowAtUtc: DateTime.utc(2026, 12, 5),
+      );
+      expect(scope.eligibleQuests, hasLength(1));
+      expect(scope.eligibleQuests.single.quest.questId, equals(DecimalId('910101')));
+      expect(
+        scope.excludedEvents[DecimalId('8002')],
+        equals(EventExclusionReason.outsideFarmingWindow),
+      );
+    });
+
+    test('rejects mismatched region and unsupported schemaVersion in manifest', () {
+      const parser = ChaldeaCatalogParser();
+      final jpOnlyManifest = Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({
+            'timestamp': 1796000000,
+            'utc': '2026-11-30',
+            'region': 'JP',
+            'files': {
+              'items.json': {'key': 'items', 'filename': 'items.json', 'size': 2},
+            },
+          }),
+        ),
+      );
+      expect(
+        () => parser.parseManifest(expectedRegion: Region.cn, rawBytes: jpOnlyManifest),
+        throwsA(
+          isA<ShebaError>().having((e) => e.kind, 'kind', ShebaFailureKind.versionMismatch),
+        ),
+      );
+
+      final futureSchema = Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({
+            'timestamp': 1796000000,
+            'schemaVersion': 99,
+            'files': {
+              'items.json': {'key': 'items', 'filename': 'items.json', 'size': 2},
+            },
+          }),
+        ),
+      );
+      expect(
+        () => parser.parseManifest(expectedRegion: Region.cn, rawBytes: futureSchema),
+        throwsA(
+          isA<ShebaError>().having((e) => e.causeCode, 'causeCode', 'chaldea_schema_mismatch'),
+        ),
+      );
+    });
+
+    test('OfflineCatalogTransport returns structured externalSourceUnavailable error', () async {
+      const offline = OfflineCatalogTransport();
+      await expectLater(
+        offline.fetchManifestBytes(Region.cn),
+        throwsA(
+          isA<ShebaError>().having(
+            (e) => e.kind,
+            'kind',
+            ShebaFailureKind.externalSourceUnavailable,
+          ),
+        ),
+      );
+    });
+  });
+}
+
+final class _MapTransport implements CatalogTransportPort {
+  const _MapTransport(this._manifest, this._shards);
+
+  final Uint8List _manifest;
+  final Map<String, Uint8List> _shards;
+
+  @override
+  Future<Uint8List> fetchManifestBytes(Region region) async => _manifest;
+
+  @override
+  Future<Uint8List> fetchShardBytes({
+    required Region region,
+    required CatalogShardSpec shard,
+  }) async =>
+      _shards[shard.filename]!;
+}

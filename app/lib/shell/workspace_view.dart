@@ -1326,70 +1326,181 @@ final class _AccountsArchiveView extends StatelessWidget {
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: ShebaSurfacePanel(
-            key: const Key('accounts_status_view'),
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '账号档案',
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
-                const SizedBox(height: 12),
-                if (accounts.isEmpty) ...[
-                  Text(
-                    '暂无本地账号档案。国服与日服账号将按独立身份隔离存储。',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: colors.dim,
-                        ),
-                  ),
-                  const SizedBox(height: 20),
-                  OutlinedButton(
-                    key: const Key('back_to_workspace_button'),
-                    onPressed: () =>
-                        controller.selectRoute(ShellRoute.workspace),
-                    child: const Text('返回工作区'),
-                  ),
-                ] else ...[
-                  for (final account in accounts) ...[
-                    ListTile(
-                      key: Key('account_tile_${account.accountKey.value}'),
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        side: BorderSide(
-                          color:
-                              controller.activeAccountKey == account.accountKey
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ShebaSurfacePanel(
+                key: const Key('accounts_status_view'),
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '账号档案',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    if (accounts.isEmpty) ...[
+                      Text(
+                        '暂无本地账号档案。国服与日服账号将按独立身份隔离存储。',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: colors.dim,
+                            ),
+                      ),
+                      const SizedBox(height: 20),
+                      OutlinedButton(
+                        key: const Key('back_to_workspace_button'),
+                        onPressed: () =>
+                            controller.selectRoute(ShellRoute.workspace),
+                        child: const Text('返回工作区'),
+                      ),
+                    ] else ...[
+                      for (final account in accounts) ...[
+                        ListTile(
+                          key: Key('account_tile_${account.accountKey.value}'),
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            side: BorderSide(
+                              color: controller.activeAccountKey ==
+                                      account.accountKey
                                   ? colors.accentText
                                   : colors.edge,
+                            ),
+                          ),
+                          title: Text(account.alias),
+                          subtitle: Text(account.region.displayName),
+                          trailing:
+                              controller.activeAccountKey == account.accountKey
+                                  ? Icon(Icons.check, color: colors.accentText)
+                                  : null,
+                          onTap: () =>
+                              controller.selectAccount(account.accountKey),
                         ),
+                        const SizedBox(height: 8),
+                      ],
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        key: const Key('back_to_workspace_button'),
+                        onPressed: () =>
+                            controller.selectRoute(ShellRoute.workspace),
+                        child: const Text('返回工作区'),
                       ),
-                      title: Text(account.alias),
-                      subtitle: Text(account.region.displayName),
-                      trailing:
-                          controller.activeAccountKey == account.accountKey
-                              ? Icon(Icons.check, color: colors.accentText)
-                              : null,
-                      onTap: () => controller.selectAccount(account.accountKey),
-                    ),
-                    const SizedBox(height: 8),
+                    ],
                   ],
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    key: const Key('back_to_workspace_button'),
-                    onPressed: () =>
-                        controller.selectRoute(ShellRoute.workspace),
-                    child: const Text('返回工作区'),
-                  ),
-                ],
-              ],
-            ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              _CatalogStatusPanel(controller: controller),
+            ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+final class _CatalogStatusPanel extends StatelessWidget {
+  const _CatalogStatusPanel({required this.controller});
+
+  final WorkspaceController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    final meta = controller.activeCatalogMetadata;
+    final error = controller.catalogError;
+
+    return ShebaSurfacePanel(
+      key: const Key('catalog_status_panel'),
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              Text('游戏资料缓存', style: Theme.of(context).textTheme.titleMedium),
+              ShebaSegmentedControl<Region>(
+                semanticsLabel: '资料区服',
+                selected: controller.selectedCatalogRegion,
+                segments: const [
+                  (Region.cn, '国服'),
+                  (Region.jp, '日服'),
+                ],
+                onSelected: controller.selectCatalogRegion,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (meta == null)
+            Text(
+              '当前区服尚未缓存本地资料。离线状态下本地工作区仍可操作。',
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '当前版本：${meta.dataVersion}',
+                  key: const Key('catalog_active_version_text'),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '来源：${meta.source} · 区服：${meta.region.displayName} · 分片：${meta.fileDigests.length}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          if (error != null) ...[
+            const SizedBox(height: 12),
+            ShebaActionBanner(
+              key: const Key('catalog_error_banner'),
+              summary: error.summary,
+              detail: error.nextAction,
+              icon: Icons.cloud_off_outlined,
+              accentColor: colors.warning,
+              primaryLabel: '重试刷新',
+              onPrimaryPressed: controller.isUpdatingCatalog
+                  ? null
+                  : () => unawaited(controller.refreshCatalog()),
+              diagnosticDetail: error.diagnosticDetail,
+            ),
+          ],
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              FilledButton(
+                key: const Key('catalog_refresh_button'),
+                onPressed: controller.isUpdatingCatalog
+                    ? null
+                    : () => unawaited(controller.refreshCatalog()),
+                child: Text(controller.isUpdatingCatalog ? '更新中…' : '手动刷新资料'),
+              ),
+              if (controller.canRollbackCatalog)
+                OutlinedButton(
+                  key: const Key('catalog_rollback_button'),
+                  onPressed: controller.isUpdatingCatalog
+                      ? null
+                      : controller.rollbackCatalog,
+                  child: const Text('回滚上一版本'),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

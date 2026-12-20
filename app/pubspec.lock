@@ -50,7 +50,7 @@ packages:
     source: hosted
     version: "1.19.1"
   crypto:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: crypto
       sha256: e3626ae6270383c9e3a549f34c9e4cd26c09ae6a9adaab2bf4737a00340efdc4
@@ -271,6 +271,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  sheba_adapter_chaldea_data:
+    dependency: "direct main"
+    description:
+      path: "../adapters/chaldea_data"
+      relative: true
+    source: path
+    version: "0.1.0"
   sheba_adapter_converter_js:
     dependency: transitive
     description:
@@ -289,6 +296,13 @@ packages:
     dependency: "direct main"
     description:
       path: "../packages/contracts"
+      relative: true
+    source: path
+    version: "0.1.0"
+  sheba_game_data:
+    dependency: "direct main"
+    description:
+      path: "../packages/game_data"
       relative: true
     source: path
     version: "0.1.0"

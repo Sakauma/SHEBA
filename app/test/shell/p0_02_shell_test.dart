@@ -186,9 +186,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav_accounts')));
       await tester.pumpAndSettle();
-      expect(find.text('日服'), findsOneWidget);
+      final jpAccountRow = find.descendant(
+        of: find.byKey(const Key('accounts_status_view')),
+        matching: find.text('日服'),
+      );
+      expect(jpAccountRow, findsOneWidget);
 
-      await tester.tap(find.text('日服'));
+      await tester.tap(jpAccountRow);
       await tester.pumpAndSettle();
       expect(
         deps.workspaceController.activeAccountKey,

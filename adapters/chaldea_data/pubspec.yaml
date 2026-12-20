@@ -1,0 +1,18 @@
+name: sheba_adapter_chaldea_data
+description: Adapter parsing pinned Chaldea dataset manifests and shards into SHEBA game_data catalogs.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  crypto: ^3.0.6
+  sheba_contracts:
+    path: ../../packages/contracts
+  sheba_game_data:
+    path: ../../packages/game_data
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.26.0

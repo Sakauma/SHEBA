@@ -11,9 +11,10 @@ import 'bootstrap.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final portableRoot = File(Platform.resolvedExecutable).parent.path;
-  final databasePath = p.join(portableRoot, 'userdata', 'sheba.db');
   final dependencies = AppDependencies.createPortable(
-    databasePath: databasePath,
+    databasePath: p.join(portableRoot, 'userdata', 'sheba.db'),
+    gameDataDirectory: p.join(portableRoot, 'gamedata'),
+    cacheDirectory: p.join(portableRoot, 'cache'),
   );
   runApp(ShebaApp(dependencies: dependencies));
 }

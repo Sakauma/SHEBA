@@ -602,3 +602,9 @@ abstract interface class WorkspaceDraftPersistencePort {
   });
   double? loadInspectorWidth(AccountKey accountKey);
 }
+
+/// Persistence port for remembering the user's selected catalog server region.
+abstract interface class CatalogRegionPreferencePort {
+  Region loadCatalogRegion();
+  void saveCatalogRegion(Region region);
+}

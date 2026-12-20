@@ -11,8 +11,11 @@ verification status, rationale, and replacement cost.
 | `material_ui` | `^1.1.0` | `1.14.0` | BSD-3-Clause | Official standalone Flutter Material library (required in Flutter 3.50.0 where `package:flutter/material.dart` is deprecated). | Low (official Flutter UI kit). |
 | `sqlite3` | `^3.0.0` | `3.9.3` | MIT (SQLite C engine: Public Domain) | Desktop SQLite FFI engine with Dart Native Assets (`hook/build.dart` fetches SHA-256-verified Windows x64 `sqlite3.dll` and bundles via `app/windows/CMakeLists.txt`). Supports transactions, ordered migrations, WAL mode, and `VACUUM INTO` backups. | Low (fully encapsulated behind `StoragePort` in `app/lib/data/sqlite_storage.dart`). |
 | `path` | `^1.9.1` | `1.9.1` | BSD-3-Clause | Platform-safe path joining for portable `userdata/` database paths and tests. | Trivial. |
+| `sheba_adapter_chaldea_data` | `path: ../adapters/chaldea_data` | `0.1.0` | AGPL-3.0-only | Adapter parsing pinned Chaldea `980ee5c` dataset manifests/shards and `dart:io` HTTP transport (zero live `AtlasApi` calls). | Internal adapter layer. |
 | `sheba_adapter_js_host` | `path: ../adapters/js_host` | `0.1.0` | AGPL-3.0-only (QuickJS C bridge DLL: MIT) | Embedded Windows x64 QuickJS FFI host (`hook/build.dart` Dart Native Assets bundling SHA-256-verified `quickjs_c_bridge.dll` from pinned `ElvynForge/flutter_js@94bb036a50ad79aa95b0a7fb67c1ddd560774f40` without Flutter plugin symlinks) + verified built-in JS assets (`sheba_optimizer.js`, `bond_engine.js`, `converter_engine.js`). | Low (encapsulated behind `JsHostPort` in `adapters/js_host/`). |
 | `sheba_contracts` | `path: ../packages/contracts` | `0.1.0` | AGPL-3.0-only | Internal pure-Dart domain contract package (IDs, units, errors, request contexts, repository ports). | Internal contract layer. |
+| `sheba_game_data` | `path: ../packages/game_data` | `0.1.0` | AGPL-3.0-only | Versioned read-only game data catalog, atomic staging/pointer-swap updater, rollback/pin retention, event stats gate, and lazy image cache. | Internal domain package. |
+| `crypto` *(dev)* | `^3.0.6` | `3.0.8` | BSD-3-Clause | MD5/SHA-256 fixture generation in P0.07 catalog shell integration tests. | Dev-only. |
 | `flutter_lints` *(dev)* | `^6.0.0` | `6.0.0` | BSD-3-Clause | Static lint baseline paired with `implementation_imports` and strict analyzer modes. | Dev-only. |
 
 ## `adapters/js_host/` (`sheba_adapter_js_host`)
@@ -31,6 +34,15 @@ verification status, rationale, and replacement cost.
 |---|---|---|---|---|---|
 | `lints` *(dev)* | `^6.0.0` | `6.1.0` | BSD-3-Clause | Pure-Dart lint baseline (zero Flutter SDK dependency). | Dev-only. |
 | `test` *(dev)* | `^1.26.0` | `1.34.0` | BSD-3-Clause | Unit test runner for pure-Dart contracts. | Dev-only. |
+
+## `packages/game_data/` (`sheba_game_data`) & `adapters/chaldea_data/` (`sheba_adapter_chaldea_data`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `sqlite3` | `^3.0.0` | `3.9.3` | MIT (SQLite C engine: Public Domain) | Separate read-only catalog registry (`gamedata/catalog.db`) and lazy image index (`cache/image_index.db`). | Low (isolated inside `GameDataCatalogStore` / `LazyImageCache`). |
+| `crypto` | `^3.0.6` | `3.0.8` | BSD-3-Clause | Local SHA-256 content-addressed blob digests and upstream MD5 transfer-integrity checks. | Low. |
+| `path` | `^1.9.1` | `1.9.1` | BSD-3-Clause | Safe cross-directory portable path construction for `gamedata/` and `cache/`. | Trivial. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and 10-case P0.07 unit test suite. | Dev-only. |
 
 ## Deliberately Omitted Dependencies (P0.02)
 

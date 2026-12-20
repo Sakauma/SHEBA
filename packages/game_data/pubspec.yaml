@@ -1,0 +1,18 @@
+name: sheba_game_data
+description: Versioned read-only game data catalog, atomic staging/rollback updater, event stats gate, and lazy image cache for SHEBA.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  crypto: ^3.0.6
+  path: ^1.9.1
+  sheba_contracts:
+    path: ../contracts
+  sqlite3: ^3.0.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.26.0

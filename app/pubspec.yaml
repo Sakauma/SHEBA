@@ -11,13 +11,18 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   path: ^1.9.1
+  sheba_adapter_chaldea_data:
+    path: ../adapters/chaldea_data
   sheba_adapter_js_host:
     path: ../adapters/js_host
   sheba_contracts:
     path: ../packages/contracts
+  sheba_game_data:
+    path: ../packages/game_data
   sqlite3: ^3.0.0
 
 dev_dependencies:
+  crypto: ^3.0.6
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter

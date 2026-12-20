@@ -61,12 +61,50 @@ final List<StorageMigration> shebaShellMigrations =
 ]);
 
 /// SQLite-backed persistence for shell display preferences.
-final class SqliteAppPreferencesRepository implements AppPreferencesPort {
+final class SqliteAppPreferencesRepository
+    implements AppPreferencesPort, CatalogRegionPreferencePort {
   SqliteAppPreferencesRepository(this._storage);
 
   static const String _themeKey = 'theme_preference';
+  static const String _catalogRegionKey = 'catalog_region';
 
   final StoragePort _storage;
+
+  @override
+  Region loadCatalogRegion() {
+    final rows = _storage.select(
+      'SELECT value FROM sheba_preferences WHERE key = ?;',
+      [_catalogRegionKey],
+    );
+    if (rows.isEmpty) {
+      return Region.cn;
+    }
+    try {
+      return Region.fromCode(rows.first['value']! as String);
+    } catch (_) {
+      return Region.cn;
+    }
+  }
+
+  @override
+  void saveCatalogRegion(Region region) {
+    _storage.runInTransaction<void>((tx) {
+      tx.execute(
+        '''
+        INSERT INTO sheba_preferences (key, value, updated_at_utc)
+        VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+          value = excluded.value,
+          updated_at_utc = excluded.updated_at_utc;
+        ''',
+        [
+          _catalogRegionKey,
+          region.code,
+          DateTime.now().toUtc().toIso8601String(),
+        ],
+      );
+    });
+  }
 
   @override
   ThemePreference loadThemePreference() {

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
+import 'package:sheba_game_data/sheba_game_data.dart';
 
 import '../design/sheba_theme.dart';
 import 'workspace_models.dart';
@@ -44,6 +45,10 @@ final class WorkspaceController extends ChangeNotifier {
     required this._preferences,
     required this._draftPersistence,
     required this._evaluator,
+    this._catalogRegionPreferences,
+    this._catalogStore,
+    this._catalogParser,
+    this._catalogTransport,
     this._startupError,
   }) {
     if (_startupError == null) {
@@ -57,12 +62,21 @@ final class WorkspaceController extends ChangeNotifier {
   final AppPreferencesPort _preferences;
   final WorkspaceDraftPersistencePort _draftPersistence;
   final WorkspaceEvaluatorPort _evaluator;
+  final CatalogRegionPreferencePort? _catalogRegionPreferences;
+  final GameDataCatalogStore? _catalogStore;
+  final CatalogParserPort? _catalogParser;
+  final CatalogTransportPort? _catalogTransport;
   final ShebaError? _startupError;
 
   final Map<AccountKey, _AccountWorkspaceBucket> _buckets = {};
 
   ShellRoute _route = ShellRoute.workspace;
   ThemePreference _themePreference = ThemePreference.system;
+  Region _selectedCatalogRegion = Region.cn;
+  DataCatalogMetadata? _activeCatalogMetadata;
+  bool _canRollbackCatalog = false;
+  bool _isUpdatingCatalog = false;
+  ShebaError? _catalogError;
   List<AccountSummary> _accounts = const [];
   AccountKey? _activeAccountKey;
 
@@ -72,6 +86,11 @@ final class WorkspaceController extends ChangeNotifier {
 
   ShellRoute get route => _route;
   ThemePreference get themePreference => _themePreference;
+  Region get selectedCatalogRegion => _selectedCatalogRegion;
+  DataCatalogMetadata? get activeCatalogMetadata => _activeCatalogMetadata;
+  bool get canRollbackCatalog => _canRollbackCatalog;
+  bool get isUpdatingCatalog => _isUpdatingCatalog;
+  ShebaError? get catalogError => _catalogError;
   List<AccountSummary> get accounts => _accounts;
   AccountKey? get activeAccountKey => _activeAccountKey;
   ShebaError? get startupError => _startupError;
@@ -142,6 +161,9 @@ final class WorkspaceController extends ChangeNotifier {
 
   void _loadInitialState() {
     _themePreference = _preferences.loadThemePreference();
+    _selectedCatalogRegion =
+        _catalogRegionPreferences?.loadCatalogRegion() ?? Region.cn;
+    _reloadCatalogMetadataOffline();
     _accounts = List<AccountSummary>.unmodifiable(
       _accountSummaries.listAccounts(),
     );
@@ -153,6 +175,113 @@ final class WorkspaceController extends ChangeNotifier {
     }
     if (_activeAccountKey != null) {
       _ensureBucketLoaded(_activeAccountKey!);
+    }
+  }
+
+  void _reloadCatalogMetadataOffline() {
+    final store = _catalogStore;
+    if (store == null || !store.isOpen) {
+      _activeCatalogMetadata = null;
+      _canRollbackCatalog = false;
+      return;
+    }
+    _activeCatalogMetadata = store.getActiveMetadata(_selectedCatalogRegion);
+    _canRollbackCatalog =
+        store.getPreviousCatalogId(_selectedCatalogRegion) != null;
+  }
+
+  /// Switches the active catalog region (`国服`/`日服`), persists the choice,
+  /// and loads cached metadata offline without blocking local panels.
+  void selectCatalogRegion(Region region) {
+    if (_selectedCatalogRegion == region) {
+      return;
+    }
+    _selectedCatalogRegion = region;
+    _catalogError = null;
+    if (_startupError == null) {
+      _catalogRegionPreferences?.saveCatalogRegion(region);
+    }
+    _reloadCatalogMetadataOffline();
+    notifyListeners();
+  }
+
+  /// Explicitly checks and downloads incremental catalog updates for the
+  /// selected region. Network or validation failures keep previous local
+  /// cache active and surface an actionable [catalogError].
+  Future<bool> refreshCatalog() async {
+    final store = _catalogStore;
+    final parser = _catalogParser;
+    final transport = _catalogTransport;
+    if (store == null || !store.isOpen || parser == null || transport == null) {
+      return false;
+    }
+    if (_isUpdatingCatalog) {
+      return false;
+    }
+    final targetRegion = _selectedCatalogRegion;
+    _isUpdatingCatalog = true;
+    _catalogError = null;
+    notifyListeners();
+
+    try {
+      await store.updateCatalog(
+        region: targetRegion,
+        transport: transport,
+        parser: parser,
+      );
+      if (_disposed) {
+        return false;
+      }
+      _reloadCatalogMetadataOffline();
+      return true;
+    } catch (error) {
+      if (_disposed) {
+        return false;
+      }
+      _catalogError = error is ShebaError
+          ? error
+          : ShebaError(
+              kind: ShebaFailureKind.externalSourceUnavailable,
+              summary: '资料更新未完成，已保留原有本地版本',
+              nextAction: '检查网络后手动重试',
+              diagnosticDetail: 'catalog_refresh_failed: ${error.runtimeType}',
+              causeCode: 'catalog_refresh_failed',
+            );
+      _reloadCatalogMetadataOffline();
+      return false;
+    } finally {
+      if (!_disposed) {
+        _isUpdatingCatalog = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Atomically rolls back the selected region's active catalog to its
+  /// previous successful cached version.
+  bool rollbackCatalog() {
+    final store = _catalogStore;
+    if (store == null || !store.isOpen) {
+      return false;
+    }
+    try {
+      store.rollback(_selectedCatalogRegion);
+      _catalogError = null;
+      _reloadCatalogMetadataOffline();
+      notifyListeners();
+      return true;
+    } catch (error) {
+      _catalogError = error is ShebaError
+          ? error
+          : ShebaError(
+              kind: ShebaFailureKind.storageFailure,
+              summary: '资料回滚失败，已维持当前版本',
+              nextAction: '检查本地缓存后重试',
+              diagnosticDetail: 'catalog_rollback_failed: ${error.runtimeType}',
+              causeCode: 'catalog_rollback_failed',
+            );
+      notifyListeners();
+      return false;
     }
   }
 
@@ -661,7 +790,11 @@ final class WorkspaceController extends ChangeNotifier {
     if (latestIdx < 0) {
       return false;
     }
-    _performRemoveTab(bucket, latestIdx, closedTab: tab);
+    _performRemoveTab(
+      bucket,
+      latestIdx,
+      closedTab: bucket.tabs[latestIdx],
+    );
     return true;
   }
 

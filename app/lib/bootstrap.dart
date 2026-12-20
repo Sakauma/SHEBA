@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:sheba_adapter_chaldea_data/sheba_adapter_chaldea_data.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
+import 'package:sheba_game_data/sheba_game_data.dart';
 
 import 'data/shell_repositories.dart';
 import 'data/sqlite_storage.dart';
 import 'shell/workspace_controller.dart';
 import 'shell/workspace_models.dart';
 
-/// Explicit composition root wiring persistence adapters, evaluator port,
+/// Explicit composition root wiring three-layer storage (`gamedata/` catalog,
+/// `userdata/` snapshots & plans, and `cache/` lazy images), evaluator ports,
 /// and the single desktop [WorkspaceController].
 final class AppDependencies {
   AppDependencies._({
@@ -16,12 +22,30 @@ final class AppDependencies {
     required this.preferences,
     required this.draftPersistence,
     required this.evaluator,
+    required this.catalogStore,
+    required this.catalogParser,
+    required this.catalogTransport,
+    required this.imageCache,
     required this.workspaceController,
     this.databasePath,
+    this.ownedTempDirectory,
   });
 
-  /// Creates production portable dependencies rooted at [databasePath].
-  factory AppDependencies.createPortable({required String databasePath}) {
+  /// Creates production portable dependencies rooted under [portableRoot]:
+  /// - `<portableRoot>/userdata/sheba.db` (account snapshots & personal plans)
+  /// - `<portableRoot>/gamedata/catalog.db` + `blobs/` (versioned read-only catalog)
+  /// - `<portableRoot>/cache/images/` (lazy external artwork cache)
+  factory AppDependencies.createPortable({
+    required String databasePath,
+    String? gameDataDirectory,
+    String? cacheDirectory,
+    CatalogTransportPort? catalogTransport,
+  }) {
+    final portableRoot = Directory(databasePath).parent.parent.path;
+    final resolvedGameDataDir =
+        gameDataDirectory ?? p.join(portableRoot, 'gamedata');
+    final resolvedCacheDir = cacheDirectory ?? p.join(portableRoot, 'cache');
+
     final storage = ShebaSqliteStorage.file(
       databasePath: databasePath,
       migrations: shebaShellMigrations,
@@ -33,15 +57,43 @@ final class AppDependencies {
       startupError = error;
     }
 
+    final catalogStore = GameDataCatalogStore(
+      rootDirectory: resolvedGameDataDir,
+    );
+    final imageCache = LazyImageCache(cacheRoot: resolvedCacheDir);
+    if (startupError == null) {
+      try {
+        catalogStore.open();
+        imageCache.open();
+      } catch (error) {
+        startupError = error is ShebaError
+            ? error
+            : ShebaError(
+                kind: ShebaFailureKind.storageFailure,
+                summary: '无法初始化本地游戏资料缓存目录',
+                nextAction: '请选择可写目录后重试',
+                diagnosticDetail: 'catalog_open_failed: ${error.runtimeType}',
+                causeCode: 'catalog_open_failed',
+              );
+      }
+    }
+
     final accountSummaries = SqliteAccountSummaryRepository(storage);
     final preferences = SqliteAppPreferencesRepository(storage);
     final draftPersistence = SqliteWorkspaceDraftRepository(storage);
     const evaluator = EmptyWorkspaceEvaluator();
+    const parser = ChaldeaCatalogParser();
+    final transport = catalogTransport ?? HttpCatalogTransport();
+
     final workspaceController = WorkspaceController(
       accountSummaries: accountSummaries,
       preferences: preferences,
+      catalogRegionPreferences: preferences,
       draftPersistence: draftPersistence,
       evaluator: evaluator,
+      catalogStore: catalogStore,
+      catalogParser: parser,
+      catalogTransport: transport,
       startupError: startupError,
     );
     return AppDependencies._(
@@ -50,18 +102,27 @@ final class AppDependencies {
       preferences: preferences,
       draftPersistence: draftPersistence,
       evaluator: evaluator,
+      catalogStore: catalogStore,
+      catalogParser: parser,
+      catalogTransport: transport,
+      imageCache: imageCache,
       workspaceController: workspaceController,
       databasePath: databasePath,
     );
   }
 
-  /// Creates isolated in-memory dependencies for widget and unit tests.
+  /// Creates isolated in-memory / temp-dir dependencies for widget and unit
+  /// tests (strictly offline by default).
   factory AppDependencies.forTest({
     StoragePort? storage,
     AccountSummaryPort? accountSummaries,
     AppPreferencesPort? preferences,
+    CatalogRegionPreferencePort? catalogRegionPreferences,
     WorkspaceDraftPersistencePort? draftPersistence,
     WorkspaceEvaluatorPort? evaluator,
+    GameDataCatalogStore? catalogStore,
+    CatalogParserPort? catalogParser,
+    CatalogTransportPort? catalogTransport,
     ShebaError? startupError,
   }) {
     final resolvedStorage = storage ??
@@ -70,19 +131,55 @@ final class AppDependencies {
       resolvedStorage.open();
     }
 
+    Directory? ownedTemp;
+    final GameDataCatalogStore resolvedCatalogStore;
+    final LazyImageCache resolvedImageCache;
+    if (catalogStore != null) {
+      resolvedCatalogStore = catalogStore;
+      if (startupError == null && !resolvedCatalogStore.isOpen) {
+        resolvedCatalogStore.open();
+      }
+      resolvedImageCache = LazyImageCache(
+        cacheRoot: p.join(
+          Directory(resolvedCatalogStore.rootDirectory).parent.path,
+          'cache',
+        ),
+      );
+    } else {
+      ownedTemp = Directory.systemTemp.createTempSync('sheba_app_test_');
+      resolvedCatalogStore = GameDataCatalogStore(
+        rootDirectory: p.join(ownedTemp.path, 'gamedata'),
+      );
+      resolvedImageCache = LazyImageCache(
+        cacheRoot: p.join(ownedTemp.path, 'cache'),
+      );
+      if (startupError == null) {
+        resolvedCatalogStore.open();
+        resolvedImageCache.open();
+      }
+    }
+
     final resolvedAccounts =
         accountSummaries ?? SqliteAccountSummaryRepository(resolvedStorage);
-    final resolvedPreferences =
-        preferences ?? SqliteAppPreferencesRepository(resolvedStorage);
+    final defaultPrefs = SqliteAppPreferencesRepository(resolvedStorage);
+    final resolvedPreferences = preferences ?? defaultPrefs;
+    final resolvedRegionPrefs = catalogRegionPreferences ?? defaultPrefs;
     final resolvedDrafts =
         draftPersistence ?? SqliteWorkspaceDraftRepository(resolvedStorage);
     final resolvedEvaluator = evaluator ?? const EmptyWorkspaceEvaluator();
+    final resolvedParser = catalogParser ?? const ChaldeaCatalogParser();
+    final resolvedTransport =
+        catalogTransport ?? const OfflineCatalogTransport();
 
     final workspaceController = WorkspaceController(
       accountSummaries: resolvedAccounts,
       preferences: resolvedPreferences,
+      catalogRegionPreferences: resolvedRegionPrefs,
       draftPersistence: resolvedDrafts,
       evaluator: resolvedEvaluator,
+      catalogStore: resolvedCatalogStore,
+      catalogParser: resolvedParser,
+      catalogTransport: resolvedTransport,
       startupError: startupError,
     );
 
@@ -92,7 +189,12 @@ final class AppDependencies {
       preferences: resolvedPreferences,
       draftPersistence: resolvedDrafts,
       evaluator: resolvedEvaluator,
+      catalogStore: resolvedCatalogStore,
+      catalogParser: resolvedParser,
+      catalogTransport: resolvedTransport,
+      imageCache: resolvedImageCache,
       workspaceController: workspaceController,
+      ownedTempDirectory: ownedTemp,
     );
   }
 
@@ -101,11 +203,24 @@ final class AppDependencies {
   final AppPreferencesPort preferences;
   final WorkspaceDraftPersistencePort draftPersistence;
   final WorkspaceEvaluatorPort evaluator;
+  final GameDataCatalogStore catalogStore;
+  final CatalogParserPort catalogParser;
+  final CatalogTransportPort catalogTransport;
+  final LazyImageCache imageCache;
   final WorkspaceController workspaceController;
   final String? databasePath;
+  final Directory? ownedTempDirectory;
 
   void dispose() {
     workspaceController.dispose();
+    imageCache.close();
+    catalogStore.close();
     storage.close();
+    final temp = ownedTempDirectory;
+    if (temp != null && temp.existsSync()) {
+      try {
+        temp.deleteSync(recursive: true);
+      } catch (_) {}
+    }
   }
 }
