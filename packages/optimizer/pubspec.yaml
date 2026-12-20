@@ -1,0 +1,22 @@
+name: sheba_optimizer
+description: Pure-Dart joint planning compiler, schema validator, and verification contracts for SHEBA.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  crypto: ^3.0.6
+  sheba_bond:
+    path: ../bond
+  sheba_contracts:
+    path: ../contracts
+  sheba_game_data:
+    path: ../game_data
+  sheba_material:
+    path: ../material
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.26.0

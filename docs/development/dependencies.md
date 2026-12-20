@@ -88,6 +88,14 @@ verification status, rationale, and replacement cost.
 | `sheba_contracts` | `path: ../contracts` | `0.1.0` | AGPL-3.0-only | Shared IDs, `ProjectedBondRewardEvent`, `BondQuartzTargetRequest`, and `ShebaError` primitives (zero external runtime pub deps; cycle-free from `packages/bond`). | Internal contract layer. |
 | `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P3.03 server calendar, integer quartz ledger, chronological banner deduction, and bond linkage test suite. | Dev-only. |
 
+## `packages/optimizer/` (`sheba_optimizer`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `crypto` | `^3.0.6` | `3.0.8` | BSD-3-Clause | Deterministic SHA-256 `inputHash` computation over canonical schema-v1 solver JSON. | Low. |
+| `sheba_contracts` / `sheba_game_data` / `sheba_material` / `sheba_bond` | `path: ../...` | `0.1.0` | AGPL-3.0-only | Compiles verified P1–P3 domain inputs into canonical schema-v1 `sheba.js` requests with strict schema pre-validation, per-item `FixedScaleTable`, off-solver byproducts, and bidirectional lookup (zero `sheba_account`, zero Flutter). | Internal domain packages. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P4.01 compiler/validator test suite (coexists alongside `src/sheba.js` and `test/*.test.cjs`). | Dev-only. |
+
 ## Deliberately Omitted Dependencies (P0.02)
 
 - **No third-party state management / DI / router packages**: uses Flutter SDK `ChangeNotifier`/`ValueNotifier` + `ListenableBuilder`, explicit constructor DI via `AppDependencies`, and single state-driven shell routing.
