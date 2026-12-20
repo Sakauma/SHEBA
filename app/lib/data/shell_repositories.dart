@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 
+import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 
 import '../shell/workspace_models.dart';
@@ -58,6 +59,7 @@ final List<StorageMigration> shebaShellMigrations =
       ''',
     ],
   ),
+  accountStorageMigrationV3,
 ]);
 
 /// SQLite-backed persistence for shell display preferences.
@@ -157,6 +159,7 @@ final class SqliteAccountSummaryRepository implements AccountSummaryPort {
       '''
       SELECT account_key, region, alias, active_snapshot_id, last_synced_at_utc
       FROM sheba_accounts
+      WHERE deleted_at_utc IS NULL
       ORDER BY created_at_utc ASC, account_key ASC;
       ''',
     );

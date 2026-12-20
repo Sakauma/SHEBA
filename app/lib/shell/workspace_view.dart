@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 
 import '../design/sheba_components.dart';
@@ -1350,44 +1351,98 @@ final class _AccountsArchiveView extends StatelessWidget {
                             ),
                       ),
                       const SizedBox(height: 20),
-                      OutlinedButton(
-                        key: const Key('back_to_workspace_button'),
-                        onPressed: () =>
-                            controller.selectRoute(ShellRoute.workspace),
-                        child: const Text('返回工作区'),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: [
+                          if (controller.canManageAccounts)
+                            FilledButton(
+                              key: const Key('create_account_button'),
+                              onPressed: () =>
+                                  _openRegisterAccountDialog(context),
+                              child: const Text('登记账号身份'),
+                            ),
+                          OutlinedButton(
+                            key: const Key('back_to_workspace_button'),
+                            onPressed: () =>
+                                controller.selectRoute(ShellRoute.workspace),
+                            child: const Text('返回工作区'),
+                          ),
+                        ],
                       ),
                     ] else ...[
                       for (final account in accounts) ...[
-                        ListTile(
-                          key: Key('account_tile_${account.accountKey.value}'),
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            side: BorderSide(
-                              color: controller.activeAccountKey ==
+                        Builder(
+                          builder: (context) {
+                            final profile =
+                                controller.profileFor(account.accountKey);
+                            return ListTile(
+                              key: Key(
+                                'account_tile_${account.accountKey.value}',
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                side: BorderSide(
+                                  color: controller.activeAccountKey ==
+                                          account.accountKey
+                                      ? colors.accentText
+                                      : colors.edge,
+                                ),
+                              ),
+                              title: Text(account.alias),
+                              subtitle: profile == null
+                                  ? Text(account.region.displayName)
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(account.region.displayName),
+                                        Text(
+                                          '${AccountIdentityResolver.channelLabel(profile.channel)} · ID ${profile.gameUserId.value}',
+                                          key: Key(
+                                            'account_identity_${account.accountKey.value}',
+                                          ),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(color: colors.dim),
+                                        ),
+                                      ],
+                                    ),
+                              trailing: controller.activeAccountKey ==
                                       account.accountKey
-                                  ? colors.accentText
-                                  : colors.edge,
-                            ),
-                          ),
-                          title: Text(account.alias),
-                          subtitle: Text(account.region.displayName),
-                          trailing:
-                              controller.activeAccountKey == account.accountKey
                                   ? Icon(Icons.check, color: colors.accentText)
                                   : null,
-                          onTap: () =>
-                              controller.selectAccount(account.accountKey),
+                              onTap: () =>
+                                  controller.selectAccount(account.accountKey),
+                            );
+                          },
                         ),
                         const SizedBox(height: 8),
                       ],
                       const SizedBox(height: 12),
-                      OutlinedButton(
-                        key: const Key('back_to_workspace_button'),
-                        onPressed: () =>
-                            controller.selectRoute(ShellRoute.workspace),
-                        child: const Text('返回工作区'),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: [
+                          if (controller.canManageAccounts)
+                            FilledButton(
+                              key: const Key('create_account_button'),
+                              onPressed: () =>
+                                  _openRegisterAccountDialog(context),
+                              child: const Text('登记账号身份'),
+                            ),
+                          OutlinedButton(
+                            key: const Key('back_to_workspace_button'),
+                            onPressed: () =>
+                                controller.selectRoute(ShellRoute.workspace),
+                            child: const Text('返回工作区'),
+                          ),
+                        ],
                       ),
                     ],
                   ],
@@ -1399,6 +1454,157 @@ final class _AccountsArchiveView extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Future<void> _openRegisterAccountDialog(BuildContext context) async {
+    controller.clearAccountError();
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _RegisterAccountDialog(controller: controller),
+    );
+  }
+}
+
+final class _RegisterAccountDialog extends StatefulWidget {
+  const _RegisterAccountDialog({required this.controller});
+
+  final WorkspaceController controller;
+
+  @override
+  State<_RegisterAccountDialog> createState() => _RegisterAccountDialogState();
+}
+
+final class _RegisterAccountDialogState extends State<_RegisterAccountDialog> {
+  Region _region = Region.cn;
+  AccountChannel _channel = AccountChannel.bilibiliAndroid;
+  final TextEditingController _uidController = TextEditingController();
+  final TextEditingController _aliasController = TextEditingController();
+  ShebaError? _error;
+
+  @override
+  void dispose() {
+    _uidController.dispose();
+    _aliasController.dispose();
+    super.dispose();
+  }
+
+  void _onRegionChanged(Region next) {
+    setState(() {
+      _region = next;
+      final allowed = AccountIdentityResolver.channelsForRegion(next);
+      if (!allowed.contains(_channel)) {
+        _channel = allowed.first;
+      }
+      _error = null;
+    });
+  }
+
+  void _submit() {
+    final profile = widget.controller.registerAccount(
+      region: _region,
+      channel: _channel,
+      rawGameUserId: _uidController.text,
+      alias: _aliasController.text,
+    );
+    if (profile != null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _error = widget.controller.accountError;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    final channels = AccountIdentityResolver.channelsForRegion(_region);
+
+    return AlertDialog(
+      key: const Key('register_account_dialog'),
+      title: const Text('登记账号身份'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ShebaSegmentedControl<Region>(
+                semanticsLabel: '账号区服',
+                selected: _region,
+                segments: const [
+                  (Region.cn, '国服'),
+                  (Region.jp, '日服'),
+                ],
+                onSelected: _onRegionChanged,
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<AccountChannel>(
+                key: const Key('register_account_channel_field'),
+                initialValue: _channel,
+                decoration: const InputDecoration(labelText: '账号渠道'),
+                items: [
+                  for (final channel in channels)
+                    DropdownMenuItem<AccountChannel>(
+                      value: channel,
+                      child: Text(AccountIdentityResolver.channelLabel(channel)),
+                    ),
+                ],
+                onChanged: (next) {
+                  if (next != null) {
+                    setState(() {
+                      _channel = next;
+                      _error = null;
+                    });
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('register_account_uid_field'),
+                controller: _uidController,
+                decoration: const InputDecoration(
+                  labelText: '游戏数字 ID',
+                  hintText: '例如 100001',
+                ),
+                keyboardType: TextInputType.number,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('register_account_alias_field'),
+                controller: _aliasController,
+                decoration: const InputDecoration(
+                  labelText: '本地档案别名',
+                  hintText: '便于在工作区区分的名称',
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!.summary,
+                  key: const Key('register_account_error'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.danger,
+                      ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const Key('register_account_submit_button'),
+          onPressed: _submit,
+          child: const Text('确认登记'),
+        ),
+      ],
     );
   }
 }

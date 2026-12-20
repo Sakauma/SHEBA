@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 
@@ -45,6 +46,7 @@ final class WorkspaceController extends ChangeNotifier {
     required this._preferences,
     required this._draftPersistence,
     required this._evaluator,
+    this._accountStore,
     this._catalogRegionPreferences,
     this._catalogStore,
     this._catalogParser,
@@ -59,6 +61,7 @@ final class WorkspaceController extends ChangeNotifier {
   static const int _maxUndoDepth = 40;
 
   final AccountSummaryPort _accountSummaries;
+  final AccountStore? _accountStore;
   final AppPreferencesPort _preferences;
   final WorkspaceDraftPersistencePort _draftPersistence;
   final WorkspaceEvaluatorPort _evaluator;
@@ -78,6 +81,8 @@ final class WorkspaceController extends ChangeNotifier {
   bool _isUpdatingCatalog = false;
   ShebaError? _catalogError;
   List<AccountSummary> _accounts = const [];
+  List<AccountProfile> _accountProfiles = const [];
+  ShebaError? _accountError;
   AccountKey? _activeAccountKey;
 
   int _requestSeq = 0;
@@ -92,8 +97,25 @@ final class WorkspaceController extends ChangeNotifier {
   bool get isUpdatingCatalog => _isUpdatingCatalog;
   ShebaError? get catalogError => _catalogError;
   List<AccountSummary> get accounts => _accounts;
+  List<AccountProfile> get accountProfiles => _accountProfiles;
+  bool get canManageAccounts => _accountStore != null && _startupError == null;
+  ShebaError? get accountError => _accountError;
   AccountKey? get activeAccountKey => _activeAccountKey;
   ShebaError? get startupError => _startupError;
+
+  AccountProfile? profileFor(AccountKey accountKey) {
+    for (final profile in _accountProfiles) {
+      if (profile.accountKey == accountKey) {
+        return profile;
+      }
+    }
+    return null;
+  }
+
+  AccountProfile? get activeAccountProfile {
+    final key = _activeAccountKey;
+    return key == null ? null : profileFor(key);
+  }
 
   AccountSummary? get activeAccount {
     final key = _activeAccountKey;
@@ -167,6 +189,9 @@ final class WorkspaceController extends ChangeNotifier {
     _accounts = List<AccountSummary>.unmodifiable(
       _accountSummaries.listAccounts(),
     );
+    _accountProfiles = _accountStore == null
+        ? const []
+        : List<AccountProfile>.unmodifiable(_accountStore.listProfiles());
     final savedKey = _accountSummaries.loadActiveAccountKey();
     if (savedKey != null && _accounts.any((a) => a.accountKey == savedKey)) {
       _activeAccountKey = savedKey;
@@ -375,6 +400,9 @@ final class WorkspaceController extends ChangeNotifier {
     _accounts = List<AccountSummary>.unmodifiable(
       _accountSummaries.listAccounts(),
     );
+    _accountProfiles = _accountStore == null
+        ? const []
+        : List<AccountProfile>.unmodifiable(_accountStore.listProfiles());
     if (_activeAccountKey != null &&
         !_accounts.any((a) => a.accountKey == _activeAccountKey)) {
       _requestSeq++;
@@ -383,6 +411,67 @@ final class WorkspaceController extends ChangeNotifier {
     if (_activeAccountKey != null) {
       _ensureBucketLoaded(_activeAccountKey!);
     }
+    notifyListeners();
+  }
+
+  /// Registers or binds a canonical `(region, channel, gameUserId)` account
+  /// profile in SQLite, activating its isolated workspace bucket.
+  AccountProfile? registerAccount({
+    required Region region,
+    required AccountChannel channel,
+    required String rawGameUserId,
+    required String alias,
+    String? rawAppUid,
+  }) {
+    final store = _accountStore;
+    if (store == null || _startupError != null) {
+      return null;
+    }
+    try {
+      final gameUserId = AccountIdentityResolver.parseDecimalId(
+        rawGameUserId,
+        fieldLabel: '游戏 ID',
+      );
+      final appUid = rawAppUid == null || rawAppUid.trim().isEmpty
+          ? null
+          : AccountIdentityResolver.parseDecimalId(
+              rawAppUid,
+              fieldLabel: '渠道 UID',
+            );
+      final profile = store.registerAccount(
+        region: region,
+        channel: channel,
+        gameUserId: gameUserId,
+        alias: alias,
+        appUid: appUid,
+      );
+      _accountError = null;
+      _accounts = List<AccountSummary>.unmodifiable(
+        _accountSummaries.listAccounts(),
+      );
+      _accountProfiles = List<AccountProfile>.unmodifiable(
+        store.listProfiles(),
+      );
+      if (_activeAccountKey != profile.accountKey) {
+        _requestSeq++;
+        _activeAccountKey = profile.accountKey;
+        _ensureBucketLoaded(profile.accountKey);
+        _accountSummaries.saveActiveAccountKey(profile.accountKey);
+      }
+      notifyListeners();
+      return profile;
+    } on ShebaError catch (error) {
+      _accountError = error;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  void clearAccountError() {
+    if (_accountError == null) {
+      return;
+    }
+    _accountError = null;
     notifyListeners();
   }
 

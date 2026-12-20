@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_adapter_chaldea_data/sheba_adapter_chaldea_data.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
@@ -19,6 +20,7 @@ final class AppDependencies {
   AppDependencies._({
     required this.storage,
     required this.accountSummaries,
+    required this.accountStore,
     required this.preferences,
     required this.draftPersistence,
     required this.evaluator,
@@ -79,6 +81,7 @@ final class AppDependencies {
     }
 
     final accountSummaries = SqliteAccountSummaryRepository(storage);
+    final accountStore = AccountStore(storage);
     final preferences = SqliteAppPreferencesRepository(storage);
     final draftPersistence = SqliteWorkspaceDraftRepository(storage);
     const evaluator = EmptyWorkspaceEvaluator();
@@ -87,6 +90,7 @@ final class AppDependencies {
 
     final workspaceController = WorkspaceController(
       accountSummaries: accountSummaries,
+      accountStore: accountStore,
       preferences: preferences,
       catalogRegionPreferences: preferences,
       draftPersistence: draftPersistence,
@@ -99,6 +103,7 @@ final class AppDependencies {
     return AppDependencies._(
       storage: storage,
       accountSummaries: accountSummaries,
+      accountStore: accountStore,
       preferences: preferences,
       draftPersistence: draftPersistence,
       evaluator: evaluator,
@@ -116,6 +121,7 @@ final class AppDependencies {
   factory AppDependencies.forTest({
     StoragePort? storage,
     AccountSummaryPort? accountSummaries,
+    AccountStore? accountStore,
     AppPreferencesPort? preferences,
     CatalogRegionPreferencePort? catalogRegionPreferences,
     WorkspaceDraftPersistencePort? draftPersistence,
@@ -161,6 +167,8 @@ final class AppDependencies {
 
     final resolvedAccounts =
         accountSummaries ?? SqliteAccountSummaryRepository(resolvedStorage);
+    final resolvedAccountStore = accountStore ??
+        (accountSummaries == null ? AccountStore(resolvedStorage) : null);
     final defaultPrefs = SqliteAppPreferencesRepository(resolvedStorage);
     final resolvedPreferences = preferences ?? defaultPrefs;
     final resolvedRegionPrefs = catalogRegionPreferences ?? defaultPrefs;
@@ -173,6 +181,7 @@ final class AppDependencies {
 
     final workspaceController = WorkspaceController(
       accountSummaries: resolvedAccounts,
+      accountStore: resolvedAccountStore,
       preferences: resolvedPreferences,
       catalogRegionPreferences: resolvedRegionPrefs,
       draftPersistence: resolvedDrafts,
@@ -186,6 +195,7 @@ final class AppDependencies {
     return AppDependencies._(
       storage: resolvedStorage,
       accountSummaries: resolvedAccounts,
+      accountStore: resolvedAccountStore,
       preferences: resolvedPreferences,
       draftPersistence: resolvedDrafts,
       evaluator: resolvedEvaluator,
@@ -200,6 +210,7 @@ final class AppDependencies {
 
   final StoragePort storage;
   final AccountSummaryPort accountSummaries;
+  final AccountStore? accountStore;
   final AppPreferencesPort preferences;
   final WorkspaceDraftPersistencePort draftPersistence;
   final WorkspaceEvaluatorPort evaluator;

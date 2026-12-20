@@ -264,6 +264,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.1"
+  sheba_account:
+    dependency: "direct main"
+    description:
+      path: "../packages/account"
+      relative: true
+    source: path
+    version: "0.1.0"
   sheba_adapter_bond_js:
     dependency: transitive
     description:

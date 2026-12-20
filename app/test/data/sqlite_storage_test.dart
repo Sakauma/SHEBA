@@ -19,7 +19,7 @@ void main() {
 
       storage.open();
       expect(storage.isOpen, isTrue);
-      expect(storage.schemaVersion, equals(2));
+      expect(storage.schemaVersion, equals(3));
 
       final prefs = SqliteAppPreferencesRepository(storage);
       expect(prefs.loadThemePreference(), equals(ThemePreference.system));
@@ -49,7 +49,7 @@ void main() {
 
       final v2 = ShebaSqliteStorage.file(
         databasePath: dbPath,
-        migrations: shebaShellMigrations,
+        migrations: shebaShellMigrations.sublist(0, 2),
       );
       v2.open();
       expect(v2.schemaVersion, equals(2));
@@ -87,6 +87,7 @@ void main() {
       );
       addTearDown(reopened.close);
       reopened.open();
+      expect(reopened.schemaVersion, equals(3));
       final repo2 = SqliteWorkspaceDraftRepository(reopened);
       expect(repo2.loadInspectorWidth(accountKey), equals(320));
       final loaded = repo2.loadDraftsForAccount(accountKey);
@@ -144,12 +145,12 @@ void main() {
           .saveThemePreference(ThemePreference.dark);
       v2.close();
 
-      final brokenV3 = ShebaSqliteStorage.file(
+      final brokenV4 = ShebaSqliteStorage.file(
         databasePath: dbPath,
         migrations: [
           ...shebaShellMigrations,
           StorageMigration(
-            version: 3,
+            version: 4,
             description: 'Broken migration for rollback test',
             statements: const [
               'CREATE TABLE temp_partial (id INTEGER PRIMARY KEY);',
@@ -158,8 +159,8 @@ void main() {
           ),
         ],
       );
-      expect(brokenV3.open, throwsA(isA<ShebaError>()));
-      expect(brokenV3.isOpen, isFalse);
+      expect(brokenV4.open, throwsA(isA<ShebaError>()));
+      expect(brokenV4.isOpen, isFalse);
 
       final reopened = ShebaSqliteStorage.file(
         databasePath: dbPath,
@@ -167,7 +168,7 @@ void main() {
       );
       addTearDown(reopened.close);
       reopened.open();
-      expect(reopened.schemaVersion, equals(2));
+      expect(reopened.schemaVersion, equals(3));
       expect(
         SqliteAppPreferencesRepository(reopened).loadThemePreference(),
         equals(ThemePreference.dark),
