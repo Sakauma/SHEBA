@@ -608,3 +608,12 @@ abstract interface class CatalogRegionPreferencePort {
   Region loadCatalogRegion();
   void saveCatalogRegion(Region region);
 }
+
+/// Persistence port for user-configured standalone FGOCapture executable path
+/// and one-time environment readiness confirmation (P1.04).
+abstract interface class CapturePreferencesPort {
+  String? loadCaptureExecutablePath();
+  void saveCaptureExecutablePath(String? executablePath);
+  bool loadCaptureEnvConfirmed();
+  void saveCaptureEnvConfirmed(bool confirmed);
+}

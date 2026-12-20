@@ -54,6 +54,7 @@ final class FgoCaptureLaunchSpec {
     required this.isolatedOutputDir,
     this.durationSeconds = 180,
     this.autoStop = true,
+    this.onlyServerKey,
   }) {
     if (taskId.trim().isEmpty) {
       throw const FormatException('taskId must not be empty');
@@ -71,22 +72,37 @@ final class FgoCaptureLaunchSpec {
         'durationSeconds must be > 0',
       );
     }
+    final filter = onlyServerKey?.trim();
+    if (filter != null &&
+        filter.isNotEmpty &&
+        !_safeOnlyKeyPattern.hasMatch(filter)) {
+      throw const FormatException(
+        'onlyServerKey must contain only ASCII letters, digits, _, -, . or ,',
+      );
+    }
   }
+
+  static final RegExp _safeOnlyKeyPattern = RegExp(r'^[a-zA-Z0-9_,.-]+$');
 
   final String taskId;
   final String executablePath;
   final String isolatedOutputDir;
   final int durationSeconds;
   final bool autoStop;
+  final String? onlyServerKey;
 
   /// Produces the exact fixed argument vector without shell interpolation.
-  List<String> toArgv() => List<String>.unmodifiable(<String>[
-        '--out',
-        isolatedOutputDir,
-        '--duration',
-        '$durationSeconds',
-        if (autoStop) '--auto-stop',
-      ]);
+  List<String> toArgv() {
+    final filter = onlyServerKey?.trim();
+    return List<String>.unmodifiable(<String>[
+      '--out',
+      isolatedOutputDir,
+      '--duration',
+      '$durationSeconds',
+      if (autoStop) '--auto-stop',
+      if (filter != null && filter.isNotEmpty) ...<String>['--only', filter],
+    ]);
+  }
 }
 
 /// Candidate file located inside an isolated export directory after write-stability checks.

@@ -292,6 +292,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  sheba_adapter_fgocapture:
+    dependency: "direct main"
+    description:
+      path: "../adapters/fgocapture"
+      relative: true
+    source: path
+    version: "0.1.0"
   sheba_adapter_js_host:
     dependency: "direct main"
     description:

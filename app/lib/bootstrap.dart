@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_adapter_chaldea_data/sheba_adapter_chaldea_data.dart';
+import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 
@@ -28,6 +29,8 @@ final class AppDependencies {
     required this.catalogParser,
     required this.catalogTransport,
     required this.imageCache,
+    required this.captureRunner,
+    required this.captureLocator,
     required this.workspaceController,
     this.databasePath,
     this.ownedTempDirectory,
@@ -42,6 +45,8 @@ final class AppDependencies {
     String? gameDataDirectory,
     String? cacheDirectory,
     CatalogTransportPort? catalogTransport,
+    FgoCaptureRunnerPort? captureRunner,
+    FgoCaptureOutputLocator? captureLocator,
   }) {
     final portableRoot = Directory(databasePath).parent.parent.path;
     final resolvedGameDataDir =
@@ -87,17 +92,24 @@ final class AppDependencies {
     const evaluator = EmptyWorkspaceEvaluator();
     const parser = ChaldeaCatalogParser();
     final transport = catalogTransport ?? HttpCatalogTransport();
+    final resolvedCaptureRunner = captureRunner ?? ProcessFgoCaptureRunner();
+    final resolvedCaptureLocator = captureLocator ?? FgoCaptureOutputLocator();
+    final captureTasksRootDir = p.join(resolvedCacheDir, 'sync_tasks');
 
     final workspaceController = WorkspaceController(
       accountSummaries: accountSummaries,
       accountStore: accountStore,
       preferences: preferences,
       catalogRegionPreferences: preferences,
+      capturePreferences: preferences,
       draftPersistence: draftPersistence,
       evaluator: evaluator,
       catalogStore: catalogStore,
       catalogParser: parser,
       catalogTransport: transport,
+      captureRunner: resolvedCaptureRunner,
+      captureLocator: resolvedCaptureLocator,
+      captureTasksRootDir: captureTasksRootDir,
       startupError: startupError,
     );
     return AppDependencies._(
@@ -111,6 +123,8 @@ final class AppDependencies {
       catalogParser: parser,
       catalogTransport: transport,
       imageCache: imageCache,
+      captureRunner: resolvedCaptureRunner,
+      captureLocator: resolvedCaptureLocator,
       workspaceController: workspaceController,
       databasePath: databasePath,
     );
@@ -124,11 +138,15 @@ final class AppDependencies {
     AccountStore? accountStore,
     AppPreferencesPort? preferences,
     CatalogRegionPreferencePort? catalogRegionPreferences,
+    CapturePreferencesPort? capturePreferences,
     WorkspaceDraftPersistencePort? draftPersistence,
     WorkspaceEvaluatorPort? evaluator,
     GameDataCatalogStore? catalogStore,
     CatalogParserPort? catalogParser,
     CatalogTransportPort? catalogTransport,
+    FgoCaptureRunnerPort? captureRunner,
+    FgoCaptureOutputLocator? captureLocator,
+    String? captureTasksRootDir,
     ShebaError? startupError,
   }) {
     final resolvedStorage = storage ??
@@ -172,23 +190,35 @@ final class AppDependencies {
     final defaultPrefs = SqliteAppPreferencesRepository(resolvedStorage);
     final resolvedPreferences = preferences ?? defaultPrefs;
     final resolvedRegionPrefs = catalogRegionPreferences ?? defaultPrefs;
+    final resolvedCapturePrefs = capturePreferences ?? defaultPrefs;
     final resolvedDrafts =
         draftPersistence ?? SqliteWorkspaceDraftRepository(resolvedStorage);
     final resolvedEvaluator = evaluator ?? const EmptyWorkspaceEvaluator();
     final resolvedParser = catalogParser ?? const ChaldeaCatalogParser();
     final resolvedTransport =
         catalogTransport ?? const OfflineCatalogTransport();
+    final resolvedCaptureRunner = captureRunner ?? ProcessFgoCaptureRunner();
+    final resolvedCaptureLocator = captureLocator ??
+        FgoCaptureOutputLocator(
+          pollInterval: const Duration(milliseconds: 10),
+        );
+    final resolvedCaptureTasksDir = captureTasksRootDir ??
+        p.join(resolvedImageCache.cacheRoot, 'sync_tasks');
 
     final workspaceController = WorkspaceController(
       accountSummaries: resolvedAccounts,
       accountStore: resolvedAccountStore,
       preferences: resolvedPreferences,
       catalogRegionPreferences: resolvedRegionPrefs,
+      capturePreferences: resolvedCapturePrefs,
       draftPersistence: resolvedDrafts,
       evaluator: resolvedEvaluator,
       catalogStore: resolvedCatalogStore,
       catalogParser: resolvedParser,
       catalogTransport: resolvedTransport,
+      captureRunner: resolvedCaptureRunner,
+      captureLocator: resolvedCaptureLocator,
+      captureTasksRootDir: resolvedCaptureTasksDir,
       startupError: startupError,
     );
 
@@ -203,6 +233,8 @@ final class AppDependencies {
       catalogParser: resolvedParser,
       catalogTransport: resolvedTransport,
       imageCache: resolvedImageCache,
+      captureRunner: resolvedCaptureRunner,
+      captureLocator: resolvedCaptureLocator,
       workspaceController: workspaceController,
       ownedTempDirectory: ownedTemp,
     );
@@ -218,6 +250,8 @@ final class AppDependencies {
   final CatalogParserPort catalogParser;
   final CatalogTransportPort catalogTransport;
   final LazyImageCache imageCache;
+  final FgoCaptureRunnerPort captureRunner;
+  final FgoCaptureOutputLocator captureLocator;
   final WorkspaceController workspaceController;
   final String? databasePath;
   final Directory? ownedTempDirectory;

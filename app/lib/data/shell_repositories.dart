@@ -64,11 +64,16 @@ final List<StorageMigration> shebaShellMigrations =
 
 /// SQLite-backed persistence for shell display preferences.
 final class SqliteAppPreferencesRepository
-    implements AppPreferencesPort, CatalogRegionPreferencePort {
+    implements
+        AppPreferencesPort,
+        CatalogRegionPreferencePort,
+        CapturePreferencesPort {
   SqliteAppPreferencesRepository(this._storage);
 
   static const String _themeKey = 'theme_preference';
   static const String _catalogRegionKey = 'catalog_region';
+  static const String _captureExePathKey = 'fgocapture_exe_path';
+  static const String _captureEnvConfirmedKey = 'fgocapture_env_confirmed';
 
   final StoragePort _storage;
 
@@ -138,6 +143,79 @@ final class SqliteAppPreferencesRepository
         [
           _themeKey,
           preference.name,
+          DateTime.now().toUtc().toIso8601String(),
+        ],
+      );
+    });
+  }
+
+  @override
+  String? loadCaptureExecutablePath() {
+    final rows = _storage.select(
+      'SELECT value FROM sheba_preferences WHERE key = ?;',
+      [_captureExePathKey],
+    );
+    if (rows.isEmpty) {
+      return null;
+    }
+    final raw = (rows.first['value'] as String?)?.trim();
+    return (raw == null || raw.isEmpty) ? null : raw;
+  }
+
+  @override
+  void saveCaptureExecutablePath(String? executablePath) {
+    final trimmed = executablePath?.trim();
+    _storage.runInTransaction<void>((tx) {
+      if (trimmed == null || trimmed.isEmpty) {
+        tx.execute(
+          'DELETE FROM sheba_preferences WHERE key = ?;',
+          [_captureExePathKey],
+        );
+        return;
+      }
+      tx.execute(
+        '''
+        INSERT INTO sheba_preferences (key, value, updated_at_utc)
+        VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+          value = excluded.value,
+          updated_at_utc = excluded.updated_at_utc;
+        ''',
+        [
+          _captureExePathKey,
+          trimmed,
+          DateTime.now().toUtc().toIso8601String(),
+        ],
+      );
+    });
+  }
+
+  @override
+  bool loadCaptureEnvConfirmed() {
+    final rows = _storage.select(
+      'SELECT value FROM sheba_preferences WHERE key = ?;',
+      [_captureEnvConfirmedKey],
+    );
+    if (rows.isEmpty) {
+      return false;
+    }
+    return rows.first['value'] == 'true';
+  }
+
+  @override
+  void saveCaptureEnvConfirmed(bool confirmed) {
+    _storage.runInTransaction<void>((tx) {
+      tx.execute(
+        '''
+        INSERT INTO sheba_preferences (key, value, updated_at_utc)
+        VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+          value = excluded.value,
+          updated_at_utc = excluded.updated_at_utc;
+        ''',
+        [
+          _captureEnvConfirmedKey,
+          confirmed ? 'true' : 'false',
           DateTime.now().toUtc().toIso8601String(),
         ],
       );

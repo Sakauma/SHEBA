@@ -1,15 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:sheba_account/sheba_account.dart';
+import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 
 import '../design/sheba_theme.dart';
 import 'workspace_models.dart';
+
+/// UI-facing view of a single located & validated FGOCapture export candidate
+/// awaiting explicit per-account confirmation (never "latest wins").
+final class CaptureBridgeCandidate {
+  const CaptureBridgeCandidate({
+    required this.candidateId,
+    required this.taskId,
+    required this.locatedFile,
+    this.validationReport,
+    this.error,
+    this.committed = false,
+    this.committedSnapshotId,
+  });
+
+  final String candidateId;
+  final String taskId;
+  final LocatedExportFile locatedFile;
+  final ImportValidationReport? validationReport;
+  final ShebaError? error;
+  final bool committed;
+  final String? committedSnapshotId;
+
+  bool get isValid =>
+      validationReport != null && validationReport!.isValid && error == null;
+
+  CaptureBridgeCandidate copyWith({
+    bool? committed,
+    String? committedSnapshotId,
+  }) =>
+      CaptureBridgeCandidate(
+        candidateId: candidateId,
+        taskId: taskId,
+        locatedFile: locatedFile,
+        validationReport: validationReport,
+        error: error,
+        committed: committed ?? this.committed,
+        committedSnapshotId: committedSnapshotId ?? this.committedSnapshotId,
+      );
+}
 
 /// Per-account isolated desktop workspace snapshot (tabs, active index,
 /// scroll positions, resizable inspector width, and close-undo stack).
@@ -48,9 +90,13 @@ final class WorkspaceController extends ChangeNotifier {
     required this._evaluator,
     this._accountStore,
     this._catalogRegionPreferences,
+    this._capturePreferences,
     this._catalogStore,
     this._catalogParser,
     this._catalogTransport,
+    this._captureRunner,
+    this._captureLocator,
+    this._captureTasksRootDir,
     this._startupError,
   }) {
     if (_startupError == null) {
@@ -66,9 +112,13 @@ final class WorkspaceController extends ChangeNotifier {
   final WorkspaceDraftPersistencePort _draftPersistence;
   final WorkspaceEvaluatorPort _evaluator;
   final CatalogRegionPreferencePort? _catalogRegionPreferences;
+  final CapturePreferencesPort? _capturePreferences;
   final GameDataCatalogStore? _catalogStore;
   final CatalogParserPort? _catalogParser;
   final CatalogTransportPort? _catalogTransport;
+  final FgoCaptureRunnerPort? _captureRunner;
+  final FgoCaptureOutputLocator? _captureLocator;
+  final String? _captureTasksRootDir;
   final ShebaError? _startupError;
 
   final Map<AccountKey, _AccountWorkspaceBucket> _buckets = {};
@@ -94,6 +144,17 @@ final class WorkspaceController extends ChangeNotifier {
   SnapshotDiff? _selectedSnapshotDiff;
   AccountKey? _activeAccountKey;
   int _snapshotSerial = 0;
+
+  String? _captureExecutablePath;
+  bool _captureEnvConfirmed = false;
+  FgoCaptureSyncCoordinator<ImportValidationReport, ImportValidationReport>?
+      _captureCoordinator;
+  CaptureSyncState _captureSyncState = CaptureSyncState.idle;
+  String? _activeCaptureTaskId;
+  int? _lastCaptureExitCode;
+  ShebaError? _captureError;
+  List<CaptureBridgeCandidate> _captureCandidates = const [];
+  int _captureTaskSerial = 0;
 
   int _requestSeq = 0;
   int _draftSerial = 0;
@@ -122,6 +183,22 @@ final class WorkspaceController extends ChangeNotifier {
   SnapshotDiff? get selectedSnapshotDiff => _selectedSnapshotDiff;
   AccountKey? get activeAccountKey => _activeAccountKey;
   ShebaError? get startupError => _startupError;
+  String? get captureExecutablePath => _captureExecutablePath;
+  bool get captureEnvConfirmed => _captureEnvConfirmed;
+  CaptureSyncState get captureSyncState => _captureSyncState;
+  String? get activeCaptureTaskId => _activeCaptureTaskId;
+  int? get lastCaptureExitCode => _lastCaptureExitCode;
+  ShebaError? get captureError => _captureError;
+  List<CaptureBridgeCandidate> get captureCandidates => _captureCandidates;
+  bool get isCaptureRunning =>
+      _captureSyncState == CaptureSyncState.starting ||
+      _captureSyncState == CaptureSyncState.waitingForExport ||
+      _captureSyncState == CaptureSyncState.parsing;
+  bool get canUseCaptureBridge =>
+      _accountStore != null &&
+      _captureRunner != null &&
+      _captureLocator != null &&
+      _startupError == null;
 
   AccountProfile? profileFor(AccountKey accountKey) {
     for (final profile in _accountProfiles) {
@@ -205,6 +282,9 @@ final class WorkspaceController extends ChangeNotifier {
     _themePreference = _preferences.loadThemePreference();
     _selectedCatalogRegion =
         _catalogRegionPreferences?.loadCatalogRegion() ?? Region.cn;
+    _captureExecutablePath = _capturePreferences?.loadCaptureExecutablePath();
+    _captureEnvConfirmed =
+        _capturePreferences?.loadCaptureEnvConfirmed() ?? false;
     _reloadCatalogMetadataOffline();
     _accounts = List<AccountSummary>.unmodifiable(
       _accountSummaries.listAccounts(),
@@ -681,6 +761,284 @@ final class WorkspaceController extends ChangeNotifier {
     _importError = null;
     _lastImportCommit = null;
     _conflictPreviewDiff = null;
+    notifyListeners();
+  }
+
+  /// Saves the user-configured path to an external standalone FGOCapture
+  /// executable without bundling any third-party binary.
+  void saveCaptureExecutablePath(String rawPath) {
+    final trimmed = rawPath.trim();
+    _captureExecutablePath = trimmed.isEmpty ? null : trimmed;
+    _captureError = null;
+    if (_startupError == null) {
+      _capturePreferences?.saveCaptureExecutablePath(_captureExecutablePath);
+    }
+    notifyListeners();
+  }
+
+  /// Persists the user's one-time environment readiness confirmation prior to
+  /// launching the external FGOCapture binary.
+  void setCaptureEnvConfirmed(bool confirmed) {
+    if (_captureEnvConfirmed == confirmed) {
+      return;
+    }
+    _captureEnvConfirmed = confirmed;
+    _captureError = null;
+    if (_startupError == null) {
+      _capturePreferences?.saveCaptureEnvConfirmed(confirmed);
+    }
+    notifyListeners();
+  }
+
+  /// Starts a user-initiated isolated FGOCapture file-bridge sync task.
+  ///
+  /// Uses a fresh per-task directory, fixed non-shell argv, 2-poll write
+  /// stability, strict sensitive-file exclusions, and returns every valid
+  /// export file separately for explicit per-account confirmation.
+  Future<CaptureSyncState> startCaptureSync({
+    int durationSeconds = 180,
+    String? onlyServerKey,
+  }) async {
+    if (!canUseCaptureBridge) {
+      return CaptureSyncState.failed;
+    }
+    if (isCaptureRunning) {
+      return _captureSyncState;
+    }
+    final exePath = _captureExecutablePath?.trim();
+    if (exePath == null || exePath.isEmpty) {
+      _captureError = const ShebaError(
+        kind: ShebaFailureKind.invalidInput,
+        summary: '请先配置外部 FGOCapture 可执行文件路径。',
+        nextAction: '如无需运行采集工具，可直接使用「导入导出文件」。',
+        causeCode: 'fgocapture.executable_unconfigured',
+      );
+      _captureSyncState = CaptureSyncState.failed;
+      notifyListeners();
+      return _captureSyncState;
+    }
+    if (!_captureEnvConfirmed) {
+      _captureError = const ShebaError(
+        kind: ShebaFailureKind.invalidInput,
+        summary: '请先完成一次性采集环境确认后再启动。',
+        causeCode: 'fgocapture.env_not_confirmed',
+      );
+      _captureSyncState = CaptureSyncState.failed;
+      notifyListeners();
+      return _captureSyncState;
+    }
+
+    _captureTaskSerial++;
+    final taskId =
+        'sync_${DateTime.now().toUtc().microsecondsSinceEpoch}_$_captureTaskSerial';
+    final tasksRoot = _captureTasksRootDir ??
+        p.join(Directory.systemTemp.path, 'sheba_sync_tasks');
+    final isolatedDir = p.join(tasksRoot, taskId);
+
+    final coordinator = FgoCaptureSyncCoordinator<
+        ImportValidationReport, ImportValidationReport>(
+      runner: _captureRunner!,
+      locator: _captureLocator!,
+      parseFile: (file) => CaptureImportPipeline.parseFile(
+        file.filePath,
+        context: ImportParseContext(
+          dataVersion: _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+          sourceKind: SnapshotSourceKind.fgocaptureBridge,
+          sourceVersion: 'p1.04',
+          sourceFileName: file.fileName,
+        ),
+      ),
+      validateParsed: (_, report) {
+        if (!report.isValid) {
+          throw ShebaError(
+            kind: ShebaFailureKind.invalidInput,
+            summary: report.errors.first.summary,
+            causeCode: report.errors.first.code,
+          );
+        }
+        return report;
+      },
+      onStateChanged: (nextState) {
+        if (!_disposed) {
+          _captureSyncState = nextState;
+          notifyListeners();
+        }
+      },
+    );
+
+    _captureCoordinator = coordinator;
+    _activeCaptureTaskId = taskId;
+    _lastCaptureExitCode = null;
+    _captureError = null;
+    _captureCandidates = const [];
+    notifyListeners();
+
+    final FgoCaptureLaunchSpec spec;
+    try {
+      spec = FgoCaptureLaunchSpec(
+        taskId: taskId,
+        executablePath: exePath,
+        isolatedOutputDir: isolatedDir,
+        durationSeconds: durationSeconds,
+        autoStop: true,
+        onlyServerKey: onlyServerKey,
+      );
+    } catch (error) {
+      _captureError = ShebaError(
+        kind: ShebaFailureKind.invalidInput,
+        summary: '采集启动参数无效。',
+        diagnosticDetail: error.toString(),
+        causeCode: 'fgocapture.invalid_launch_spec',
+      );
+      _captureSyncState = CaptureSyncState.failed;
+      notifyListeners();
+      return _captureSyncState;
+    }
+
+    final result = await coordinator.runTask(spec);
+    if (_disposed || !identical(_captureCoordinator, coordinator)) {
+      return result.state;
+    }
+
+    _captureSyncState = result.state;
+    _lastCaptureExitCode = result.processExitCode;
+    _captureError = result.error;
+    _captureCandidates = List<CaptureBridgeCandidate>.unmodifiable(
+      result.candidates.map(
+        (c) => CaptureBridgeCandidate(
+          candidateId: c.candidateId,
+          taskId: c.taskId,
+          locatedFile: c.locatedFile,
+          validationReport: c.validated,
+          error: c.error,
+          committed: c.committed,
+        ),
+      ),
+    );
+    notifyListeners();
+    return _captureSyncState;
+  }
+
+  /// Cancels ONLY the currently active capture task and discards late outputs.
+  Future<void> cancelCaptureSync() async {
+    final coordinator = _captureCoordinator;
+    final taskId = _activeCaptureTaskId;
+    if (coordinator == null || taskId == null) {
+      return;
+    }
+    await coordinator.cancel(taskId);
+    if (!_disposed && identical(_captureCoordinator, coordinator)) {
+      _captureCandidates = const [];
+      _captureError = null;
+      _captureSyncState = CaptureSyncState.canceled;
+      notifyListeners();
+    }
+  }
+
+  /// Commits ONE explicitly confirmed capture candidate into SQLite under its
+  /// confirmed `(region, channel, gameUserId)` identity (never "latest wins").
+  Future<SnapshotCommitResult?> commitCaptureCandidate({
+    required String candidateId,
+    required Region region,
+    required AccountChannel channel,
+    String? alias,
+  }) async {
+    final store = _accountStore;
+    final coordinator = _captureCoordinator;
+    if (store == null ||
+        coordinator == null ||
+        _startupError != null ||
+        _captureSyncState == CaptureSyncState.canceled) {
+      return null;
+    }
+
+    try {
+      final result = await coordinator.commitCandidate<SnapshotCommitResult>(
+        candidateId: candidateId,
+        onCommit: (cand) {
+          final report = cand.validated!;
+          final draft = report.draft;
+          final effectiveAlias = (alias != null && alias.trim().isNotEmpty)
+              ? alias.trim()
+              : (draft.masterName ?? 'ID ${draft.gameUserId.value}');
+          final profile = store.registerAccount(
+            region: region,
+            channel: channel,
+            gameUserId: draft.gameUserId,
+            alias: effectiveAlias,
+            appUid: draft.appUid,
+          );
+          _snapshotSerial++;
+          final snapshotId =
+              'snap_${DateTime.now().toUtc().microsecondsSinceEpoch}_$_snapshotSerial';
+          final record = draft.toSnapshotRecord(
+            accountKey: profile.accountKey,
+            snapshotId: snapshotId,
+          );
+          _requestSeq++;
+          final commitResult = store.commitSnapshot(
+            snapshot: record,
+            requestContext: RequestContext(
+              accountKey: profile.accountKey,
+              requestId: _requestSeq,
+              dataVersion: draft.dataVersion,
+            ),
+          );
+          _accounts = List<AccountSummary>.unmodifiable(
+            _accountSummaries.listAccounts(),
+          );
+          _accountProfiles = List<AccountProfile>.unmodifiable(
+            store.listProfiles(),
+          );
+          if (_activeAccountKey != profile.accountKey) {
+            _activeAccountKey = profile.accountKey;
+            _ensureBucketLoaded(profile.accountKey);
+            _accountSummaries.saveActiveAccountKey(profile.accountKey);
+          }
+          _diffOlderSnapshotId = null;
+          _diffNewerSnapshotId = null;
+          _reloadActiveAccountReport();
+          return commitResult;
+        },
+      );
+
+      if (_disposed || !identical(_captureCoordinator, coordinator)) {
+        return result;
+      }
+      if (result != null) {
+        _captureError = null;
+        _captureCandidates = List<CaptureBridgeCandidate>.unmodifiable(
+          _captureCandidates.map(
+            (c) => c.candidateId == candidateId
+                ? c.copyWith(
+                    committed: true,
+                    committedSnapshotId: result.snapshotId,
+                  )
+                : c,
+          ),
+        );
+        _captureSyncState = coordinator.state;
+        notifyListeners();
+      }
+      return result;
+    } on ShebaError catch (error) {
+      _captureError = error;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Resets inactive capture bridge dialog state without deleting user files.
+  void resetCaptureBridge() {
+    if (isCaptureRunning) {
+      return;
+    }
+    _captureCoordinator = null;
+    _activeCaptureTaskId = null;
+    _lastCaptureExitCode = null;
+    _captureError = null;
+    _captureCandidates = const [];
+    _captureSyncState = CaptureSyncState.idle;
     notifyListeners();
   }
 
@@ -1314,6 +1672,9 @@ final class WorkspaceController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    if (isCaptureRunning && _captureCoordinator != null) {
+      unawaited(_captureCoordinator!.cancel(_activeCaptureTaskId));
+    }
     super.dispose();
   }
 }

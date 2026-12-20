@@ -13,6 +13,7 @@ verification status, rationale, and replacement cost.
 | `path` | `^1.9.1` | `1.9.1` | BSD-3-Clause | Platform-safe path joining for portable `userdata/` database paths and tests. | Trivial. |
 | `sheba_account` | `path: ../packages/account` | `0.1.0` | AGPL-3.0-only | Three-layer account identity (`AccountKey` <-> `(region, channel, gameUserId)`), SQLite v3 migration, immutable Layer-2 snapshots, Layer-3 plan revisions & idempotent executions, and `VACUUM INTO` verified portability archives. | Internal domain package. |
 | `sheba_adapter_chaldea_data` | `path: ../adapters/chaldea_data` | `0.1.0` | AGPL-3.0-only | Adapter parsing pinned Chaldea `980ee5c` dataset manifests/shards and `dart:io` HTTP transport (zero live `AtlasApi` calls). | Internal adapter layer. |
+| `sheba_adapter_fgocapture` | `path: ../adapters/fgocapture` | `0.1.0` | AGPL-3.0-only (upstream CLI reference: MIT, external binary not bundled) | Isolated file-bridge adapter for user-configured standalone FGOCapture executable (`FgoCaptureOutputLocator`, `ProcessFgoCaptureRunner`, `FgoCaptureSyncCoordinator`). Zero external pub dependencies beyond `sheba_contracts`. | Internal adapter layer. |
 | `sheba_adapter_js_host` | `path: ../adapters/js_host` | `0.1.0` | AGPL-3.0-only (QuickJS C bridge DLL: MIT) | Embedded Windows x64 QuickJS FFI host (`hook/build.dart` Dart Native Assets bundling SHA-256-verified `quickjs_c_bridge.dll` from pinned `ElvynForge/flutter_js@94bb036a50ad79aa95b0a7fb67c1ddd560774f40` without Flutter plugin symlinks) + verified built-in JS assets (`sheba_optimizer.js`, `bond_engine.js`, `converter_engine.js`). | Low (encapsulated behind `JsHostPort` in `adapters/js_host/`). |
 | `sheba_contracts` | `path: ../packages/contracts` | `0.1.0` | AGPL-3.0-only | Internal pure-Dart domain contract package (IDs, units, errors, request contexts, repository ports). | Internal contract layer. |
 | `sheba_game_data` | `path: ../packages/game_data` | `0.1.0` | AGPL-3.0-only | Versioned read-only game data catalog, atomic staging/pointer-swap updater, rollback/pin retention, event stats gate, and lazy image cache. | Internal domain package. |
@@ -53,6 +54,13 @@ verification status, rationale, and replacement cost.
 | `crypto` | `^3.0.6` | `3.0.8` | BSD-3-Clause | Local SHA-256 content-addressed blob digests and upstream MD5 transfer-integrity checks. | Low. |
 | `path` | `^1.9.1` | `1.9.1` | BSD-3-Clause | Safe cross-directory portable path construction for `gamedata/` and `cache/`. | Trivial. |
 | `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and 10-case P0.07 unit test suite. | Dev-only. |
+
+## `adapters/fgocapture/` (`sheba_adapter_fgocapture`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `sheba_contracts` | `path: ../../packages/contracts` | `0.1.0` | AGPL-3.0-only | Shared structured error and contract primitives (zero external runtime pub deps). | Internal contract layer. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P1.04 FakeRunner 6-case bridge test suite. | Dev-only. |
 
 ## Deliberately Omitted Dependencies (P0.02)
 

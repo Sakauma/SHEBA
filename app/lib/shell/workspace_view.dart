@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:sheba_account/sheba_account.dart';
+import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 
 import '../design/sheba_components.dart';
@@ -1367,6 +1368,13 @@ final class _AccountsArchiveView extends StatelessWidget {
                               onPressed: () => _openImportExportDialog(context),
                               child: const Text('导入导出文件'),
                             ),
+                            if (controller.canUseCaptureBridge)
+                              OutlinedButton(
+                                key: const Key('open_capture_bridge_button'),
+                                onPressed: () =>
+                                    _openCaptureBridgeDialog(context),
+                                child: const Text('FGOCapture 采集桥'),
+                              ),
                           ],
                           OutlinedButton(
                             key: const Key('back_to_workspace_button'),
@@ -1447,6 +1455,13 @@ final class _AccountsArchiveView extends StatelessWidget {
                               onPressed: () => _openImportExportDialog(context),
                               child: const Text('导入导出文件'),
                             ),
+                            if (controller.canUseCaptureBridge)
+                              OutlinedButton(
+                                key: const Key('open_capture_bridge_button'),
+                                onPressed: () =>
+                                    _openCaptureBridgeDialog(context),
+                                child: const Text('FGOCapture 采集桥'),
+                              ),
                           ],
                           OutlinedButton(
                             key: const Key('back_to_workspace_button'),
@@ -1486,6 +1501,477 @@ final class _AccountsArchiveView extends StatelessWidget {
     await showDialog<void>(
       context: context,
       builder: (_) => _ImportExportFileDialog(controller: controller),
+    );
+  }
+
+  Future<void> _openCaptureBridgeDialog(BuildContext context) async {
+    if (!controller.isCaptureRunning) {
+      controller.resetCaptureBridge();
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _FgoCaptureBridgeDialog(controller: controller),
+    );
+  }
+}
+
+final class _FgoCaptureBridgeDialog extends StatefulWidget {
+  const _FgoCaptureBridgeDialog({required this.controller});
+
+  final WorkspaceController controller;
+
+  @override
+  State<_FgoCaptureBridgeDialog> createState() =>
+      _FgoCaptureBridgeDialogState();
+}
+
+final class _FgoCaptureBridgeDialogState
+    extends State<_FgoCaptureBridgeDialog> {
+  late final TextEditingController _exePathController;
+  String? _onlyServerKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _exePathController = TextEditingController(
+      text: widget.controller.captureExecutablePath ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _exePathController.dispose();
+    super.dispose();
+  }
+
+  static String _stateLabel(CaptureSyncState state) => switch (state) {
+        CaptureSyncState.idle => '空闲',
+        CaptureSyncState.starting => '启动中',
+        CaptureSyncState.waitingForExport => '等待导出文件',
+        CaptureSyncState.parsing => '解析文件',
+        CaptureSyncState.validating => '待逐号确认',
+        CaptureSyncState.committed => '已写入快照',
+        CaptureSyncState.failed => '采集失败',
+        CaptureSyncState.canceled => '已取消',
+      };
+
+  void _saveExePath() {
+    widget.controller.saveCaptureExecutablePath(_exePathController.text);
+  }
+
+  void _startSync() {
+    widget.controller.saveCaptureExecutablePath(_exePathController.text);
+    unawaited(
+      widget.controller.startCaptureSync(
+        durationSeconds: 180,
+        onlyServerKey: _onlyServerKey,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final ctrl = widget.controller;
+        final state = ctrl.captureSyncState;
+        final isRunning = ctrl.isCaptureRunning;
+        final error = ctrl.captureError;
+        final candidates = ctrl.captureCandidates;
+        final hasExePath = _exePathController.text.trim().isNotEmpty ||
+            (ctrl.captureExecutablePath?.isNotEmpty ?? false);
+
+        return AlertDialog(
+          key: const Key('fgocapture_bridge_dialog'),
+          title: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Expanded(
+                child: Text(
+                  'FGOCapture 独立文件桥',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                key: const Key('capture_sync_state_badge'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: colors.field,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: colors.edge),
+                ),
+                child: Text(
+                  _stateLabel(state),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: state == CaptureSyncState.failed
+                            ? colors.danger
+                            : state == CaptureSyncState.committed
+                                ? colors.accentText
+                                : colors.ink,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+            ],
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    key: const Key('capture_exe_path_field'),
+                    controller: _exePathController,
+                    enabled: !isRunning,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: '外部 FGOCapture 可执行文件路径',
+                      hintText: r'例如 D:\tools\FGOCapture\FGOCapture.exe',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton(
+                      key: const Key('capture_save_exe_button'),
+                      onPressed: isRunning ? null : _saveExePath,
+                      child: const Text('保存路径'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String?>(
+                    key: const Key('capture_only_server_field'),
+                    initialValue: _onlyServerKey,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: '采集范围（可选）',
+                    ),
+                    items: const [
+                      DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text(
+                          '全部已连模拟器',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'bilibili',
+                        child: Text(
+                          '简中B服 (bilibili)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'huawei',
+                        child: Text(
+                          '华为渠道服 (huawei)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'jp',
+                        child: Text(
+                          '日服 (jp)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                    onChanged: isRunning
+                        ? null
+                        : (next) => setState(() => _onlyServerKey = next),
+                  ),
+                  const SizedBox(height: 10),
+                  CheckboxListTile(
+                    key: const Key('capture_env_confirm_checkbox'),
+                    value: ctrl.captureEnvConfirmed,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    onChanged: isRunning
+                        ? null
+                        : (checked) =>
+                            ctrl.setCaptureEnvConfirmed(checked ?? false),
+                    title: Text(
+                      '已确认本地模拟器与外部采集工具环境就绪',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton(
+                        key: const Key('capture_start_button'),
+                        onPressed: (!isRunning &&
+                                hasExePath &&
+                                ctrl.captureEnvConfirmed)
+                            ? _startSync
+                            : null,
+                        child: const Text('开始采集'),
+                      ),
+                      OutlinedButton(
+                        key: const Key('capture_cancel_button'),
+                        onPressed: isRunning
+                            ? () => unawaited(ctrl.cancelCaptureSync())
+                            : null,
+                        child: const Text('取消采集'),
+                      ),
+                    ],
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      key: const Key('capture_error_view'),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: colors.danger.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: colors.danger),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            error.summary,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: colors.danger,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                          if (error.nextAction != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              error.nextAction!,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (candidates.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Column(
+                      key: const Key('capture_candidates_list'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '已定位导出文件（${candidates.length} 份，请逐一确认归属账号）',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 8),
+                        for (var i = 0; i < candidates.length; i++)
+                          _CaptureCandidateCard(
+                            key: ValueKey<String>(candidates[i].candidateId),
+                            index: i,
+                            candidate: candidates[i],
+                            controller: ctrl,
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            OutlinedButton(
+              key: const Key('capture_close_button'),
+              onPressed: () {
+                if (isRunning) {
+                  unawaited(ctrl.cancelCaptureSync());
+                }
+                Navigator.of(context).pop();
+              },
+              child: const Text('关闭'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+final class _CaptureCandidateCard extends StatefulWidget {
+  const _CaptureCandidateCard({
+    super.key,
+    required this.index,
+    required this.candidate,
+    required this.controller,
+  });
+
+  final int index;
+  final CaptureBridgeCandidate candidate;
+  final WorkspaceController controller;
+
+  @override
+  State<_CaptureCandidateCard> createState() => _CaptureCandidateCardState();
+}
+
+final class _CaptureCandidateCardState extends State<_CaptureCandidateCard> {
+  late Region _region;
+  late AccountChannel _channel;
+  late final TextEditingController _aliasController;
+
+  @override
+  void initState() {
+    super.initState();
+    final draft = widget.candidate.validationReport?.draft;
+    _region = draft?.inferredRegion ?? Region.cn;
+    final allowed = AccountIdentityResolver.channelsForRegion(_region);
+    _channel =
+        draft?.inferredChannel != null && allowed.contains(draft!.inferredChannel)
+            ? draft.inferredChannel!
+            : allowed.first;
+    _aliasController = TextEditingController(
+      text: draft?.masterName ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _aliasController.dispose();
+    super.dispose();
+  }
+
+  void _onRegionChanged(Region next) {
+    setState(() {
+      _region = next;
+      final allowed = AccountIdentityResolver.channelsForRegion(next);
+      if (!allowed.contains(_channel)) {
+        _channel = allowed.first;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    final cand = widget.candidate;
+    final draft = cand.validationReport?.draft;
+    final channels = AccountIdentityResolver.channelsForRegion(_region);
+
+    return Container(
+      key: Key('capture_candidate_${widget.index}'),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: cand.committed ? colors.accentText : colors.edge,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Text(
+                cand.locatedFile.fileName,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+              if (cand.committed)
+                Text(
+                  '已写入快照',
+                  key: Key('capture_candidate_committed_${widget.index}'),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: colors.accentText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          if (cand.error != null || draft == null)
+            Text(
+              cand.error?.summary ?? '文件校验未通过',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.danger,
+                  ),
+            )
+          else ...[
+            Text(
+              '账号 ID ${draft.gameUserId.value}'
+              '${draft.masterName != null ? ' · ${draft.masterName}' : ''}'
+              ' · 圣晶石 ${ShebaFormatters.formatPresence(draft.totalStone, ShebaFormatters.formatInt)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (!cand.committed) ...[
+              const SizedBox(height: 8),
+              ShebaSegmentedControl<Region>(
+                semanticsLabel: '候选区服 ${widget.index}',
+                selected: _region,
+                segments: const [
+                  (Region.cn, '国服'),
+                  (Region.jp, '日服'),
+                ],
+                onSelected: _onRegionChanged,
+              ),
+              const SizedBox(height: 8),
+              KeyedSubtree(
+                key: ValueKey<String>('chan_${cand.candidateId}_$_region'),
+                child: DropdownButtonFormField<AccountChannel>(
+                  key: Key('capture_candidate_channel_${widget.index}'),
+                  initialValue: _channel,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: '确认渠道'),
+                  items: [
+                    for (final ch in channels)
+                      DropdownMenuItem<AccountChannel>(
+                        value: ch,
+                        child: Text(
+                          AccountIdentityResolver.channelLabel(ch),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (next) {
+                    if (next != null) {
+                      setState(() => _channel = next);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: Key('capture_candidate_alias_${widget.index}'),
+                controller: _aliasController,
+                decoration: const InputDecoration(labelText: '本地档案别名'),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton(
+                  key: Key('capture_commit_candidate_${widget.index}'),
+                  onPressed: () => unawaited(
+                    widget.controller.commitCaptureCandidate(
+                      candidateId: cand.candidateId,
+                      region: _region,
+                      channel: _channel,
+                      alias: _aliasController.text,
+                    ),
+                  ),
+                  child: const Text('确认写入此账号'),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 }
