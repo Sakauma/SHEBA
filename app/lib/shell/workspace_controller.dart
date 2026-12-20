@@ -1734,6 +1734,274 @@ final class WorkspaceController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Computes an offline, replayable P2.04 event reward, mutually exclusive
+  /// shop branch, lottery box, and AP/apple cashflow preview for [eventId]
+  /// strictly under the active account and region.
+  EventRewardPreview? buildEventRewardPreview(DecimalId eventId) {
+    final catalog = activeRosterCatalog;
+    if (catalog == null) {
+      return null;
+    }
+    final event = catalog.findEvent(eventId);
+    if (event == null) {
+      return null;
+    }
+    final region = activeRosterRegion;
+    final scopeState = activeEventScopeState;
+    final config = scopeState.rewardConfigFor(eventId);
+
+    final stockMap = _buildCurrentStockMap();
+    final mergedCurrencies = <DecimalId, int>{};
+    var hasSnapshotCurrencyBaseline = false;
+
+    final referencedCurrencies = <DecimalId>{
+      for (final s in event.shopEntries) s.currencyItemId,
+      for (final l in event.lotteries) l.currencyItemId,
+    };
+    for (final currencyId in referencedCurrencies) {
+      final snapVal = stockMap[currencyId]?.valueOrNull;
+      if (snapVal != null) {
+        mergedCurrencies[currencyId] = snapVal;
+        hasSnapshotCurrencyBaseline = true;
+      }
+    }
+    for (final entry in config.startingCurrencyBalances.entries) {
+      mergedCurrencies[entry.key] = entry.value;
+    }
+
+    final mergedPoints = <DecimalId, int>{};
+    for (final milestone in event.pointMilestones) {
+      final snapVal = stockMap[milestone.pointItemId]?.valueOrNull;
+      if (snapVal != null) {
+        mergedPoints[milestone.pointItemId] = snapVal;
+        hasSnapshotCurrencyBaseline = true;
+      }
+    }
+    for (final entry in config.startingPointTotals.entries) {
+      mergedPoints[entry.key] = entry.value;
+    }
+
+    final lotteryStates = <DecimalId, LotteryProgressState>{};
+    for (final lottery in event.lotteries) {
+      final boxIndex = math.max<int>(
+        1,
+        config.startingLotteryBoxIndexById[lottery.lotteryId] ?? 1,
+      );
+      final rawRem = config.startingLotteryRemainingDrawsById[lottery.lotteryId];
+      final remDraws = rawRem == null
+          ? lottery.drawsPerBox
+          : rawRem.clamp(0, lottery.drawsPerBox);
+      lotteryStates[lottery.lotteryId] = LotteryProgressState(
+        lotteryId: lottery.lotteryId,
+        currentBoxIndex: boxIndex,
+        remainingDrawsInCurrentBox: remDraws,
+      );
+    }
+
+    final baselineState = EventRewardEngine.initialState(
+      region: region,
+      event: event,
+      currencyBalances: mergedCurrencies,
+      shopPurchasedCounts: config.startingShopPurchasedCounts,
+      pointTotals: mergedPoints,
+      lotteryStates: lotteryStates,
+      completedMissionIds: config.completedMissionIds,
+      baseSnapshotId: _activeAccountSnapshot?.snapshotId,
+    );
+
+    final matchingView = _activeEventDropResolution.eventViews
+        .cast<EventCatalogView?>()
+        .firstWhere(
+          (v) => v != null && v.event.eventId == eventId,
+          orElse: () => null,
+        );
+    final eligibleProfiles = matchingView?.eligibleProfiles ?? const <QuestProfile>[];
+    QuestProfile? selectedQuest;
+    if (eligibleProfiles.isNotEmpty) {
+      selectedQuest = eligibleProfiles.cast<QuestProfile?>().firstWhere(
+            (q) => q != null && q.questId == config.previewQuestId,
+            orElse: () => eligibleProfiles.first,
+          );
+    }
+
+    final steps = <CashflowStepPlan>[
+      if (selectedQuest != null && config.previewRuns > 0)
+        CashflowStepPlan(
+          questProfile: selectedQuest,
+          requestedRuns: config.previewRuns,
+          claimPoints: true,
+          openLotteries: true,
+          allowAppleRefill: true,
+        ),
+    ];
+
+    final cashflowResult = EventRewardEngine.simulateCashflow(
+      EventCashflowInput(
+        initialState: baselineState,
+        event: event,
+        startingNaturalAp: config.previewStartingNaturalAp,
+        startingSpendableApples: config.previewSpendableApples,
+        steps: steps,
+      ),
+    );
+
+    final enabledShopIds = <DecimalId>{
+      for (final entry in event.shopEntries)
+        if (!config.disabledShopIds.contains(entry.shopId)) entry.shopId,
+    };
+    final shopBranches = EventRewardEngine.enumerateShopBranches(
+      state: cashflowResult.finalState,
+      event: event,
+      enabledShopIds: enabledShopIds,
+    );
+    final activeBranchIndexes = <DecimalId, int>{};
+    for (final entry in shopBranches.entries) {
+      final rawIdx = config.selectedShopBranchIndexByCurrency[entry.key] ?? 0;
+      activeBranchIndexes[entry.key] = entry.value.isEmpty
+          ? 0
+          : rawIdx.clamp(0, entry.value.length - 1);
+    }
+
+    return EventRewardPreview(
+      event: event,
+      region: region,
+      config: config,
+      baselineState: baselineState,
+      cashflowResult: cashflowResult,
+      shopBranchesByCurrency: shopBranches,
+      activeShopBranchIndexByCurrency: activeBranchIndexes,
+      hasSnapshotCurrencyBaseline: hasSnapshotCurrencyBaseline,
+      selectedQuestProfile: selectedQuest,
+    );
+  }
+
+  /// Persists updated P2.04 event reward / cashflow configuration for [eventId]
+  /// in Layer-3 `account_plan_revisions`.
+  bool updateEventRewardConfig({
+    required DecimalId eventId,
+    required EventRewardScopeConfig config,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return false;
+    }
+    if (config.previewRuns < 0 || config.previewStartingNaturalAp < 0) {
+      _eventScopeError = const ShebaError(
+        kind: ShebaFailureKind.invalidInput,
+        summary: '模拟场次与初始可用 AP 必须为非负整数。',
+        causeCode: 'event_rewards.invalid_preview_params',
+      );
+      notifyListeners();
+      return false;
+    }
+    for (final boxIdx in config.startingLotteryBoxIndexById.values) {
+      if (boxIdx < 1) {
+        _eventScopeError = const ShebaError(
+          kind: ShebaFailureKind.invalidInput,
+          summary: '抽箱起始箱数必须 >= 1。',
+          causeCode: 'event_rewards.invalid_box_index',
+        );
+        notifyListeners();
+        return false;
+      }
+    }
+    _ensureEventScopeStateLoaded(key);
+    final current = _eventScopeStates[key] ?? EventScopeState();
+    final nextMap =
+        Map<DecimalId, EventRewardScopeConfig>.of(current.rewardConfigsByEventId);
+    nextMap[eventId] = config;
+    _eventScopeError = null;
+    _persistEventScopeState(
+      key,
+      current.copyWith(rewardConfigsByEventId: nextMap),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  /// Selects one mutually exclusive shop redemption branch for
+  /// `(eventId, currencyItemId)` and persists it in Layer 3.
+  bool selectEventShopBranch({
+    required DecimalId eventId,
+    required DecimalId currencyItemId,
+    required int branchIndex,
+  }) {
+    if (branchIndex < 0) {
+      return false;
+    }
+    final currentConfig = activeEventScopeState.rewardConfigFor(eventId);
+    final nextBranches = Map<DecimalId, int>.of(
+      currentConfig.selectedShopBranchIndexByCurrency,
+    )..[currencyItemId] = branchIndex;
+    return updateEventRewardConfig(
+      eventId: eventId,
+      config: currentConfig.copyWith(
+        selectedShopBranchIndexByCurrency: nextBranches,
+      ),
+    );
+  }
+
+  /// Updates confirmed starting lottery box index (1-based) and optional
+  /// remaining draws for `(eventId, lotteryId)` in Layer 3.
+  bool setEventLotteryStart({
+    required DecimalId eventId,
+    required DecimalId lotteryId,
+    required int boxIndex,
+    int? remainingDraws,
+  }) {
+    if (boxIndex < 1 || (remainingDraws != null && remainingDraws < 0)) {
+      _eventScopeError = const ShebaError(
+        kind: ShebaFailureKind.invalidInput,
+        summary: '起始箱数必须 >= 1 且剩余抽数不能为负。',
+        causeCode: 'event_rewards.invalid_lottery_start',
+      );
+      notifyListeners();
+      return false;
+    }
+    final currentConfig = activeEventScopeState.rewardConfigFor(eventId);
+    final nextBoxes =
+        Map<DecimalId, int>.of(currentConfig.startingLotteryBoxIndexById)
+          ..[lotteryId] = boxIndex;
+    final nextRem = Map<DecimalId, int>.of(
+      currentConfig.startingLotteryRemainingDrawsById,
+    );
+    if (remainingDraws == null) {
+      nextRem.remove(lotteryId);
+    } else {
+      nextRem[lotteryId] = remainingDraws;
+    }
+    return updateEventRewardConfig(
+      eventId: eventId,
+      config: currentConfig.copyWith(
+        startingLotteryBoxIndexById: nextBoxes,
+        startingLotteryRemainingDrawsById: nextRem,
+      ),
+    );
+  }
+
+  /// Updates simulated runs, starting natural AP, spendable apples, or
+  /// confirmed baseline balances for [eventId] in Layer 3.
+  bool setEventCashflowParams({
+    required DecimalId eventId,
+    int? previewRuns,
+    int? startingNaturalAp,
+    Map<AppleKind, int>? spendableApples,
+    Map<DecimalId, int>? startingCurrencyBalances,
+    Map<DecimalId, int>? startingPointTotals,
+  }) {
+    final currentConfig = activeEventScopeState.rewardConfigFor(eventId);
+    return updateEventRewardConfig(
+      eventId: eventId,
+      config: currentConfig.copyWith(
+        previewRuns: previewRuns,
+        previewStartingNaturalAp: startingNaturalAp,
+        previewSpendableApples: spendableApples,
+        startingCurrencyBalances: startingCurrencyBalances,
+        startingPointTotals: startingPointTotals,
+      ),
+    );
+  }
+
   /// Creates or updates a Layer-3 [ServantDevelopmentTarget] for the active
   /// account after validating `target >= current`.
   bool upsertServantDevelopmentTarget(ServantDevelopmentTarget target) {

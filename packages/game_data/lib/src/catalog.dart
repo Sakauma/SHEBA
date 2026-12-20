@@ -273,6 +273,129 @@ final class CatalogEventWindow {
   }
 }
 
+/// Single redeemable item entry in an event shop (`CatalogEvent.shopEntries`).
+final class CatalogEventShopEntry {
+  CatalogEventShopEntry({
+    required this.shopId,
+    required this.name,
+    required this.currencyItemId,
+    required this.unitPrice,
+    required this.limitNum,
+    required Map<DecimalId, int> rewardItems,
+  }) : rewardItems = Map<DecimalId, int>.unmodifiable(rewardItems);
+
+  final DecimalId shopId;
+  final String name;
+  final DecimalId currencyItemId;
+  final int unitPrice;
+  final int limitNum;
+  final Map<DecimalId, int> rewardItems;
+}
+
+/// Indivisible cumulative event point milestone (`CatalogEvent.pointMilestones`).
+final class CatalogEventPointMilestone {
+  CatalogEventPointMilestone({
+    required this.pointItemId,
+    required this.threshold,
+    required Map<DecimalId, int> rewardItems,
+    this.label,
+  }) : rewardItems = Map<DecimalId, int>.unmodifiable(rewardItems);
+
+  final DecimalId pointItemId;
+  final int threshold;
+  final Map<DecimalId, int> rewardItems;
+  final String? label;
+}
+
+/// Event lottery box definition distinguishing finite boxes (`1..finiteBoxCount`)
+/// from the optional unlimited repeating box (`> finiteBoxCount`).
+final class CatalogEventLottery {
+  CatalogEventLottery({
+    required this.lotteryId,
+    required this.name,
+    required this.currencyItemId,
+    required this.ticketCostPerDraw,
+    required this.drawsPerBox,
+    required Map<int, Map<DecimalId, int>> finiteBoxes,
+    Map<DecimalId, int> repeatBoxItems = const {},
+    this.limited = false,
+    this.hasKnownIntraBoxDistribution = false,
+  })  : finiteBoxes = Map<int, Map<DecimalId, int>>.unmodifiable({
+          for (final entry in finiteBoxes.entries)
+            entry.key: Map<DecimalId, int>.unmodifiable(entry.value),
+        }),
+        repeatBoxItems = Map<DecimalId, int>.unmodifiable(repeatBoxItems);
+
+  final DecimalId lotteryId;
+  final String name;
+  final DecimalId currencyItemId;
+  final int ticketCostPerDraw;
+  final int drawsPerBox;
+
+  /// Finite box reward tables keyed by 1-based box index (`1`, `2`, ..., `N`).
+  final Map<int, Map<DecimalId, int>> finiteBoxes;
+
+  /// Reward table for every repeating box strictly after [maxFiniteBoxIndex]
+  /// when [limited] is `false`.
+  final Map<DecimalId, int> repeatBoxItems;
+
+  final bool limited;
+
+  /// When `false`, intra-box item positions are unknown, so conservative
+  /// accounting credits rewards/apples ONLY upon full box completion.
+  final bool hasKnownIntraBoxDistribution;
+
+  int get boxCost => ticketCostPerDraw * drawsPerBox;
+
+  int get maxFiniteBoxIndex {
+    if (finiteBoxes.isEmpty) {
+      return 0;
+    }
+    var maxIdx = 0;
+    for (final key in finiteBoxes.keys) {
+      if (key > maxIdx) {
+        maxIdx = key;
+      }
+    }
+    return maxIdx;
+  }
+
+  /// Returns the reward table for 1-based [boxIndex], or `null` if [limited]
+  /// and [boxIndex] exceeds [maxFiniteBoxIndex].
+  Map<DecimalId, int>? rewardTableForBox(int boxIndex) {
+    if (boxIndex < 1) {
+      return null;
+    }
+    final finite = finiteBoxes[boxIndex];
+    if (finite != null) {
+      return finite;
+    }
+    if (!limited && boxIndex > maxFiniteBoxIndex && repeatBoxItems.isNotEmpty) {
+      return repeatBoxItems;
+    }
+    return null;
+  }
+}
+
+/// One-time event mission, first-clear, or tower-floor reward entry.
+final class CatalogEventMission {
+  CatalogEventMission({
+    required this.missionId,
+    required this.name,
+    required Map<DecimalId, int> rewardItems,
+    this.requiredProgress = 1,
+    this.isOneTime = true,
+    this.isTowerFloor = false,
+  }) : rewardItems = Map<DecimalId, int>.unmodifiable(rewardItems);
+
+  final DecimalId missionId;
+  final String name;
+  final int requiredProgress;
+  final Map<DecimalId, int> rewardItems;
+  final bool isOneTime;
+  final bool isTowerFloor;
+}
+
 /// Read-only event record separating CN and JP regional schedules.
 final class CatalogEvent {
   CatalogEvent({
@@ -280,14 +403,34 @@ final class CatalogEvent {
     required this.name,
     required List<DecimalId> warIds,
     required Map<Region, CatalogEventWindow> windowsByRegion,
+    List<CatalogEventShopEntry> shopEntries = const [],
+    List<CatalogEventPointMilestone> pointMilestones = const [],
+    List<CatalogEventLottery> lotteries = const [],
+    List<CatalogEventMission> missions = const [],
   })  : warIds = List<DecimalId>.unmodifiable(warIds),
         windowsByRegion =
-            Map<Region, CatalogEventWindow>.unmodifiable(windowsByRegion);
+            Map<Region, CatalogEventWindow>.unmodifiable(windowsByRegion),
+        shopEntries = List<CatalogEventShopEntry>.unmodifiable(shopEntries),
+        pointMilestones = List<CatalogEventPointMilestone>.unmodifiable(
+          pointMilestones,
+        ),
+        lotteries = List<CatalogEventLottery>.unmodifiable(lotteries),
+        missions = List<CatalogEventMission>.unmodifiable(missions);
 
   final DecimalId eventId;
   final String name;
   final List<DecimalId> warIds;
   final Map<Region, CatalogEventWindow> windowsByRegion;
+  final List<CatalogEventShopEntry> shopEntries;
+  final List<CatalogEventPointMilestone> pointMilestones;
+  final List<CatalogEventLottery> lotteries;
+  final List<CatalogEventMission> missions;
+
+  bool get hasRewardsCatalog =>
+      shopEntries.isNotEmpty ||
+      pointMilestones.isNotEmpty ||
+      lotteries.isNotEmpty ||
+      missions.isNotEmpty;
 
   CatalogEventWindow? windowFor(Region region) => windowsByRegion[region];
 }

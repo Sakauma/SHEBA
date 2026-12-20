@@ -473,6 +473,152 @@ void main() {
         ),
       );
     });
+
+    test('parses event shop, pointRewards, 0-based Chaldea itemLottery, and missions offline', () {
+      const parser = ChaldeaCatalogParser();
+      final shards = <String, Uint8List>{
+        'servants.json': Uint8List.fromList(
+          utf8.encode(
+            jsonEncode([
+              {
+                'id': 100100,
+                'collectionNo': 2,
+                'name': '阿尔托莉雅',
+                'rarity': 5,
+                'cost': 16,
+                'regions': ['JP', 'CN'],
+              },
+            ]),
+          ),
+        ),
+        'items.json': Uint8List.fromList(
+          utf8.encode(
+            jsonEncode([
+              {'id': 6501, 'name': '龙牙', 'category': 'material'},
+              {'id': 9401, 'name': '金材料', 'type': 'eventItem'},
+              {'id': 9409, 'name': '抽箱券', 'type': 'eventItem'},
+              {'id': 9410, 'name': '活动点数', 'type': 'eventPoint'},
+              {'id': 100, 'name': '黄金果实', 'category': 'special'},
+            ]),
+          ),
+        ),
+        'events.json': Uint8List.fromList(
+          utf8.encode(
+            jsonEncode([
+              {
+                'id': 9001,
+                'name': '冬日箱池活动',
+                'warIds': [9101],
+                'startedAt': 1796083200,
+                'endedAt': 1797292800,
+                'shop': [
+                  {
+                    'id': 501,
+                    'name': '龙牙',
+                    'costItemId': 9401,
+                    'price': 4,
+                    'limitNum': 2,
+                  },
+                ],
+                'itemShop': {
+                  '501': {'6501': 1},
+                },
+                'pointRewards': [
+                  {
+                    'pointItemId': 9410,
+                    'threshold': 1000,
+                    'items': {'100': 1},
+                  },
+                ],
+                'lotteries': [
+                  {
+                    'id': 701,
+                    'name': '无限池',
+                    'currencyItemId': 9409,
+                    'ticketCostPerDraw': 2,
+                    'drawsPerBox': 300,
+                    'limited': false,
+                  },
+                ],
+                'itemLottery': {
+                  '701': {
+                    '0': {'100': 2, '6501': 5},
+                    '1': {'100': 1, '6501': 4},
+                    '2': {'6501': 3},
+                  },
+                },
+                'missions': [
+                  {
+                    'id': 801,
+                    'name': '首通奖励',
+                    'requiredProgress': 1,
+                    'items': {'6501': 2},
+                  },
+                ],
+              },
+            ]),
+          ),
+        ),
+      };
+      final manifestBytes = Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({
+            'timestamp': 1796083200,
+            'utc': '2026-12-01',
+            'files': {
+              for (final e in shards.entries)
+                e.key: {
+                  'key': e.key.replaceAll('.json', ''),
+                  'filename': e.key,
+                  'size': e.value.length,
+                },
+            },
+          }),
+        ),
+      );
+      final manifest = parser.parseManifest(
+        expectedRegion: Region.jp,
+        rawBytes: manifestBytes,
+      );
+      final meta = DataCatalogMetadata(
+        catalogId: 'cat-p204',
+        region: Region.jp,
+        dataVersion: manifest.dataVersion,
+        schemaVersion: manifest.schemaVersion,
+        source: manifest.source,
+        fetchedAtUtc: manifest.fetchedAtUtc,
+        digest: manifest.manifestSha256,
+        status: CatalogVersionStatus.active,
+        byteSize: 0,
+        fileDigests: const {},
+      );
+      final catalog = parser.parseStagedCatalog(
+        manifest: manifest,
+        metadata: meta,
+        shardBytesByFilename: shards,
+      );
+
+      final ev = catalog.findEvent(DecimalId('9001'))!;
+      expect(ev.shopEntries, hasLength(1));
+      expect(ev.shopEntries.first.unitPrice, 4);
+      expect(ev.shopEntries.first.limitNum, 2);
+      expect(ev.shopEntries.first.rewardItems[DecimalId('6501')], 1);
+
+      expect(ev.pointMilestones, hasLength(1));
+      expect(ev.pointMilestones.first.threshold, 1000);
+      expect(ev.pointMilestones.first.rewardItems[DecimalId('100')], 1);
+
+      expect(ev.lotteries, hasLength(1));
+      final lot = ev.lotteries.first;
+      expect(lot.finiteBoxes.keys, containsAll(<int>[1, 2]));
+      expect(lot.finiteBoxes[1]![DecimalId('100')], 2);
+      expect(lot.finiteBoxes[2]![DecimalId('6501')], 4);
+      expect(lot.repeatBoxItems[DecimalId('6501')], 3);
+      expect(lot.hasKnownIntraBoxDistribution, isFalse);
+
+      expect(ev.missions, hasLength(1));
+      expect(ev.missions.first.missionId, DecimalId('801'));
+    });
   });
 }
 

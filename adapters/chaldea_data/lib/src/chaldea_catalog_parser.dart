@@ -817,9 +817,219 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
         name: (map['name'] as String?) ?? eventId.value,
         warIds: warIds,
         windowsByRegion: windows,
+        shopEntries: _parseEventShopEntries(map),
+        pointMilestones: _parseEventPointMilestones(map),
+        lotteries: _parseEventLotteries(map),
+        missions: _parseEventMissions(map),
       );
     }
     return result;
+  }
+
+  List<CatalogEventShopEntry> _parseEventShopEntries(Map<String, Object?> map) {
+    final rawShops = map['shopEntries'] ?? map['shop'];
+    if (rawShops == null) {
+      return const [];
+    }
+    final itemShopMap = map['itemShop'];
+    final out = <CatalogEventShopEntry>[];
+    for (final entry in _iterEntityMaps(rawShops)) {
+      final idRaw = entry['shopId'] ?? entry['id'];
+      if (idRaw == null) {
+        continue;
+      }
+      final shopId = DecimalId(idRaw.toString());
+      final currencyRaw = entry['currencyItemId'] ??
+          entry['costItemId'] ??
+          (entry['cost'] is Map<Object?, Object?>
+              ? (entry['cost']! as Map<Object?, Object?>)['itemId']
+              : null);
+      if (currencyRaw == null) {
+        continue;
+      }
+      final unitPrice = (entry['unitPrice'] as num?)?.toInt() ??
+          (entry['price'] as num?)?.toInt() ??
+          (entry['cost'] is Map<Object?, Object?>
+              ? ((entry['cost']! as Map<Object?, Object?>)['amount'] as num?)
+                  ?.toInt()
+              : null) ??
+          0;
+      final limitNum = (entry['limitNum'] as num?)?.toInt() ??
+          (entry['limit'] as num?)?.toInt() ??
+          0;
+      if (unitPrice <= 0 || limitNum <= 0) {
+        continue;
+      }
+      var rewards = _parseItemAmountCollection(
+        entry['rewardItems'] ?? entry['items'],
+      );
+      if (rewards.isEmpty &&
+          itemShopMap is Map<Object?, Object?> &&
+          itemShopMap[shopId.value] != null) {
+        rewards = _parseItemAmountCollection(itemShopMap[shopId.value]);
+      }
+      out.add(
+        CatalogEventShopEntry(
+          shopId: shopId,
+          name: (entry['name'] as String?) ?? '商店项 #${shopId.value}',
+          currencyItemId: DecimalId(currencyRaw.toString()),
+          unitPrice: unitPrice,
+          limitNum: limitNum,
+          rewardItems: rewards,
+        ),
+      );
+    }
+    return out;
+  }
+
+  List<CatalogEventPointMilestone> _parseEventPointMilestones(
+    Map<String, Object?> map,
+  ) {
+    final raw = map['pointMilestones'] ?? map['pointRewards'];
+    if (raw == null) {
+      return const [];
+    }
+    final out = <CatalogEventPointMilestone>[];
+    for (final entry in _iterEntityMaps(raw)) {
+      final pointIdRaw = entry['pointItemId'] ?? entry['itemId'];
+      final threshold = (entry['threshold'] as num?)?.toInt() ??
+          (entry['point'] as num?)?.toInt() ??
+          0;
+      if (pointIdRaw == null || threshold <= 0) {
+        continue;
+      }
+      final rewards = _parseItemAmountCollection(
+        entry['rewardItems'] ?? entry['items'] ?? entry['rewards'],
+      );
+      out.add(
+        CatalogEventPointMilestone(
+          pointItemId: DecimalId(pointIdRaw.toString()),
+          threshold: threshold,
+          rewardItems: rewards,
+          label: entry['label'] as String?,
+        ),
+      );
+    }
+    out.sort((a, b) {
+      final cmp = a.pointItemId.value.compareTo(b.pointItemId.value);
+      return cmp != 0 ? cmp : a.threshold.compareTo(b.threshold);
+    });
+    return out;
+  }
+
+  List<CatalogEventLottery> _parseEventLotteries(Map<String, Object?> map) {
+    final rawLotteries = map['lotteries'];
+    if (rawLotteries == null) {
+      return const [];
+    }
+    final itemLotteryMap = map['itemLottery'];
+    final out = <CatalogEventLottery>[];
+    for (final entry in _iterEntityMaps(rawLotteries)) {
+      final idRaw = entry['lotteryId'] ?? entry['id'];
+      final currencyRaw = entry['currencyItemId'] ?? entry['costItemId'];
+      if (idRaw == null || currencyRaw == null) {
+        continue;
+      }
+      final lotteryId = DecimalId(idRaw.toString());
+      final ticketCostPerDraw = (entry['ticketCostPerDraw'] as num?)?.toInt() ??
+          (entry['costAmount'] as num?)?.toInt() ??
+          2;
+      final drawsPerBox = (entry['drawsPerBox'] as num?)?.toInt() ?? 300;
+      if (ticketCostPerDraw <= 0 || drawsPerBox <= 0) {
+        continue;
+      }
+      final limited = (entry['limited'] as bool?) ?? false;
+      final hasDist = (entry['hasKnownIntraBoxDistribution'] as bool?) ?? false;
+
+      final finiteBoxes = <int, Map<DecimalId, int>>{};
+      var repeatBoxItems = _parseItemAmountCollection(entry['repeatBoxItems']);
+
+      final rawFinite = entry['finiteBoxes'];
+      if (rawFinite is Map<Object?, Object?>) {
+        for (final fe in rawFinite.entries) {
+          final idx = int.tryParse(fe.key.toString());
+          if (idx != null && idx >= 1) {
+            finiteBoxes[idx] = _parseItemAmountCollection(fe.value);
+          }
+        }
+      } else if (itemLotteryMap is Map<Object?, Object?> &&
+          itemLotteryMap[lotteryId.value] is Map<Object?, Object?>) {
+        // Normalize Chaldea 0-based `itemLottery[id]` (`0..N-1`, `N` repeat)
+        // into unambiguous 1-based finite box indices (`1..N`) + repeatBoxItems.
+        final rawBoxes =
+            itemLotteryMap[lotteryId.value]! as Map<Object?, Object?>;
+        final numericKeys = <int>[];
+        for (final k in rawBoxes.keys) {
+          final parsed = int.tryParse(k.toString());
+          if (parsed != null) {
+            numericKeys.add(parsed);
+          }
+        }
+        numericKeys.sort();
+        final zeroBased = numericKeys.contains(0);
+        final maxKey = numericKeys.isEmpty ? -1 : numericKeys.last;
+        for (final k in numericKeys) {
+          final items = _parseItemAmountCollection(rawBoxes[k.toString()] ?? rawBoxes[k]);
+          if (!limited && k == maxKey && repeatBoxItems.isEmpty) {
+            repeatBoxItems = items;
+          } else {
+            final boxNum = zeroBased ? k + 1 : k;
+            if (boxNum >= 1) {
+              finiteBoxes[boxNum] = items;
+            }
+          }
+        }
+      }
+
+      out.add(
+        CatalogEventLottery(
+          lotteryId: lotteryId,
+          name: (entry['name'] as String?) ?? '无限池 #${lotteryId.value}',
+          currencyItemId: DecimalId(currencyRaw.toString()),
+          ticketCostPerDraw: ticketCostPerDraw,
+          drawsPerBox: drawsPerBox,
+          finiteBoxes: finiteBoxes,
+          repeatBoxItems: repeatBoxItems,
+          limited: limited,
+          hasKnownIntraBoxDistribution: hasDist,
+        ),
+      );
+    }
+    return out;
+  }
+
+  List<CatalogEventMission> _parseEventMissions(Map<String, Object?> map) {
+    final rawMissions = map['missions'];
+    final rawTowers = map['towerRewards'];
+    final out = <CatalogEventMission>[];
+
+    void addAll(Object? raw, {required bool isTower}) {
+      for (final entry in _iterEntityMaps(raw)) {
+        final idRaw = entry['missionId'] ?? entry['id'];
+        if (idRaw == null) {
+          continue;
+        }
+        final missionId = DecimalId(idRaw.toString());
+        final req = (entry['requiredProgress'] as num?)?.toInt() ?? 1;
+        out.add(
+          CatalogEventMission(
+            missionId: missionId,
+            name: (entry['name'] as String?) ??
+                (isTower ? '爬塔层 #${missionId.value}' : '任务 #${missionId.value}'),
+            requiredProgress: req > 0 ? req : 1,
+            rewardItems: _parseItemAmountCollection(
+              entry['rewardItems'] ?? entry['items'],
+            ),
+            isOneTime: (entry['isOneTime'] as bool?) ?? true,
+            isTowerFloor: (entry['isTowerFloor'] as bool?) ?? isTower,
+          ),
+        );
+      }
+    }
+
+    addAll(rawMissions, isTower: false);
+    addAll(rawTowers, isTower: true);
+    return out;
   }
 
   _WarsAndQuests _parseWarsAndQuests({

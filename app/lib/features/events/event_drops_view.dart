@@ -13,6 +13,7 @@ import '../../design/sheba_split_pane.dart';
 import '../../design/sheba_theme.dart';
 import '../../shell/workspace_controller.dart';
 import '../../shell/workspace_models.dart';
+import 'event_rewards_panel.dart';
 import 'event_scope_state.dart';
 
 /// Desktop Event Selection & Verified Direct-Drop Inspection View (`P2.03`).
@@ -44,6 +45,7 @@ final class _EventDropsViewState extends State<EventDropsView> {
   DropBonusMode _selectedBonusMode = DropBonusMode.flatPerStack;
   double _detailPaneWidth = 440;
   bool _showCompactDetail = false;
+  bool _showRewardsInspector = false;
 
   WorkspaceController get _controller => widget.controller;
 
@@ -522,6 +524,7 @@ final class _EventDropsViewState extends State<EventDropsView> {
             ),
           Expanded(
             child: ListView(
+              key: const Key('events_detail_list'),
               padding: const EdgeInsets.all(14),
               children: [
                 Wrap(
@@ -552,6 +555,36 @@ final class _EventDropsViewState extends State<EventDropsView> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      key: const Key('event_tab_drops'),
+                      label: const Text('直接掉落'),
+                      selected: !_showRewardsInspector,
+                      onSelected: (_) =>
+                          setState(() => _showRewardsInspector = false),
+                    ),
+                    ChoiceChip(
+                      key: const Key('event_tab_rewards'),
+                      label: const Text('商店·点数·抽箱与返还'),
+                      selected: _showRewardsInspector,
+                      onSelected: (_) =>
+                          setState(() => _showRewardsInspector = true),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (_showRewardsInspector) ...[
+                  if (_controller.buildEventRewardPreview(ev.eventId)
+                      case final preview?)
+                    EventRewardsPanel(
+                      controller: _controller,
+                      catalog: catalog,
+                      preview: preview,
+                    ),
+                ] else ...[
                 if (view.isExchangeOnlyAtCheckTime) ...[
                   ShebaActionBanner(
                     summary: '当前处于活动结束后的商店兑换期，不可计入刷本次数',
@@ -730,6 +763,7 @@ final class _EventDropsViewState extends State<EventDropsView> {
                     )
                   else
                     _ExcludedQuestCard(inspection: inspection),
+                ],
               ],
             ),
           ),
