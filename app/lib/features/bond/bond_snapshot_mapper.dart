@@ -48,6 +48,81 @@ BondCatalog mapCatalogToBondCatalog(DataCatalog catalog) {
   );
 }
 
+/// Builds P3.02 [CeRuleSpec] map from read-only [DataCatalog] CEs plus user
+/// Layer-3 event-drop CE tags, recognizing canonical bond bonus CEs while
+/// preserving non-bond event-drop CEs (`03-MODULES.md` § P3.02 item 3).
+Map<DecimalId, CeRuleSpec> buildBondCeRuleMap(
+  DataCatalog catalog, {
+  Set<DecimalId> eventDropCeIds = const <DecimalId>{},
+}) {
+  final Map<DecimalId, CeRuleSpec> rules = <DecimalId, CeRuleSpec>{};
+  for (final CatalogCraftEssence ce in catalog.craftEssencesById.values) {
+    final String id = ce.ceId.value;
+    final bool markedDrop = eventDropCeIds.contains(ce.ceId) ||
+        ce.name.contains('掉落') ||
+        ce.name.contains('活动加成');
+    final int cost = ce.cost < 0 ? 0 : ce.cost;
+
+    if (id == '9401760') {
+      rules[ce.ceId] = CeRuleSpec(
+        ceId: ce.ceId,
+        name: ce.name,
+        cost: cost,
+        bondRatePercentNonMlb: 2,
+        bondRatePercentMlb: 10,
+        mutualExclusionGroup: 'chaldea_lunchtime',
+      );
+    } else if (id == '9403560') {
+      rules[ce.ceId] = CeRuleSpec(
+        ceId: ce.ceId,
+        name: ce.name,
+        cost: cost,
+        bondRatePercentNonMlb: 1,
+        bondRatePercentMlb: 5,
+        mutualExclusionGroup: 'chaldea_teatime',
+      );
+    } else if (id == '9401200') {
+      rules[ce.ceId] = CeRuleSpec(
+        ceId: ce.ceId,
+        name: ce.name,
+        cost: cost,
+        bondRatePercentNonMlb: 1,
+        bondRatePercentMlb: 5,
+        mutualExclusionGroup: 'chaldea_foumes',
+      );
+    } else if (id == '9400050') {
+      rules[ce.ceId] = CeRuleSpec(
+        ceId: ce.ceId,
+        name: ce.name,
+        cost: cost,
+        bondFlatNonMlb: 50,
+        bondFlatMlb: 50,
+      );
+    } else {
+      rules[ce.ceId] = CeRuleSpec(
+        ceId: ce.ceId,
+        name: ce.name,
+        cost: cost,
+        isEventDropCe: markedDrop,
+        dropBonusPerStackNonMlb: markedDrop ? 1 : 0,
+        dropBonusPerStackMlb: markedDrop ? 2 : 0,
+      );
+    }
+  }
+  return Map<DecimalId, CeRuleSpec>.unmodifiable(rules);
+}
+
+/// Indexes owned craft essence multiset stock from [BondAccountInput].
+Map<DecimalId, BondCraftEssenceStockInput> buildBondCeStockMap(
+  BondAccountInput input,
+) =>
+    Map<DecimalId, BondCraftEssenceStockInput>.unmodifiable(
+      <DecimalId, BondCraftEssenceStockInput>{
+        for (final BondCraftEssenceStockInput stock in input.craftEssences)
+          stock.ceId: stock,
+      },
+    );
+
 /// Projects a Layer-2 [AccountSnapshotRecord] (`packages/account`) into
 /// decoupled [BondAccountInput] (`packages/bond`) preserving shared bond,
 /// real `exceedCount`, `DataPresence` missing states, Second Archive flags,

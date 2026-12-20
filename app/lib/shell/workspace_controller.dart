@@ -15,6 +15,7 @@ import 'package:sheba_material/sheba_material.dart';
 
 import '../design/sheba_theme.dart';
 import '../features/bond/bond_snapshot_mapper.dart';
+import '../features/bond/bond_template_state.dart';
 import '../features/events/event_scope_state.dart';
 import '../features/material/material_state.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
@@ -183,8 +184,15 @@ final class WorkspaceController extends ChangeNotifier {
   int _captureTaskSerial = 0;
 
   static const BondSessionService _bondService = BondSessionService();
+  static const CandidateSegmentGenerator _bondCandidateGenerator =
+      CandidateSegmentGenerator();
   BondAccountOverview? _activeBondOverview;
   BondDreamfireRecommendation? _activeBondAdvisory;
+  final Map<AccountKey, BondTemplateState> _bondTemplateStates = {};
+  final Set<AccountKey> _bondTemplateStatesLoaded = {};
+  CandidateGenerationResult? _activeBondCandidateResult;
+  Map<DecimalId, CeRuleSpec> _activeBondCeRules = const {};
+  Map<DecimalId, BondCraftEssenceStockInput> _activeBondCeStockById = const {};
 
   int _requestSeq = 0;
   int _draftSerial = 0;
@@ -207,6 +215,19 @@ final class WorkspaceController extends ChangeNotifier {
   RosterDataset get activeRosterDataset => _activeRosterDataset;
   BondAccountOverview? get activeBondOverview => _activeBondOverview;
   BondDreamfireRecommendation? get activeBondAdvisory => _activeBondAdvisory;
+  BondTemplateState get activeBondTemplateState {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return BondTemplateState();
+    }
+    return _bondTemplateStates[key] ?? BondTemplateState();
+  }
+
+  CandidateGenerationResult? get activeBondCandidateResult =>
+      _activeBondCandidateResult;
+  Map<DecimalId, CeRuleSpec> get activeBondCeRules => _activeBondCeRules;
+  Map<DecimalId, BondCraftEssenceStockInput> get activeBondCeStockById =>
+      _activeBondCeStockById;
   MaterialDevelopmentState get activeMaterialState {
     final key = _activeAccountKey;
     if (key == null) {
@@ -1325,13 +1346,74 @@ final class WorkspaceController extends ChangeNotifier {
     _recomputeBondOverview();
   }
 
+  void _ensureBondTemplateStateLoaded(AccountKey key) {
+    if (_bondTemplateStatesLoaded.contains(key)) {
+      return;
+    }
+    _bondTemplateStatesLoaded.add(key);
+    final store = _accountStore;
+    if (store == null || _startupError != null) {
+      _bondTemplateStates.putIfAbsent(key, BondTemplateState.new);
+      return;
+    }
+    final revisions = store.listPlanRevisions(
+      accountKey: key,
+      planId: BondTemplateState.planId,
+    );
+    if (revisions.isNotEmpty) {
+      final latest = revisions.last;
+      _bondTemplateStates[key] = BondTemplateState.fromInputsJson(
+        latest.inputsJson,
+        revision: latest.revision,
+      );
+    } else {
+      _bondTemplateStates.putIfAbsent(key, BondTemplateState.new);
+    }
+  }
+
+  void _persistBondTemplateState(AccountKey key, BondTemplateState nextState) {
+    final nextRev = nextState.revision + 1;
+    final persisted = nextState.copyWith(revision: nextRev);
+    _bondTemplateStates[key] = persisted;
+    _bondTemplateStatesLoaded.add(key);
+
+    final store = _accountStore;
+    if (store != null && _startupError == null) {
+      _requestSeq++;
+      store.savePlanRevision(
+        revision: AccountPlanRevisionRecord(
+          accountKey: key,
+          planId: BondTemplateState.planId,
+          revision: nextRev,
+          baseSnapshotId: activeAccount?.activeSnapshotId,
+          ruleVersion: BondTemplateState.ruleVersion,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+          inputsJson: persisted.toInputsJson(),
+          locksJson: '{}',
+          createdAtUtc: DateTime.now().toUtc(),
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: _requestSeq,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+        ),
+      );
+    }
+  }
+
   void _recomputeBondOverview() {
     final snapshot = _activeAccountSnapshot;
     final catalog = activeRosterCatalog;
     final acct = activeAccount;
+    if (acct != null) {
+      _ensureBondTemplateStateLoaded(acct.accountKey);
+    }
     if (snapshot == null || catalog == null || acct == null) {
       _activeBondOverview = null;
       _activeBondAdvisory = null;
+      _activeBondCandidateResult = null;
+      _activeBondCeRules = const {};
+      _activeBondCeStockById = const {};
       return;
     }
     final bondCatalog = mapCatalogToBondCatalog(catalog);
@@ -1348,6 +1430,194 @@ final class WorkspaceController extends ChangeNotifier {
       recommendationId: 'advisory_${snapshot.snapshotId}',
       overview: overview,
     );
+
+    final state = _bondTemplateStates[acct.accountKey] ?? BondTemplateState();
+    final ceRules = buildBondCeRuleMap(
+      catalog,
+      eventDropCeIds: state.eventDropCeIds,
+    );
+    final ceStock = buildBondCeStockMap(bondAccount);
+    _activeBondCeRules = ceRules;
+    _activeBondCeStockById = ceStock;
+
+    _activeBondCandidateResult = _bondCandidateGenerator.generateCandidates(
+      template: state.template,
+      policy: state.policy,
+      catalog: bondCatalog,
+      overview: overview,
+      quest: state.toPreviewQuestContext(),
+      ceRules: ceRules,
+      ceStockById: ceStock,
+      runAtUtc: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Updates one ordered slot (`0..5`) in the active account's Layer-3
+  /// [TeamTemplate], bumps monotonic `template.revision`, persists to
+  /// `account_plan_revisions`, and recomputes candidate segments.
+  void updateBondTemplateSlot(int slotIndex, TeamSlotSpec updatedSlot) {
+    final key = _activeAccountKey;
+    if (key == null || slotIndex < 0 || slotIndex > 5) {
+      return;
+    }
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final slots = List<TeamSlotSpec>.from(current.template.slots);
+    if (slotIndex >= slots.length) {
+      return;
+    }
+    slots[slotIndex] = updatedSlot;
+    final nextTemplate = current.template.copyWith(
+      revision: current.template.revision + 1,
+      slots: slots,
+    );
+    _persistBondTemplateState(key, current.copyWith(template: nextTemplate));
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Updates the active template's max party COST cap (persisted in Layer 3).
+  void updateBondTemplateMaxCost(int maxPartyCost) {
+    final key = _activeAccountKey;
+    if (key == null || maxPartyCost <= 0) {
+      return;
+    }
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final nextTemplate = current.template.copyWith(
+      revision: current.template.revision + 1,
+      maxPartyCost: maxPartyCost,
+    );
+    _persistBondTemplateState(key, current.copyWith(template: nextTemplate));
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Toggles membership in `policy.requiredServants` WITHOUT silently removing
+  /// from `excludedServants` so conflicts surface explicitly.
+  void toggleBondServantRequired(DecimalId svtId) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final nextReq = Set<DecimalId>.from(current.policy.requiredServants);
+    if (!nextReq.add(svtId)) {
+      nextReq.remove(svtId);
+    }
+    _persistBondTemplateState(
+      key,
+      current.copyWith(
+        policy: current.policy.copyWith(requiredServants: nextReq),
+      ),
+    );
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Toggles membership in `policy.preferredServants`.
+  void toggleBondServantPreferred(DecimalId svtId) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final nextPref = Set<DecimalId>.from(current.policy.preferredServants);
+    if (!nextPref.add(svtId)) {
+      nextPref.remove(svtId);
+    }
+    _persistBondTemplateState(
+      key,
+      current.copyWith(
+        policy: current.policy.copyWith(preferredServants: nextPref),
+      ),
+    );
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Toggles membership in `policy.excludedServants` WITHOUT silently removing
+  /// from `requiredServants` or locked slots so conflicts surface explicitly.
+  void toggleBondServantExcluded(DecimalId svtId) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final nextExcl = Set<DecimalId>.from(current.policy.excludedServants);
+    if (!nextExcl.add(svtId)) {
+      nextExcl.remove(svtId);
+    }
+    _persistBondTemplateState(
+      key,
+      current.copyWith(
+        policy: current.policy.copyWith(excludedServants: nextExcl),
+      ),
+    );
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Updates explicit switch-loss tolerance (`0.0` .. `1.0`) in Layer 3.
+  void updateBondSwitchLossTolerance(double tolerance) {
+    final key = _activeAccountKey;
+    if (key == null || tolerance < 0.0 || tolerance > 1.0) return;
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    _persistBondTemplateState(
+      key,
+      current.copyWith(
+        policy: current.policy.copyWith(switchLossTolerance: tolerance),
+      ),
+    );
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Toggles whether a catalog CE is tagged as a 0-bond event-drop bonus CE.
+  void toggleBondEventDropCe(DecimalId ceId) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final nextSet = Set<DecimalId>.from(current.eventDropCeIds);
+    if (!nextSet.add(ceId)) {
+      nextSet.remove(ceId);
+    }
+    _persistBondTemplateState(
+      key,
+      current.copyWith(eventDropCeIds: nextSet),
+    );
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Updates preview quest parameters (`baseBond`, `apCost`) in Layer 3.
+  void updateBondPreviewQuest({int? baseBond, int? apCost}) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    _persistBondTemplateState(
+      key,
+      current.copyWith(
+        previewBaseBond: baseBond ?? current.previewBaseBond,
+        previewApCost: apCost ?? current.previewApCost,
+      ),
+    );
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Resets the active account's Layer-3 template & policy back to defaults.
+  void resetBondTemplateState() {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    _persistBondTemplateState(
+      key,
+      BondTemplateState(revision: current.revision),
+    );
+    _recomputeBondOverview();
+    notifyListeners();
   }
 
   void clearMaterialError() {
