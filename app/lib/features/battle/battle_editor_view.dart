@@ -8,18 +8,11 @@ import 'package:sheba_battle/sheba_battle.dart';
 import '../../design/sheba_components.dart';
 import '../../design/sheba_theme.dart';
 import '../../shell/workspace_controller.dart';
+import '../teams/shared_teams_panel.dart';
 import 'battle_editor_state.dart';
 
-/// Desktop `战斗` workspace view (`ShellRoute.battle`, `03-MODULES.md` § P5.03).
-///
-/// Renders:
-/// - Switchable verified battle cases & independent dual-draft timeline tabs.
-/// - Wave/turn shared timeline editor (add/edit/delete/reorder/duplicate,
-///   Order Change backline toggle, undo/redo, 0-based internally / 1-based UI).
-/// - Live minimum-roll (`random = 900`) Laplace verification panel with exact
-///   per-turn damage, NP delta, remaining enemy HP, and win status.
-/// - `templateRevision` staleness banner when linked frontline template updates.
-final class BattleEditorView extends StatelessWidget {
+/// Desktop `战斗` workspace view (`ShellRoute.battle`, `03-MODULES.md` § P5.03 & P6.01).
+final class BattleEditorView extends StatefulWidget {
   const BattleEditorView({
     super.key,
     required this.controller,
@@ -28,6 +21,16 @@ final class BattleEditorView extends StatelessWidget {
 
   final WorkspaceController controller;
   final double availableWidth;
+
+  @override
+  State<BattleEditorView> createState() => _BattleEditorViewState();
+}
+
+final class _BattleEditorViewState extends State<BattleEditorView> {
+  bool _showSharedTeams = false;
+
+  WorkspaceController get controller => widget.controller;
+  double get availableWidth => widget.availableWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -64,16 +67,27 @@ final class BattleEditorView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               _buildHeaderBar(context, state, draft),
-              const SizedBox(height: 12),
-              if (draft?.stalenessNotice?.isStale == true) ...<Widget>[
-                _buildStalenessBanner(context, draft!),
-                const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              if (_showSharedTeams)
+                Expanded(
+                  child: SharedTeamsPanel(
+                    controller: controller,
+                    availableWidth: availableWidth,
+                    onCopiedToEditor: () =>
+                        setState(() => _showSharedTeams = false),
+                  ),
+                )
+              else ...<Widget>[
+                if (draft?.stalenessNotice?.isStale == true) ...<Widget>[
+                  _buildStalenessBanner(context, draft!),
+                  const SizedBox(height: 12),
+                ],
+                Expanded(
+                  child: draft == null
+                      ? _buildEmptyCasesView(context)
+                      : _buildEditorSplit(context, state, draft),
+                ),
               ],
-              Expanded(
-                child: draft == null
-                    ? _buildEmptyCasesView(context)
-                    : _buildEditorSplit(context, state, draft),
-              ),
             ],
           ),
         );
@@ -108,6 +122,18 @@ final class BattleEditorView extends StatelessWidget {
               Text(
                 '战斗 · 共用时间线编辑器',
                 style: Theme.of(context).textTheme.titleMedium,
+              ),
+              ChoiceChip(
+                key: const Key('battle_tab_editor'),
+                label: const Text('时间线编辑器'),
+                selected: !_showSharedTeams,
+                onSelected: (_) => setState(() => _showSharedTeams = false),
+              ),
+              ChoiceChip(
+                key: const Key('battle_tab_shared_teams'),
+                label: const Text('共享配队检索与导入'),
+                selected: _showSharedTeams,
+                onSelected: (_) => setState(() => _showSharedTeams = true),
               ),
               _TagChip(
                 key: const Key('battle_region_badge'),

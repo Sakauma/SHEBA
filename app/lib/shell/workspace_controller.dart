@@ -28,6 +28,7 @@ import '../features/planner/planner_models.dart';
 import '../features/quartz/quartz_plan_state.dart';
 import '../features/quartz/quartz_snapshot_mapper.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
+import '../features/teams/shared_teams_state.dart';
 import 'workspace_models.dart';
 
 /// UI-facing view of a single located & validated FGOCapture export candidate
@@ -222,6 +223,8 @@ final class WorkspaceController extends ChangeNotifier {
   final Set<AccountKey> _quartzPlanStatesLoaded = {};
   final Map<AccountKey, BattleAccountState> _battleStates = {};
   final Set<AccountKey> _battleStatesLoaded = {};
+  final Map<AccountKey, SharedTeamsAccountState> _sharedTeamsStates = {};
+  final Set<AccountKey> _sharedTeamsStatesLoaded = {};
   final BattleTurnVerifier _battleVerifier;
   int _battleActionSerial = 0;
   int _battleDraftSerial = 0;
@@ -749,6 +752,30 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _ensureBattleStateLoaded(key);
     return _battleStates[key] ?? BattleAccountState();
+  }
+
+  SharedTeamsAccountState get activeSharedTeamsState {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return SharedTeamsAccountState();
+    }
+    _ensureSharedTeamsStateLoaded(key);
+    return _sharedTeamsStates[key] ?? SharedTeamsAccountState();
+  }
+
+  List<SharedTeamRecord> get filteredSharedTeams {
+    final state = activeSharedTeamsState;
+    final q = state.searchQuery.trim().toLowerCase();
+    return <SharedTeamRecord>[
+      for (final SharedTeamRecord r in state.records)
+        if ((!state.filterOrderChangeOnly || r.hasOrderChange) &&
+            (!state.filterRequireActions || r.hasActions) &&
+            (q.isEmpty ||
+                r.name.toLowerCase().contains(q) ||
+                r.tags.any((t) => t.toLowerCase().contains(q)) ||
+                (r.questId?.value.toLowerCase().contains(q) ?? false)))
+          r,
+    ];
   }
 
   QuartzSnapshotBaseline? get activeQuartzBaseline => _activeQuartzBaseline;
@@ -4662,6 +4689,227 @@ final class WorkspaceController extends ChangeNotifier {
         );
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // P6.01 Shared Teams Search, Import, Diff & Copy-as-Editable (per-account)
+  // ---------------------------------------------------------------------------
+
+  void _ensureSharedTeamsStateLoaded(AccountKey key) {
+    if (_sharedTeamsStatesLoaded.contains(key)) return;
+    _sharedTeamsStatesLoaded.add(key);
+    final state =
+        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    final store = _accountStore;
+    if (store == null || _startupError != null) return;
+    final revisions = store.listPlanRevisions(
+      accountKey: key,
+      planId: SharedTeamsAccountState.planId,
+    );
+    if (revisions.isNotEmpty) {
+      final latest = revisions.last;
+      state.hydrateFromInputsJson(latest.inputsJson, revision: latest.revision);
+    }
+  }
+
+  void _persistSharedTeamsState(AccountKey key, SharedTeamsAccountState state) {
+    state.persistedRevision += 1;
+    final store = _accountStore;
+    if (store != null && _startupError == null) {
+      _requestSeq++;
+      store.savePlanRevision(
+        revision: AccountPlanRevisionRecord(
+          accountKey: key,
+          planId: SharedTeamsAccountState.planId,
+          revision: state.persistedRevision,
+          baseSnapshotId: activeAccount?.activeSnapshotId,
+          ruleVersion: SharedTeamsAccountState.ruleVersion,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+          inputsJson: state.toInputsJson(),
+          locksJson: '{}',
+          createdAtUtc: DateTime.now().toUtc(),
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: _requestSeq,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+        ),
+      );
+    }
+  }
+
+  bool importSharedTeamText(String rawInput) {
+    final key = _activeAccountKey;
+    if (key == null) return false;
+    _ensureSharedTeamsStateLoaded(key);
+    final state =
+        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    try {
+      final trimmed = rawInput.trim();
+      if (RegExp(r'^[A-Za-z0-9_-]{4,16}$').hasMatch(trimmed) &&
+          !trimmed.startsWith('G') &&
+          !trimmed.startsWith('H4s')) {
+        throw const ShebaError(
+          kind: ShebaFailureKind.missingData,
+          summary: '短码在线解析未接入',
+          nextAction: '请改用本地 JSON、完整长链接、G 前缀或旧版 H4s 分享文本导入',
+          causeCode: 'online_short_code_unconfigured',
+        );
+      }
+      final parsed = state.provider.parser.parse(trimmed);
+      final stored = state.provider.addOrUpdate(parsed);
+      state.selectedRecordId = stored.recordId;
+      state.lastImportError = null;
+      _persistSharedTeamsState(key, state);
+      notifyListeners();
+      return true;
+    } on ShebaError catch (err) {
+      state.lastImportError = err;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void selectSharedTeamRecord(String recordId) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureSharedTeamsStateLoaded(key);
+    final state = _sharedTeamsStates[key];
+    if (state == null) return;
+    state.selectedRecordId = recordId;
+    notifyListeners();
+  }
+
+  void setSharedTeamSearchQuery(String query) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureSharedTeamsStateLoaded(key);
+    final state =
+        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    state.searchQuery = query;
+    notifyListeners();
+  }
+
+  void setSharedTeamFilterOrderChange(bool value) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureSharedTeamsStateLoaded(key);
+    final state =
+        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    state.filterOrderChangeOnly = value;
+    notifyListeners();
+  }
+
+  void setSharedTeamFilterRequireActions(bool value) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureSharedTeamsStateLoaded(key);
+    final state =
+        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    state.filterRequireActions = value;
+    notifyListeners();
+  }
+
+  TeamAccountDiffReport diffSharedTeamWithActiveAccount(
+    SharedTeamRecord record,
+  ) {
+    final snapshot = _activeAccountSnapshot;
+    final Map<DecimalId, OwnedServantSummary> ownedServants =
+        <DecimalId, OwnedServantSummary>{};
+    final Map<DecimalId, OwnedCeSummary> ownedCes =
+        <DecimalId, OwnedCeSummary>{};
+
+    if (snapshot != null) {
+      for (final SnapshotOwnedCardEntry card in snapshot.ownedCards) {
+        if (card.cardKind == OwnedCardKind.craftEssence) {
+          final prev = ownedCes[card.svtId];
+          final isMlb = card.limitCount >= 4;
+          ownedCes[card.svtId] = OwnedCeSummary(
+            ceId: card.svtId,
+            ownedCount: (prev?.ownedCount ?? 0) + 1,
+            hasMlb: (prev?.hasMlb ?? false) || isMlb,
+          );
+        } else {
+          final prev = ownedServants[card.svtId];
+          final npLv = card.npLv;
+          final s1 = card.skillLv1;
+          final s2 = card.skillLv2;
+          final s3 = card.skillLv3;
+          if (prev == null) {
+            ownedServants[card.svtId] = OwnedServantSummary(
+              servantId: card.svtId,
+              maxNpLevel: npLv,
+              skillLevels: <int>[s1, s2, s3],
+              ownedCount: 1,
+            );
+          } else {
+            ownedServants[card.svtId] = OwnedServantSummary(
+              servantId: card.svtId,
+              maxNpLevel: math.max<int>(prev.maxNpLevel, npLv),
+              skillLevels: <int>[
+                math.max<int>(prev.skillLevels[0], s1),
+                math.max<int>(prev.skillLevels[1], s2),
+                math.max<int>(prev.skillLevels[2], s3),
+              ],
+              ownedCount: prev.ownedCount + 1,
+            );
+          }
+        }
+      }
+    }
+
+    return TeamAccountDiffEngine.compare(
+      share: record,
+      ownedServants: ownedServants,
+      ownedCes: ownedCes,
+    );
+  }
+
+  /// Copies the selected immutable [SharedTeamRecord] into an independent
+  /// editable [BattleTimeline] draft tab in the active account's battle editor,
+  /// leaving the original share and its SHA-256 fingerprint untouched.
+  bool copySelectedSharedTeamToBattleEditor() {
+    final key = _activeAccountKey;
+    final acct = activeAccount;
+    if (key == null || acct == null) return false;
+    _ensureSharedTeamsStateLoaded(key);
+    _ensureBattleStateLoaded(key);
+    final sharedState = _sharedTeamsStates[key];
+    final record = sharedState?.selectedRecord;
+    if (record == null) return false;
+
+    final battleState = _battleStates.putIfAbsent(key, BattleAccountState.new);
+    final newDraftId = 'bd_${++_battleDraftSerial}';
+    final copied = record.copyToEditableDraft(
+      newTimelineId: 'tl_$newDraftId',
+      fallbackRegion: acct.region,
+      dataVersion: activeRosterCatalog?.dataVersion ?? 'shared-import',
+    );
+    final caseId = 'shared_${record.recordId}_$newDraftId';
+    final wsCase = BattleWorkspaceCase(
+      caseId: caseId,
+      title: '${record.name}（副本）',
+      subtitle: '源自共享配队 ${record.contentFingerprint.substring(0, 12)}',
+      scenario: copied.scenario,
+      initialTimeline: copied.timeline,
+    );
+    battleState.cases.add(wsCase);
+    battleState.templateRevisionByCaseId[caseId] =
+        copied.scenario.templateRevision;
+    battleState.templateFingerprintByCaseId[caseId] =
+        copied.timeline.formationFingerprint;
+    battleState.drafts.add(
+      BattleTimelineTabDraft(
+        draftId: newDraftId,
+        caseId: caseId,
+        title: wsCase.title,
+        editor: BattleTimelineEditor(initial: copied.timeline),
+      ),
+    );
+    battleState.activeDraftIndex = battleState.drafts.length - 1;
+    _persistBattleState(key, battleState);
+    notifyListeners();
+    return true;
   }
 
   @override
