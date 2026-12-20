@@ -336,7 +336,6 @@ void main() {
         ]) {
           expect(find.textContaining(forbidden), findsNothing);
         }
-        expect(find.text('召唤'), findsNothing);
         expect(find.text('战斗'), findsNothing);
 
         // Switch to JP account -> immediately shows JP catalog version and region with zero cross-bleed.

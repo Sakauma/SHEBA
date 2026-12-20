@@ -334,6 +334,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  sheba_quartz:
+    dependency: "direct main"
+    description:
+      path: "../packages/quartz"
+      relative: true
+    source: path
+    version: "0.1.0"
   sky_engine:
     dependency: transitive
     description: flutter

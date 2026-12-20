@@ -9,6 +9,7 @@ enum ShellRoute {
   development,
   events,
   bond,
+  summon,
   accounts,
 }
 

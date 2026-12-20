@@ -1,0 +1,15 @@
+name: sheba_quartz
+description: Pure-Dart region server calendars, integer quartz/ticket savings ledger, chronological multi-banner deduction, and cycle-free bidirectional bond linkage for SHEBA.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  sheba_contracts:
+    path: ../contracts
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.26.0

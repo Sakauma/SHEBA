@@ -15,6 +15,7 @@ import '../design/sheba_theme.dart';
 import '../features/bond/bond_overview_view.dart';
 import '../features/events/event_drops_view.dart';
 import '../features/material/material_development_view.dart';
+import '../features/quartz/quartz_ledger_view.dart';
 import '../features/roster/roster_dex_view.dart';
 import 'sheba_lens_mark.dart';
 import 'workspace_controller.dart';
@@ -229,6 +230,13 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
         subtitle: '核验已解锁羁绊上限、下一奖励门槛与独立梦火建议',
         icon: Icons.favorite_border,
         onExecute: () => _controller.selectRoute(ShellRoute.bond),
+      ),
+      ShebaCommandEntry(
+        id: 'route_summon',
+        title: '切换到召唤',
+        subtitle: '查看分币种攒石台账、逐池结余与双向羁绊联动',
+        icon: Icons.auto_awesome_outlined,
+        onExecute: () => _controller.selectRoute(ShellRoute.summon),
       ),
       ShebaCommandEntry(
         id: 'route_accounts',
@@ -590,6 +598,20 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
       );
     }
 
+    if (_controller.route == ShellRoute.summon) {
+      return FocusScope(
+        node: _mainScope,
+        autofocus: true,
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: QuartzLedgerView(
+            controller: _controller,
+            availableWidth: availableWidth,
+          ),
+        ),
+      );
+    }
+
     if (_controller.route == ShellRoute.accounts) {
       return FocusScope(
         node: _mainScope,
@@ -820,6 +842,18 @@ final class _NavigationRailContent extends StatelessWidget {
                   compact: compactIconsOnly,
                   onPressed: () {
                     controller.selectRoute(ShellRoute.bond);
+                    onSelectComplete?.call();
+                  },
+                ),
+                const SizedBox(height: 4),
+                _RailNavItem(
+                  key: const Key('nav_summon'),
+                  icon: Icons.auto_awesome_outlined,
+                  label: '召唤',
+                  selected: controller.route == ShellRoute.summon,
+                  compact: compactIconsOnly,
+                  onPressed: () {
+                    controller.selectRoute(ShellRoute.summon);
                     onSelectComplete?.call();
                   },
                 ),

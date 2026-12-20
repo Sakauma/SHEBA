@@ -242,4 +242,55 @@ void main() {
       );
     });
   });
+
+  group('BondQuartzTargetRequest', () {
+    test('validates UTC deadline/window, non-negative shortfall, and round-trips JSON', () {
+      final req = BondQuartzTargetRequest(
+        accountKey: AccountKey('acc-cn-1'),
+        region: Region.cn,
+        bannerId: 'banner_b',
+        targetQuartzShortfall: 7,
+        windowStartUtc: DateTime.utc(2026, 7, 1),
+        deadlineUtc: DateTime.utc(2026, 7, 15),
+        excludedRewardIds: const <String>{'bond/702/6'},
+        requestRevision: 2,
+      );
+      expect(BondQuartzTargetRequest.fromJson(req.toJson()), equals(req));
+
+      expect(
+        () => BondQuartzTargetRequest(
+          accountKey: AccountKey('acc-cn-1'),
+          region: Region.cn,
+          bannerId: ' ',
+          targetQuartzShortfall: 7,
+          deadlineUtc: DateTime.utc(2026, 7, 15),
+          requestRevision: 1,
+        ),
+        throwsFormatException,
+      );
+      expect(
+        () => BondQuartzTargetRequest(
+          accountKey: AccountKey('acc-cn-1'),
+          region: Region.cn,
+          bannerId: 'banner_b',
+          targetQuartzShortfall: -1,
+          deadlineUtc: DateTime.utc(2026, 7, 15),
+          requestRevision: 1,
+        ),
+        throwsRangeError,
+      );
+      expect(
+        () => BondQuartzTargetRequest(
+          accountKey: AccountKey('acc-cn-1'),
+          region: Region.cn,
+          bannerId: 'banner_b',
+          targetQuartzShortfall: 7,
+          windowStartUtc: DateTime.utc(2026, 7, 20),
+          deadlineUtc: DateTime.utc(2026, 7, 15),
+          requestRevision: 1,
+        ),
+        throwsFormatException,
+      );
+    });
+  });
 }

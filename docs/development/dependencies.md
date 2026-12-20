@@ -20,6 +20,7 @@ verification status, rationale, and replacement cost.
 | `sheba_contracts` | `path: ../packages/contracts` | `0.1.0` | AGPL-3.0-only | Internal pure-Dart domain contract package (IDs, units, errors, request contexts, repository ports). | Internal contract layer. |
 | `sheba_game_data` | `path: ../packages/game_data` | `0.1.0` | AGPL-3.0-only | Versioned read-only game data catalog, atomic staging/pointer-swap updater, rollback/pin retention, event stats gate, and lazy image cache. | Internal domain package. |
 | `sheba_material` | `path: ../packages/material` | `0.1.0` | AGPL-3.0-only | Pure-Dart servant/class-score upgrade cost calculator, unified material demand lines (`development_prefill` + `manual`), and S02 snapshot inventory reconciliation (zero external runtime pub deps). | Internal domain package. |
+| `sheba_quartz` | `path: ../packages/quartz` | `0.1.0` | AGPL-3.0-only | Pure-Dart server-time region calendar (`CN UTC+8 04:00`, `JP UTC+9 04:00`), integer quartz/ticket/apple ledger, chronological multi-banner deduction, and cycle-free bidirectional bond linkage (depends only on `sheba_contracts`). | Internal domain package. |
 | `crypto` *(dev)* | `^3.0.6` | `3.0.8` | BSD-3-Clause | MD5/SHA-256 fixture generation in P0.07 catalog shell integration tests. | Dev-only. |
 | `flutter_lints` *(dev)* | `^6.0.0` | `6.0.0` | BSD-3-Clause | Static lint baseline paired with `implementation_imports` and strict analyzer modes. | Dev-only. |
 
@@ -78,7 +79,14 @@ verification status, rationale, and replacement cost.
 | Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
 |---|---|---|---|---|---|
 | `sheba_contracts` | `path: ../contracts` / `../../packages/contracts` | `0.1.0` | AGPL-3.0-only | Shared IDs, `DataPresence<T>`, `ProjectedBondRewardEvent`, `RequestContext`, and `ShebaError` primitives (zero external runtime pub deps). | Internal contract layer. |
-| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P3.01 unlocked bond cap, reward threshold, sanitizer, and formal-mode parity test suites. | Dev-only. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P3.01/P3.02 unlocked bond cap, formation, candidate segment, sanitizer, and formal-mode parity test suites. | Dev-only. |
+
+## `packages/quartz/` (`sheba_quartz`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `sheba_contracts` | `path: ../contracts` | `0.1.0` | AGPL-3.0-only | Shared IDs, `ProjectedBondRewardEvent`, `BondQuartzTargetRequest`, and `ShebaError` primitives (zero external runtime pub deps; cycle-free from `packages/bond`). | Internal contract layer. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P3.03 server calendar, integer quartz ledger, chronological banner deduction, and bond linkage test suite. | Dev-only. |
 
 ## Deliberately Omitted Dependencies (P0.02)
 

@@ -12,12 +12,15 @@ import 'package:sheba_bond/sheba_bond.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 import 'package:sheba_material/sheba_material.dart';
+import 'package:sheba_quartz/sheba_quartz.dart';
 
 import '../design/sheba_theme.dart';
 import '../features/bond/bond_snapshot_mapper.dart';
 import '../features/bond/bond_template_state.dart';
 import '../features/events/event_scope_state.dart';
 import '../features/material/material_state.dart';
+import '../features/quartz/quartz_plan_state.dart';
+import '../features/quartz/quartz_snapshot_mapper.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
 import 'workspace_models.dart';
 
@@ -186,6 +189,9 @@ final class WorkspaceController extends ChangeNotifier {
   static const BondSessionService _bondService = BondSessionService();
   static const CandidateSegmentGenerator _bondCandidateGenerator =
       CandidateSegmentGenerator();
+  static const BannerTimelineEngine _bannerTimelineEngine =
+      BannerTimelineEngine();
+  static const BondQuartzLinker _bondQuartzLinker = BondQuartzLinker();
   BondAccountOverview? _activeBondOverview;
   BondDreamfireRecommendation? _activeBondAdvisory;
   final Map<AccountKey, BondTemplateState> _bondTemplateStates = {};
@@ -193,6 +199,15 @@ final class WorkspaceController extends ChangeNotifier {
   CandidateGenerationResult? _activeBondCandidateResult;
   Map<DecimalId, CeRuleSpec> _activeBondCeRules = const {};
   Map<DecimalId, BondCraftEssenceStockInput> _activeBondCeStockById = const {};
+
+  final Map<AccountKey, QuartzPlanState> _quartzPlanStates = {};
+  final Set<AccountKey> _quartzPlanStatesLoaded = {};
+  QuartzSnapshotBaseline? _activeQuartzBaseline;
+  BannerTimelineResult? _activeQuartzTimeline;
+  List<BondLinkAssessment> _activeQuartzBondAssessments = const [];
+  BondQuartzTargetRequest? _pendingBondTargetRequest;
+  List<ProjectedBondRewardEvent> _pendingReverseBondCandidates = const [];
+  ShebaError? _quartzError;
 
   int _requestSeq = 0;
   int _draftSerial = 0;
@@ -228,6 +243,23 @@ final class WorkspaceController extends ChangeNotifier {
   Map<DecimalId, CeRuleSpec> get activeBondCeRules => _activeBondCeRules;
   Map<DecimalId, BondCraftEssenceStockInput> get activeBondCeStockById =>
       _activeBondCeStockById;
+  QuartzPlanState get activeQuartzPlanState {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return QuartzPlanState();
+    }
+    return _quartzPlanStates[key] ?? QuartzPlanState();
+  }
+
+  QuartzSnapshotBaseline? get activeQuartzBaseline => _activeQuartzBaseline;
+  BannerTimelineResult? get activeQuartzTimeline => _activeQuartzTimeline;
+  List<BondLinkAssessment> get activeQuartzBondAssessments =>
+      _activeQuartzBondAssessments;
+  BondQuartzTargetRequest? get pendingBondTargetRequest =>
+      _pendingBondTargetRequest;
+  List<ProjectedBondRewardEvent> get pendingReverseBondCandidates =>
+      _pendingReverseBondCandidates;
+  ShebaError? get quartzError => _quartzError;
   MaterialDevelopmentState get activeMaterialState {
     final key = _activeAccountKey;
     if (key == null) {
@@ -1414,6 +1446,7 @@ final class WorkspaceController extends ChangeNotifier {
       _activeBondCandidateResult = null;
       _activeBondCeRules = const {};
       _activeBondCeStockById = const {};
+      _recomputeQuartzLedger();
       return;
     }
     final bondCatalog = mapCatalogToBondCatalog(catalog);
@@ -1450,6 +1483,406 @@ final class WorkspaceController extends ChangeNotifier {
       ceStockById: ceStock,
       runAtUtc: DateTime.now().toUtc(),
     );
+    _recomputeQuartzLedger();
+  }
+
+  void _ensureQuartzPlanStateLoaded(AccountKey key) {
+    if (_quartzPlanStatesLoaded.contains(key)) {
+      return;
+    }
+    _quartzPlanStatesLoaded.add(key);
+    final store = _accountStore;
+    if (store == null || _startupError != null) {
+      _quartzPlanStates.putIfAbsent(key, QuartzPlanState.new);
+      return;
+    }
+    final revisions = store.listPlanRevisions(
+      accountKey: key,
+      planId: QuartzPlanState.planId,
+    );
+    if (revisions.isNotEmpty) {
+      final latest = revisions.last;
+      _quartzPlanStates[key] = QuartzPlanState.fromInputsJson(
+        latest.inputsJson,
+        revision: latest.revision,
+      );
+    } else {
+      _quartzPlanStates.putIfAbsent(key, QuartzPlanState.new);
+    }
+  }
+
+  void _persistQuartzPlanState(AccountKey key, QuartzPlanState nextState) {
+    final nextRev = nextState.revision + 1;
+    final persisted = nextState.copyWith(revision: nextRev);
+    _quartzPlanStates[key] = persisted;
+    _quartzPlanStatesLoaded.add(key);
+
+    final store = _accountStore;
+    if (store != null && _startupError == null) {
+      _requestSeq++;
+      store.savePlanRevision(
+        revision: AccountPlanRevisionRecord(
+          accountKey: key,
+          planId: QuartzPlanState.planId,
+          revision: nextRev,
+          baseSnapshotId: activeAccount?.activeSnapshotId,
+          ruleVersion: QuartzPlanState.ruleVersion,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+          inputsJson: persisted.toInputsJson(),
+          locksJson: '{}',
+          createdAtUtc: DateTime.now().toUtc(),
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: _requestSeq,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+        ),
+      );
+    }
+  }
+
+  void _recomputeQuartzLedger() {
+    final snapshot = _activeAccountSnapshot;
+    final acct = activeAccount;
+    if (_pendingBondTargetRequest != null &&
+        _pendingBondTargetRequest!.accountKey != acct?.accountKey) {
+      _pendingBondTargetRequest = null;
+      _pendingReverseBondCandidates = const [];
+    }
+    if (acct != null) {
+      _ensureQuartzPlanStateLoaded(acct.accountKey);
+    }
+    if (snapshot == null || acct == null) {
+      _activeQuartzBaseline = null;
+      _activeQuartzTimeline = null;
+      _activeQuartzBondAssessments = const [];
+      return;
+    }
+
+    final baseline = mapSnapshotToQuartzBaseline(snapshot);
+    _activeQuartzBaseline = baseline;
+    final state = _quartzPlanStates[acct.accountKey] ?? QuartzPlanState();
+
+    // Build current shared bond rank/points directly from snapshot + overview
+    // so snapshot refreshes immediately invalidate crossed bond thresholds.
+    final currentRankByGroup = <DecimalId, int>{};
+    final currentPointsByGroup = <DecimalId, int>{};
+    for (final b in snapshot.bonds) {
+      final r = b.rank.valueOrNull;
+      final p = b.points.valueOrNull;
+      if (r != null) currentRankByGroup[b.bondGroupId] = r;
+      if (p != null) currentPointsByGroup[b.bondGroupId] = p;
+    }
+    final overview = _activeBondOverview;
+    if (overview != null) {
+      for (final s in overview.servants) {
+        final r = s.rank.valueOrNull;
+        final p = s.points.valueOrNull;
+        if (r != null) currentRankByGroup[s.bondGroupId] = r;
+        if (p != null) currentPointsByGroup[s.bondGroupId] = p;
+      }
+    }
+
+    final assessments = _bondQuartzLinker.projectBondEventsToLedger(
+      accountKey: acct.accountKey,
+      scenarioId: 'quartz_rev_${state.revision}',
+      fallbackAnchorUtc: baseline.snapshotAtUtc,
+      events: state.adoptedBondEvents,
+      currentRankByGroup: currentRankByGroup,
+      currentPointsByGroup: currentPointsByGroup,
+    );
+    _activeQuartzBondAssessments = assessments;
+
+    final externalEntries = <LedgerEntry>[
+      ...state.customEntries,
+      for (final a in assessments)
+        if (a.entry != null) a.entry!,
+    ];
+
+    DateTime? recurringThrough;
+    if (state.includeRecurringSchedule && state.banners.isNotEmpty) {
+      recurringThrough = state.banners
+          .map((b) => b.spendAtUtc)
+          .reduce((a, b) => a.isAfter(b) ? a : b);
+    }
+
+    final ledger = QuartzLedger.build(
+      accountKey: acct.accountKey,
+      region: acct.region,
+      scenarioId: 'quartz_rev_${state.revision}',
+      snapshotId: baseline.snapshotId,
+      snapshotAtUtc: baseline.snapshotAtUtc,
+      startingInventory: baseline.inventory,
+      recurringThroughUtc: recurringThrough,
+      recurringConfig: state.includeRecurringSchedule
+          ? RecurringScheduleConfig(
+              currentConsecutiveLoginDay: baseline.seqLoginCount,
+              currentTotalLoginDays: baseline.totalLoginCount,
+            )
+          : null,
+      externalEntries: externalEntries,
+    );
+
+    _activeQuartzTimeline = _bannerTimelineEngine.settle(
+      ledger: ledger,
+      banners: state.banners,
+      toggles: state.toggles,
+    );
+  }
+
+  void clearQuartzError() {
+    if (_quartzError == null) return;
+    _quartzError = null;
+    notifyListeners();
+  }
+
+  /// Updates the 4 evidence-layer toggles for the active account (Layer 3).
+  void updateQuartzLayerToggles(LedgerLayerToggles toggles) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    _persistQuartzPlanState(key, current.copyWith(toggles: toggles));
+    _recomputeQuartzLedger();
+    notifyListeners();
+  }
+
+  /// Toggles post-snapshot recurring login/weekly/monthly schedule expansion.
+  void setQuartzIncludeRecurring(bool enabled) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    _persistQuartzPlanState(
+      key,
+      current.copyWith(includeRecurringSchedule: enabled),
+    );
+    _recomputeQuartzLedger();
+    notifyListeners();
+  }
+
+  /// Adds or replaces a banner budget plan in Layer 3.
+  void upsertQuartzBanner(BannerBudgetPlan banner) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    final next = <BannerBudgetPlan>[
+      for (final b in current.banners)
+        if (b.bannerId != banner.bannerId) b,
+      banner,
+    ];
+    _persistQuartzPlanState(key, current.copyWith(banners: next));
+    _recomputeQuartzLedger();
+    notifyListeners();
+  }
+
+  /// Removes a banner budget plan by [bannerId] in Layer 3.
+  void removeQuartzBanner(String bannerId) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    final next = current.banners
+        .where((b) => b.bannerId != bannerId)
+        .toList(growable: false);
+    if (_pendingBondTargetRequest?.bannerId == bannerId) {
+      _pendingBondTargetRequest = null;
+      _pendingReverseBondCandidates = const [];
+    }
+    _persistQuartzPlanState(key, current.copyWith(banners: next));
+    _recomputeQuartzLedger();
+    notifyListeners();
+  }
+
+  /// Adds or replaces a custom schedule/conditional/assumption entry in Layer 3.
+  void upsertQuartzCustomEntry(LedgerEntry entry) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    final next = <LedgerEntry>[
+      for (final e in current.customEntries)
+        if (e.sourceKey != entry.sourceKey) e,
+      entry,
+    ];
+    _persistQuartzPlanState(key, current.copyWith(customEntries: next));
+    _recomputeQuartzLedger();
+    notifyListeners();
+  }
+
+  /// Removes a custom entry by `sourceKey` in Layer 3.
+  void removeQuartzCustomEntry(String sourceKey) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    final next = current.customEntries
+        .where((e) => e.sourceKey != sourceKey)
+        .toList(growable: false);
+    _persistQuartzPlanState(key, current.copyWith(customEntries: next));
+    _recomputeQuartzLedger();
+    notifyListeners();
+  }
+
+  /// Builds a reverse [BondQuartzTargetRequest] for [bannerId]'s shortfall and
+  /// gathers confirmed-unlocked bond reward candidates up to `banner.spendAtUtc`
+  /// for explicit user review (does NOT modify the plan until adopted!).
+  BondQuartzTargetRequest? requestReverseBondPlanForBanner(String bannerId) {
+    final acct = activeAccount;
+    final timeline = _activeQuartzTimeline;
+    final baseline = _activeQuartzBaseline;
+    if (acct == null || timeline == null || baseline == null) {
+      return null;
+    }
+    BannerSettlement? target;
+    for (final s in timeline.settlements) {
+      if (s.banner.bannerId == bannerId) {
+        target = s;
+        break;
+      }
+    }
+    if (target == null) return null;
+
+    final state = _quartzPlanStates[acct.accountKey] ?? QuartzPlanState();
+    final alreadyAdoptedIds = <String>{
+      for (final ev in state.adoptedBondEvents) ev.rewardId,
+    };
+    final windowStart = baseline.snapshotAtUtc.isAfter(target.banner.spendAtUtc)
+        ? target.banner.spendAtUtc
+        : baseline.snapshotAtUtc;
+    final request = _bondQuartzLinker.buildTargetRequest(
+      accountKey: acct.accountKey,
+      region: acct.region,
+      settlement: target,
+      windowStartUtc: windowStart,
+      requestRevision: state.revision + 1,
+      alreadyClaimedRewardIds: alreadyAdoptedIds,
+    );
+
+    // Collect closest confirmed-unlocked bond SQ rewards from BondAccountOverview.
+    final candidates = <ProjectedBondRewardEvent>[];
+    final overview = _activeBondOverview;
+    if (overview != null && request.targetQuartzShortfall > 0) {
+      final eligible = overview.confirmedUnlockedRewards
+          .where(
+            (ev) =>
+                ev.isConfirmedUnlocked &&
+                ev.freeStone > 0 &&
+                !request.excludedRewardIds.contains(ev.rewardId),
+          )
+          .toList()
+        ..sort((a, b) {
+          final remCmp = a.remainingPoints.compareTo(b.remainingPoints);
+          if (remCmp != 0) return remCmp;
+          return b.freeStone.compareTo(a.freeStone);
+        });
+      int accumulated = 0;
+      for (final ev in eligible) {
+        candidates.add(
+          ProjectedBondRewardEvent(
+            rewardId: ev.rewardId,
+            bondGroupId: ev.bondGroupId,
+            svtId: ev.svtId,
+            targetRank: ev.targetRank,
+            requiredPoints: ev.requiredPoints,
+            remainingPoints: ev.remainingPoints,
+            freeStone: ev.freeStone,
+            goldApples: ev.goldApples,
+            silverApples: ev.silverApples,
+            bronzeApples: ev.bronzeApples,
+            servantCoins: ev.servantCoins,
+            isConfirmedUnlocked: true,
+            sourceSegmentId: 'reverse_req_${request.requestRevision}',
+            reliableUpperBoundUtc: request.deadlineUtc,
+          ),
+        );
+        accumulated += ev.freeStone;
+        if (accumulated >= request.targetQuartzShortfall) {
+          break;
+        }
+      }
+    }
+
+    _pendingBondTargetRequest = request;
+    _pendingReverseBondCandidates =
+        List<ProjectedBondRewardEvent>.unmodifiable(candidates);
+    _quartzError = null;
+    notifyListeners();
+    return request;
+  }
+
+  /// Explicitly adopts [_pendingReverseBondCandidates] into a NEW Layer-3
+  /// revision (`userConfirmed == true`), NEVER compounding starting balance.
+  AdoptedBondPlanRevision? adoptPendingBondPlan({
+    required bool userConfirmed,
+    List<ProjectedBondRewardEvent>? overrideEvents,
+  }) {
+    final key = _activeAccountKey;
+    final request = _pendingBondTargetRequest;
+    if (key == null || request == null) {
+      return null;
+    }
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    try {
+      final adopted = _bondQuartzLinker.adoptBondPlanRevision(
+        request: request,
+        returnedEvents: overrideEvents ?? _pendingReverseBondCandidates,
+        currentRevision: current.revision,
+        userConfirmed: userConfirmed,
+        adoptedAtUtc: DateTime.now().toUtc(),
+      );
+      final merged = <ProjectedBondRewardEvent>[
+        ...current.adoptedBondEvents,
+        for (final ev in adopted.adoptedEvents)
+          if (!current.adoptedBondEvents.any((x) => x.rewardId == ev.rewardId))
+            ev,
+      ];
+      _persistQuartzPlanState(
+        key,
+        current.copyWith(adoptedBondEvents: merged),
+      );
+      _pendingBondTargetRequest = null;
+      _pendingReverseBondCandidates = const [];
+      _quartzError = null;
+      _recomputeQuartzLedger();
+      notifyListeners();
+      return adopted;
+    } on ShebaError catch (err) {
+      _quartzError = err;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  void dismissPendingBondPlan() {
+    if (_pendingBondTargetRequest == null) return;
+    _pendingBondTargetRequest = null;
+    _pendingReverseBondCandidates = const [];
+    notifyListeners();
+  }
+
+  /// Directly adopts verified bond reward events into Layer 3 under explicit
+  /// user confirmation (without altering real snapshot starting balances).
+  void adoptVerifiedBondEvents(List<ProjectedBondRewardEvent> events) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureQuartzPlanStateLoaded(key);
+    final current = _quartzPlanStates[key] ?? QuartzPlanState();
+    final merged = <ProjectedBondRewardEvent>[
+      ...current.adoptedBondEvents,
+      for (final ev in events)
+        if (ev.isConfirmedUnlocked &&
+            !current.adoptedBondEvents.any((x) => x.rewardId == ev.rewardId))
+          ev,
+    ];
+    _persistQuartzPlanState(
+      key,
+      current.copyWith(adoptedBondEvents: merged),
+    );
+    _recomputeQuartzLedger();
+    notifyListeners();
   }
 
   /// Updates one ordered slot (`0..5`) in the active account's Layer-3
