@@ -746,12 +746,15 @@ final class _RosterDexViewState extends State<RosterDexView> {
       );
     }
 
+    final double textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final double scaledRowExtent = (74.0 * (textScale < 1.0 ? 1.0 : textScale)).ceilToDouble();
+
     return ShebaSurfacePanel(
       child: ListView.builder(
         key: const Key('roster_virtual_list'),
         controller: _listScrollController,
         itemCount: count,
-        itemExtent: 74,
+        itemExtent: scaledRowExtent,
         itemBuilder: (context, index) {
           switch (_category) {
             case RosterCategory.servants:
