@@ -1355,13 +1355,19 @@ final class _AccountsArchiveView extends StatelessWidget {
                         spacing: 10,
                         runSpacing: 8,
                         children: [
-                          if (controller.canManageAccounts)
+                          if (controller.canManageAccounts) ...[
                             FilledButton(
                               key: const Key('create_account_button'),
                               onPressed: () =>
                                   _openRegisterAccountDialog(context),
                               child: const Text('登记账号身份'),
                             ),
+                            OutlinedButton(
+                              key: const Key('import_export_file_button'),
+                              onPressed: () => _openImportExportDialog(context),
+                              child: const Text('导入导出文件'),
+                            ),
+                          ],
                           OutlinedButton(
                             key: const Key('back_to_workspace_button'),
                             onPressed: () =>
@@ -1429,13 +1435,19 @@ final class _AccountsArchiveView extends StatelessWidget {
                         spacing: 10,
                         runSpacing: 8,
                         children: [
-                          if (controller.canManageAccounts)
+                          if (controller.canManageAccounts) ...[
                             FilledButton(
                               key: const Key('create_account_button'),
                               onPressed: () =>
                                   _openRegisterAccountDialog(context),
                               child: const Text('登记账号身份'),
                             ),
+                            OutlinedButton(
+                              key: const Key('import_export_file_button'),
+                              onPressed: () => _openImportExportDialog(context),
+                              child: const Text('导入导出文件'),
+                            ),
+                          ],
                           OutlinedButton(
                             key: const Key('back_to_workspace_button'),
                             onPressed: () =>
@@ -1462,6 +1474,298 @@ final class _AccountsArchiveView extends StatelessWidget {
     await showDialog<void>(
       context: context,
       builder: (_) => _RegisterAccountDialog(controller: controller),
+    );
+  }
+
+  Future<void> _openImportExportDialog(BuildContext context) async {
+    controller.clearImportPreview();
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _ImportExportFileDialog(controller: controller),
+    );
+  }
+}
+
+final class _ImportExportFileDialog extends StatefulWidget {
+  const _ImportExportFileDialog({required this.controller});
+
+  final WorkspaceController controller;
+
+  @override
+  State<_ImportExportFileDialog> createState() =>
+      _ImportExportFileDialogState();
+}
+
+final class _ImportExportFileDialogState
+    extends State<_ImportExportFileDialog> {
+  final TextEditingController _pathController = TextEditingController();
+  final TextEditingController _aliasController = TextEditingController();
+  Region _region = Region.cn;
+  AccountChannel _channel = AccountChannel.bilibiliAndroid;
+
+  @override
+  void dispose() {
+    _pathController.dispose();
+    _aliasController.dispose();
+    super.dispose();
+  }
+
+  void _onRegionChanged(Region next) {
+    setState(() {
+      _region = next;
+      final allowed = AccountIdentityResolver.channelsForRegion(next);
+      if (!allowed.contains(_channel)) {
+        _channel = allowed.first;
+      }
+    });
+  }
+
+  void _parseFile() {
+    final report = widget.controller.previewExportFile(
+      filePath: _pathController.text,
+    );
+    if (report != null) {
+      final draft = report.draft;
+      setState(() {
+        if (draft.inferredRegion != null) {
+          _region = draft.inferredRegion!;
+          final allowed = AccountIdentityResolver.channelsForRegion(_region);
+          if (draft.inferredChannel != null &&
+              allowed.contains(draft.inferredChannel)) {
+            _channel = draft.inferredChannel!;
+          } else {
+            _channel = allowed.first;
+          }
+        }
+        if (_aliasController.text.trim().isEmpty && draft.masterName != null) {
+          _aliasController.text = draft.masterName!;
+        }
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _commitImport() {
+    final result = widget.controller.commitPendingImport(
+      region: _region,
+      channel: _channel,
+      alias: _aliasController.text,
+    );
+    if (result != null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    final preview = widget.controller.pendingImportPreview;
+    final error = widget.controller.importError;
+    final channels = AccountIdentityResolver.channelsForRegion(_region);
+
+    return AlertDialog(
+      key: const Key('import_export_dialog'),
+      title: const Text('导入账号导出文件'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                key: const Key('import_file_path_field'),
+                controller: _pathController,
+                decoration: const InputDecoration(
+                  labelText: '本地导出文件路径',
+                  hintText: '输入完整明文或 Base64 JSON 文件路径',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonal(
+                  key: const Key('import_parse_button'),
+                  onPressed: _parseFile,
+                  child: const Text('解析并校验'),
+                ),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  key: const Key('import_error_view'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colors.danger.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: colors.danger),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        error.summary,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: colors.danger,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      if (error.nextAction != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          error.nextAction!,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              if (preview != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  key: const Key('import_preview_card'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: colors.edge),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '账号 ID ${preview.draft.gameUserId.value}'
+                        '${preview.draft.masterName != null ? ' · ${preview.draft.masterName}' : ''}',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '编码：${preview.draft.wireFormat == ImportWireFormat.plainJson ? '明文 JSON' : 'Base64 JSON'}'
+                        ' · 完整度：${preview.draft.completeness == SnapshotCompleteness.complete ? '完整' : '部分'}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.dim,
+                            ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '圣晶石：${ShebaFormatters.formatPresence(preview.draft.totalStone, ShebaFormatters.formatInt)}'
+                        ' · 卡片：${preview.draft.ownedCards.length}'
+                        ' · 羁绊：${preview.draft.bonds.length}'
+                        ' · 库存项：${preview.draft.inventory.length}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      if (preview.errors.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          key: const Key('import_validation_errors_list'),
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: colors.danger.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: colors.danger),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final issue in preview.errors)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Text(
+                                    '• ${issue.summary}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: colors.danger,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (preview.warnings.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Column(
+                          key: const Key('import_warnings_list'),
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final warning in preview.warnings)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  '• ${warning.summary}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(color: colors.warning),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ShebaSegmentedControl<Region>(
+                  semanticsLabel: '导入目标区服',
+                  selected: _region,
+                  segments: const [
+                    (Region.cn, '国服'),
+                    (Region.jp, '日服'),
+                  ],
+                  onSelected: _onRegionChanged,
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<AccountChannel>(
+                  key: const Key('import_channel_field'),
+                  initialValue: _channel,
+                  decoration: const InputDecoration(labelText: '确认账号渠道'),
+                  items: [
+                    for (final channel in channels)
+                      DropdownMenuItem<AccountChannel>(
+                        value: channel,
+                        child: Text(
+                          AccountIdentityResolver.channelLabel(channel),
+                        ),
+                      ),
+                  ],
+                  onChanged: (next) {
+                    if (next != null) {
+                      setState(() => _channel = next);
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('import_alias_field'),
+                  controller: _aliasController,
+                  decoration: const InputDecoration(labelText: '本地档案别名'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () {
+            widget.controller.clearImportPreview();
+            Navigator.of(context).pop();
+          },
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const Key('import_commit_button'),
+          onPressed: preview != null && preview.isValid ? _commitImport : null,
+          child: const Text('确认写入快照'),
+        ),
+      ],
     );
   }
 }

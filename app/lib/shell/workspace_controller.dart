@@ -83,7 +83,11 @@ final class WorkspaceController extends ChangeNotifier {
   List<AccountSummary> _accounts = const [];
   List<AccountProfile> _accountProfiles = const [];
   ShebaError? _accountError;
+  ImportValidationReport? _pendingImportPreview;
+  ShebaError? _importError;
+  SnapshotCommitResult? _lastImportCommit;
   AccountKey? _activeAccountKey;
+  int _snapshotSerial = 0;
 
   int _requestSeq = 0;
   int _draftSerial = 0;
@@ -100,6 +104,9 @@ final class WorkspaceController extends ChangeNotifier {
   List<AccountProfile> get accountProfiles => _accountProfiles;
   bool get canManageAccounts => _accountStore != null && _startupError == null;
   ShebaError? get accountError => _accountError;
+  ImportValidationReport? get pendingImportPreview => _pendingImportPreview;
+  ShebaError? get importError => _importError;
+  SnapshotCommitResult? get lastImportCommit => _lastImportCommit;
   AccountKey? get activeAccountKey => _activeAccountKey;
   ShebaError? get startupError => _startupError;
 
@@ -472,6 +479,154 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     _accountError = null;
+    notifyListeners();
+  }
+
+  /// Parses and validates a user-selected local export file without writing to
+  /// SQLite, storing either [pendingImportPreview] or [importError].
+  ImportValidationReport? previewExportFile({
+    required String filePath,
+    Region? confirmedRegion,
+    AccountChannel? confirmedChannel,
+  }) {
+    if (_startupError != null) {
+      return null;
+    }
+    try {
+      final report = CaptureImportPipeline.parseFile(
+        filePath,
+        context: ImportParseContext(
+          confirmedRegion: confirmedRegion,
+          confirmedChannel: confirmedChannel,
+          dataVersion: _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+        ),
+      );
+      _pendingImportPreview = report;
+      _importError = null;
+      notifyListeners();
+      return report;
+    } on ShebaError catch (error) {
+      _pendingImportPreview = null;
+      _importError = error;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Parses and validates raw export bytes without writing to SQLite.
+  ImportValidationReport? previewExportBytes({
+    required Uint8List bytes,
+    String? sourceFileName,
+    Region? confirmedRegion,
+    AccountChannel? confirmedChannel,
+  }) {
+    if (_startupError != null) {
+      return null;
+    }
+    try {
+      final report = CaptureImportPipeline.parseBytes(
+        bytes,
+        context: ImportParseContext(
+          confirmedRegion: confirmedRegion,
+          confirmedChannel: confirmedChannel,
+          dataVersion: _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+          sourceFileName: sourceFileName,
+        ),
+      );
+      _pendingImportPreview = report;
+      _importError = null;
+      notifyListeners();
+      return report;
+    } on ShebaError catch (error) {
+      _pendingImportPreview = null;
+      _importError = error;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Commits the currently validated [pendingImportPreview] into SQLite under
+  /// the explicitly confirmed `(region, channel, gameUserId)` identity.
+  SnapshotCommitResult? commitPendingImport({
+    required Region region,
+    required AccountChannel channel,
+    String? alias,
+  }) {
+    final store = _accountStore;
+    final preview = _pendingImportPreview;
+    if (store == null || preview == null || _startupError != null) {
+      return null;
+    }
+    if (!preview.isValid) {
+      _importError = ShebaError(
+        kind: ShebaFailureKind.invalidInput,
+        summary: preview.errors.first.summary,
+        causeCode: preview.errors.first.code,
+      );
+      notifyListeners();
+      return null;
+    }
+
+    try {
+      final draft = preview.draft;
+      final effectiveAlias = (alias != null && alias.trim().isNotEmpty)
+          ? alias.trim()
+          : (draft.masterName ?? 'ID ${draft.gameUserId.value}');
+      final profile = store.registerAccount(
+        region: region,
+        channel: channel,
+        gameUserId: draft.gameUserId,
+        alias: effectiveAlias,
+        appUid: draft.appUid,
+      );
+      _snapshotSerial++;
+      final snapshotId =
+          'snap_${DateTime.now().toUtc().microsecondsSinceEpoch}_$_snapshotSerial';
+      final snapshot = draft.toSnapshotRecord(
+        accountKey: profile.accountKey,
+        snapshotId: snapshotId,
+      );
+      _requestSeq++;
+      final commitResult = store.commitSnapshot(
+        snapshot: snapshot,
+        requestContext: RequestContext(
+          accountKey: profile.accountKey,
+          requestId: _requestSeq,
+          dataVersion: draft.dataVersion,
+        ),
+      );
+      _lastImportCommit = commitResult;
+      _pendingImportPreview = null;
+      _importError = null;
+      _accounts = List<AccountSummary>.unmodifiable(
+        _accountSummaries.listAccounts(),
+      );
+      _accountProfiles = List<AccountProfile>.unmodifiable(
+        store.listProfiles(),
+      );
+      if (_activeAccountKey != profile.accountKey) {
+        _activeAccountKey = profile.accountKey;
+        _ensureBucketLoaded(profile.accountKey);
+        _accountSummaries.saveActiveAccountKey(profile.accountKey);
+      }
+      notifyListeners();
+      return commitResult;
+    } on ShebaError catch (error) {
+      _importError = error;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  void clearImportPreview() {
+    if (_pendingImportPreview == null &&
+        _importError == null &&
+        _lastImportCommit == null) {
+      return;
+    }
+    _pendingImportPreview = null;
+    _importError = null;
+    _lastImportCommit = null;
     notifyListeners();
   }
 

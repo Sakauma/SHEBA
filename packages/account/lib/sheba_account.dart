@@ -6,6 +6,10 @@
 library;
 
 export 'src/identity.dart';
+export 'src/import/decoder.dart';
+export 'src/import/models.dart';
+export 'src/import/normalizer.dart';
+export 'src/import/validator.dart';
 export 'src/migrations.dart';
 export 'src/portability.dart';
 export 'src/snapshot.dart';
