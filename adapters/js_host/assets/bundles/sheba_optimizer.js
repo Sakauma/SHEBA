@@ -125,16 +125,41 @@
       check(Array.isArray(l.choices) && l.choices.length && l.choices.every(k => ci.has(k)), 'lock references unknown choice');
       const min = int(l.min ?? 0, 'min'), max = int(l.max ?? Number.MAX_SAFE_INTEGER, 'max');
       check(min <= max, 'empty lock range');
-      return {min,max, ids:new Set(l.choices)};
+      return {min,max, ids:new Set(l.choices), lastW:-1};
     });
-    for (const v of variants) v.counts = rules.map(l => +l.ids.has(v.id));
+    for (const v of variants) {
+      v.counts = rules.map(l => {
+        const hit = +l.ids.has(v.id);
+        if (hit && v.w > l.lastW) l.lastW = v.w;
+        return hit;
+      });
+    }
     const payouts = rewards.map(r => {
       check(ti.has(r.track), 'unknown track');
       const first = int(r.first, 'first', 1), every = int(r.every ?? 1, 'every', 1);
       const limit = int(r.limit ?? 1, 'limit', 1);
-      return {i:ti.get(r.track), count:x => x < first ? 0 : Math.min(limit, 1 + Math.floor((x - first) / every)),
+      const trIdx = ti.get(r.track);
+      let lastW = -1;
+      for (const v of variants) if (v.tracks[trIdx] > 0 && v.w > lastW) lastW = v.w;
+      return {i:trIdx, lastW, limit, count:x => x < first ? 0 : Math.min(limit, 1 + Math.floor((x - first) / every)),
         items:vec(r.items,mi,'reward items'), apples:vec(r.apples,ai,'reward apples')};
     });
+    const hardIndices = [];
+    for (let i = 0; i < targets.length; i++) if (hard[i]) hardIndices.push(i);
+    const maxFutureHard = hardIndices.length ? Array.from({length:wi.size}, (_, dest) => {
+      return hardIndices.map(tIdx => {
+        let cap = 0;
+        for (let w = dest; w < wi.size; w++) {
+          let bestDrop = 0;
+          for (const v of variants) if (v.w === w && v.items[tIdx] > bestDrop) bestDrop = v.items[tIdx];
+          if (bestDrop > 0 && periods[w].count > 0) cap = Math.min(Number.MAX_SAFE_INTEGER, cap + bestDrop * periods[w].count);
+        }
+        for (const r of payouts) {
+          if (r.lastW >= dest && r.items[tIdx] > 0) cap = Math.min(Number.MAX_SAFE_INTEGER, cap + r.items[tIdx] * r.limit);
+        }
+        return cap;
+      });
+    }) : null;
 
     const start = { w:-1, turn:0, ap:0, tea:zeros(wi.size), items:zeros(mi.size), bond:zeros(pi.size),
       stock:supply, used:zeros(ai.size), refunded:zeros(ai.size), flags:zeros(rules.length), tracks:zeros(ti.size),
@@ -142,6 +167,16 @@
       gross:0, spentAP:0, swaps:0, last:null, runs:0, prev:null, action:null };
     function enter(s, dest) {
       if (dest === s.w) return s;
+      for (let i = 0; i < rules.length; i++) {
+        if (rules[i].min > 0 && dest > rules[i].lastW && s.flags[i] < rules[i].min) return null;
+      }
+      if (maxFutureHard) {
+        const bounds = maxFutureHard[dest];
+        for (let k = 0; k < hardIndices.length; k++) {
+          const tIdx = hardIndices[k];
+          if (s.items[tIdx] + bounds[k] < need[tIdx]) return null;
+        }
+      }
       if (hasSegApple) {
         for (let j = Math.max(0, s.w); j < dest; j++) {
           const baseIdx = j * ai.size;
