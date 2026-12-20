@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sheba/data/shell_repositories.dart';
 import 'package:sheba/data/sqlite_storage.dart';
+import 'package:sheba/shell/workspace_models.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 
 void main() {
@@ -18,13 +19,84 @@ void main() {
 
       storage.open();
       expect(storage.isOpen, isTrue);
-      expect(storage.schemaVersion, equals(1));
+      expect(storage.schemaVersion, equals(2));
 
       final prefs = SqliteAppPreferencesRepository(storage);
       expect(prefs.loadThemePreference(), equals(ThemePreference.system));
 
       prefs.saveThemePreference(ThemePreference.dark);
       expect(prefs.loadThemePreference(), equals(ThemePreference.dark));
+    });
+
+    test('upgrades cleanly from schema v1 to v2 and persists workspace drafts/layout', () async {
+      final tempDir = Directory.systemTemp.createTempSync('sheba_sqlite_v1v2_');
+      addTearDown(() {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+
+      final dbPath = p.join(tempDir.path, 'sheba.db');
+      final v1 = ShebaSqliteStorage.file(
+        databasePath: dbPath,
+        migrations: [shebaShellMigrations.first],
+      );
+      v1.open();
+      expect(v1.schemaVersion, equals(1));
+      SqliteAppPreferencesRepository(v1)
+          .saveThemePreference(ThemePreference.light);
+      v1.close();
+
+      final v2 = ShebaSqliteStorage.file(
+        databasePath: dbPath,
+        migrations: shebaShellMigrations,
+      );
+      v2.open();
+      expect(v2.schemaVersion, equals(2));
+      expect(
+        SqliteAppPreferencesRepository(v2).loadThemePreference(),
+        equals(ThemePreference.light),
+      );
+
+      final draftRepo = SqliteWorkspaceDraftRepository(v2);
+      final accountKey = AccountKey('acc-cn-upgrade');
+      draftRepo.saveInspectorWidth(accountKey: accountKey, width: 320);
+      await draftRepo.saveDraft(
+        WorkspaceTab(
+          key: WorkspaceTabKey(
+            accountKey: accountKey,
+            objectType: WorkspaceObjectType.planDraft,
+            instanceUuid: 'plan-1',
+            revisionOrDraftId: 'draft-1',
+          ),
+          title: '合成升级计划',
+          planDraft: PlanDraftConfig(
+            mode: PlannerPreferenceMode.materialFirst,
+            budgetUnits: 24,
+            events: const [
+              PlanEventToggle(eventId: 'ev-1', name: '活动甲', selected: true),
+            ],
+          ),
+        ),
+      );
+      v2.close();
+
+      final reopened = ShebaSqliteStorage.file(
+        databasePath: dbPath,
+        migrations: shebaShellMigrations,
+      );
+      addTearDown(reopened.close);
+      reopened.open();
+      final repo2 = SqliteWorkspaceDraftRepository(reopened);
+      expect(repo2.loadInspectorWidth(accountKey), equals(320));
+      final loaded = repo2.loadDraftsForAccount(accountKey);
+      expect(loaded, hasLength(1));
+      expect(loaded.single.title, equals('合成升级计划'));
+      expect(loaded.single.planDraft?.budgetUnits, equals(24));
+      expect(
+        loaded.single.planDraft?.mode,
+        equals(PlannerPreferenceMode.materialFirst),
+      );
     });
 
     test('rolls back failed transactions without corrupting prior state', () {
@@ -63,21 +135,21 @@ void main() {
       });
 
       final dbPath = p.join(tempDir.path, 'sheba.db');
-      final v1 = ShebaSqliteStorage.file(
+      final v2 = ShebaSqliteStorage.file(
         databasePath: dbPath,
         migrations: shebaShellMigrations,
       );
-      v1.open();
-      SqliteAppPreferencesRepository(v1)
+      v2.open();
+      SqliteAppPreferencesRepository(v2)
           .saveThemePreference(ThemePreference.dark);
-      v1.close();
+      v2.close();
 
-      final brokenV2 = ShebaSqliteStorage.file(
+      final brokenV3 = ShebaSqliteStorage.file(
         databasePath: dbPath,
         migrations: [
           ...shebaShellMigrations,
           StorageMigration(
-            version: 2,
+            version: 3,
             description: 'Broken migration for rollback test',
             statements: const [
               'CREATE TABLE temp_partial (id INTEGER PRIMARY KEY);',
@@ -86,8 +158,8 @@ void main() {
           ),
         ],
       );
-      expect(brokenV2.open, throwsA(isA<ShebaError>()));
-      expect(brokenV2.isOpen, isFalse);
+      expect(brokenV3.open, throwsA(isA<ShebaError>()));
+      expect(brokenV3.isOpen, isFalse);
 
       final reopened = ShebaSqliteStorage.file(
         databasePath: dbPath,
@@ -95,7 +167,7 @@ void main() {
       );
       addTearDown(reopened.close);
       reopened.open();
-      expect(reopened.schemaVersion, equals(1));
+      expect(reopened.schemaVersion, equals(2));
       expect(
         SqliteAppPreferencesRepository(reopened).loadThemePreference(),
         equals(ThemePreference.dark),

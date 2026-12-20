@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sheba/app.dart';
 import 'package:sheba/bootstrap.dart';
 import 'package:sheba/shell/sheba_lens_mark.dart';
-import 'package:sheba/shell/shell_controller.dart';
+import 'package:sheba/shell/workspace_models.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 
 void main() {
@@ -52,8 +52,8 @@ void main() {
 
       await tester.pumpWidget(ShebaApp(dependencies: deps));
 
-      expect(deps.shellController.accounts, isEmpty);
-      expect(deps.shellController.activeAccount, isNull);
+      expect(deps.workspaceController.accounts, isEmpty);
+      expect(deps.workspaceController.activeAccount, isNull);
       expect(find.byKey(const Key('empty_account_entry')), findsOneWidget);
       expect(find.bySemanticsLabel('空账号入口'), findsOneWidget);
       expect(find.text('未载入账号'), findsAtLeastNWidgets(1));
@@ -61,16 +61,16 @@ void main() {
       await tester.tap(find.byKey(const Key('open_accounts_button')));
       await tester.pumpAndSettle();
 
-      expect(deps.shellController.route, equals(ShellRoute.accounts));
+      expect(deps.workspaceController.route, equals(ShellRoute.accounts));
       expect(find.byKey(const Key('accounts_status_view')), findsOneWidget);
       expect(find.textContaining('暂无本地账号档案'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('back_to_workspace_button')));
       await tester.pumpAndSettle();
-      expect(deps.shellController.route, equals(ShellRoute.workspace));
+      expect(deps.workspaceController.route, equals(ShellRoute.workspace));
     });
 
-    testWidgets('supports keyboard focus traversal, F6 region switch, and Enter activation', (
+    testWidgets('supports keyboard focus traversal, distinct F6 regions, and Enter activation', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1280, 720);
@@ -86,22 +86,30 @@ void main() {
       // Tab into the main CTA and activate via Enter key.
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
-      expect(FocusManager.instance.primaryFocus, isNotNull);
+      final initialMainNode = FocusManager.instance.primaryFocus;
+      expect(initialMainNode, isNotNull);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(deps.shellController.route, equals(ShellRoute.accounts));
+      expect(deps.workspaceController.route, equals(ShellRoute.accounts));
 
-      // F6 switches focus to the navigation rail, Escape returns to main pane.
+      // F6 cycles across distinct landmark focus nodes; Escape returns to main.
       await tester.sendKeyEvent(LogicalKeyboardKey.f6);
       await tester.pump();
-      final railFocus = FocusManager.instance.primaryFocus;
-      expect(railFocus, isNotNull);
+      final afterFirstF6 = FocusManager.instance.primaryFocus;
+      expect(afterFirstF6, isNotNull);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f6);
+      await tester.pump();
+      final afterSecondF6 = FocusManager.instance.primaryFocus;
+      expect(afterSecondF6, isNotNull);
+      expect(afterSecondF6, isNot(equals(afterFirstF6)));
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
-      final mainFocus = FocusManager.instance.primaryFocus;
-      expect(mainFocus, isNotNull);
+      final afterEscape = FocusManager.instance.primaryFocus;
+      expect(afterEscape, isNotNull);
+      expect(afterEscape, isNot(equals(afterFirstF6)));
     });
 
     testWidgets('toggles light/dark theme and persists preference', (
@@ -116,11 +124,17 @@ void main() {
 
       await tester.pumpWidget(ShebaApp(dependencies: deps));
 
-      expect(deps.shellController.themePreference, equals(ThemePreference.system));
+      expect(
+        deps.workspaceController.themePreference,
+        equals(ThemePreference.system),
+      );
       await tester.tap(find.byKey(const Key('theme_toggle_button')));
       await tester.pumpAndSettle();
 
-      expect(deps.shellController.themePreference, equals(ThemePreference.dark));
+      expect(
+        deps.workspaceController.themePreference,
+        equals(ThemePreference.dark),
+      );
       expect(
         deps.preferences.loadThemePreference(),
         equals(ThemePreference.dark),
@@ -129,7 +143,10 @@ void main() {
       await tester.tap(find.byKey(const Key('theme_toggle_button')));
       await tester.pumpAndSettle();
 
-      expect(deps.shellController.themePreference, equals(ThemePreference.light));
+      expect(
+        deps.workspaceController.themePreference,
+        equals(ThemePreference.light),
+      );
       expect(
         deps.preferences.loadThemePreference(),
         equals(ThemePreference.light),
@@ -165,6 +182,8 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('甲号 · 国服'), findsOneWidget);
 
+      await tester.tap(find.byKey(const Key('drawer_menu_button')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav_accounts')));
       await tester.pumpAndSettle();
       expect(find.text('日服'), findsOneWidget);
@@ -172,7 +191,7 @@ void main() {
       await tester.tap(find.text('日服'));
       await tester.pumpAndSettle();
       expect(
-        deps.shellController.activeAccountKey,
+        deps.workspaceController.activeAccountKey,
         equals(AccountKey('acc-jp')),
       );
     });

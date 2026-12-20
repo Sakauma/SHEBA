@@ -1,0 +1,754 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:sheba_contracts/sheba_contracts.dart';
+
+import '../design/sheba_theme.dart';
+import 'workspace_models.dart';
+
+/// Per-account isolated desktop workspace snapshot (tabs, active index,
+/// scroll positions, resizable inspector width, and close-undo stack).
+final class _AccountWorkspaceBucket {
+  _AccountWorkspaceBucket({
+    required this.tabs,
+    required this.activeTabIndex,
+    required this.inspectorWidth,
+  });
+
+  final List<WorkspaceTab> tabs;
+  int activeTabIndex;
+  double inspectorWidth;
+  final List<ClosedTabRecord> closedUndoStack = [];
+  ClosedTabRecord? lastClosedNotice;
+  final Map<WorkspaceTabKey, List<PlanDraftConfig>> editUndoStacks = {};
+  final Map<WorkspaceTabKey, List<PlanDraftConfig>> editRedoStacks = {};
+  bool loadedFromDisk = false;
+}
+
+/// Single [ChangeNotifier] state & routing controller for the SHEBA desktop
+/// workspace (`04-UI-SPEC.md §4.1`).
+///
+/// Enforces:
+/// - Strict per-account workspace isolation (CN/JP accounts never mix).
+/// - Tab deduplication by `(accountKey, objectType, instanceUuid, revisionOrDraftId)`.
+/// - Deep-copied copy-as-draft tabs.
+/// - Monotonic [requestSeq] version gating discarding stale async responses.
+/// - Dirty-tab save-before-close, save-failure recovery (`重试`/`放弃更改`), and
+///   closed-tab undo (`Ctrl+Shift+T`).
+final class WorkspaceController extends ChangeNotifier {
+  WorkspaceController({
+    required this._accountSummaries,
+    required this._preferences,
+    required this._draftPersistence,
+    required this._evaluator,
+    this._startupError,
+  }) {
+    if (_startupError == null) {
+      _loadInitialState();
+    }
+  }
+
+  static const int _maxUndoDepth = 40;
+
+  final AccountSummaryPort _accountSummaries;
+  final AppPreferencesPort _preferences;
+  final WorkspaceDraftPersistencePort _draftPersistence;
+  final WorkspaceEvaluatorPort _evaluator;
+  final ShebaError? _startupError;
+
+  final Map<AccountKey, _AccountWorkspaceBucket> _buckets = {};
+
+  ShellRoute _route = ShellRoute.workspace;
+  ThemePreference _themePreference = ThemePreference.system;
+  List<AccountSummary> _accounts = const [];
+  AccountKey? _activeAccountKey;
+
+  int _requestSeq = 0;
+  int _draftSerial = 0;
+  bool _disposed = false;
+
+  ShellRoute get route => _route;
+  ThemePreference get themePreference => _themePreference;
+  List<AccountSummary> get accounts => _accounts;
+  AccountKey? get activeAccountKey => _activeAccountKey;
+  ShebaError? get startupError => _startupError;
+
+  AccountSummary? get activeAccount {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return null;
+    }
+    for (final account in _accounts) {
+      if (account.accountKey == key) {
+        return account;
+      }
+    }
+    return null;
+  }
+
+  bool get hasAccounts => _accounts.isNotEmpty;
+
+  _AccountWorkspaceBucket? get _activeBucket {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return null;
+    }
+    return _bucketFor(key);
+  }
+
+  List<WorkspaceTab> get tabs =>
+      List<WorkspaceTab>.unmodifiable(_activeBucket?.tabs ?? const []);
+
+  int get activeTabIndex => _activeBucket?.activeTabIndex ?? -1;
+
+  WorkspaceTab? get activeTab {
+    final bucket = _activeBucket;
+    if (bucket == null ||
+        bucket.activeTabIndex < 0 ||
+        bucket.activeTabIndex >= bucket.tabs.length) {
+      return null;
+    }
+    return bucket.tabs[bucket.activeTabIndex];
+  }
+
+  double get inspectorWidth =>
+      _activeBucket?.inspectorWidth ?? ShebaSpacing.inspectorWideDefault;
+
+  ClosedTabRecord? get lastClosedNotice => _activeBucket?.lastClosedNotice;
+
+  bool get canUndoClose =>
+      (_activeBucket?.closedUndoStack.isNotEmpty ?? false);
+
+  bool get canUndoEdit {
+    final bucket = _activeBucket;
+    final current = activeTab;
+    if (bucket == null || current == null) {
+      return false;
+    }
+    return (bucket.editUndoStacks[current.key]?.isNotEmpty ?? false);
+  }
+
+  bool get canRedoEdit {
+    final bucket = _activeBucket;
+    final current = activeTab;
+    if (bucket == null || current == null) {
+      return false;
+    }
+    return (bucket.editRedoStacks[current.key]?.isNotEmpty ?? false);
+  }
+
+  void _loadInitialState() {
+    _themePreference = _preferences.loadThemePreference();
+    _accounts = List<AccountSummary>.unmodifiable(
+      _accountSummaries.listAccounts(),
+    );
+    final savedKey = _accountSummaries.loadActiveAccountKey();
+    if (savedKey != null && _accounts.any((a) => a.accountKey == savedKey)) {
+      _activeAccountKey = savedKey;
+    } else {
+      _activeAccountKey = _accounts.isEmpty ? null : _accounts.first.accountKey;
+    }
+    if (_activeAccountKey != null) {
+      _ensureBucketLoaded(_activeAccountKey!);
+    }
+  }
+
+  _AccountWorkspaceBucket _bucketFor(AccountKey key) {
+    return _buckets.putIfAbsent(
+      key,
+      () => _AccountWorkspaceBucket(
+        tabs: [],
+        activeTabIndex: -1,
+        inspectorWidth: ShebaSpacing.inspectorWideDefault,
+      ),
+    );
+  }
+
+  void _ensureBucketLoaded(AccountKey key) {
+    final bucket = _bucketFor(key);
+    if (bucket.loadedFromDisk) {
+      return;
+    }
+    bucket.loadedFromDisk = true;
+    if (_startupError != null) {
+      return;
+    }
+    final persistedWidth = _draftPersistence.loadInspectorWidth(key);
+    if (persistedWidth != null) {
+      bucket.inspectorWidth = persistedWidth.clamp(
+        ShebaSpacing.inspectorMediumMin,
+        ShebaSpacing.inspectorWideMax,
+      );
+    }
+    final persistedTabs = _draftPersistence.loadDraftsForAccount(key);
+    if (persistedTabs.isNotEmpty && bucket.tabs.isEmpty) {
+      bucket.tabs.addAll(persistedTabs);
+      bucket.activeTabIndex = 0;
+    }
+  }
+
+  void selectRoute(ShellRoute next) {
+    if (_route == next) {
+      return;
+    }
+    _route = next;
+    notifyListeners();
+  }
+
+  void setThemePreference(ThemePreference preference) {
+    if (_themePreference == preference) {
+      return;
+    }
+    _themePreference = preference;
+    if (_startupError == null) {
+      _preferences.saveThemePreference(preference);
+    }
+    notifyListeners();
+  }
+
+  void toggleBrightness({required bool currentlyDark}) {
+    setThemePreference(
+      currentlyDark ? ThemePreference.light : ThemePreference.dark,
+    );
+  }
+
+  /// Switches active account, saving prior account workspace state in place,
+  /// advancing the request sequence so late async results from the old account
+  /// are rejected, and restoring the target account's tabs and pane layout.
+  void selectAccount(AccountKey? accountKey) {
+    if (_activeAccountKey == accountKey) {
+      return;
+    }
+    if (accountKey != null &&
+        !_accounts.any((account) => account.accountKey == accountKey)) {
+      return;
+    }
+    // Bump request sequence so any in-flight evaluation for the prior account
+    // is invalidated on arrival.
+    _requestSeq++;
+    _activeAccountKey = accountKey;
+    if (accountKey != null) {
+      _ensureBucketLoaded(accountKey);
+    }
+    if (_startupError == null) {
+      _accountSummaries.saveActiveAccountKey(accountKey);
+    }
+    notifyListeners();
+  }
+
+  void refreshAccounts() {
+    if (_startupError != null) {
+      return;
+    }
+    _accounts = List<AccountSummary>.unmodifiable(
+      _accountSummaries.listAccounts(),
+    );
+    if (_activeAccountKey != null &&
+        !_accounts.any((a) => a.accountKey == _activeAccountKey)) {
+      _requestSeq++;
+      _activeAccountKey = _accounts.isEmpty ? null : _accounts.first.accountKey;
+    }
+    if (_activeAccountKey != null) {
+      _ensureBucketLoaded(_activeAccountKey!);
+    }
+    notifyListeners();
+  }
+
+  /// Opens [tab] under its [WorkspaceTabKey.accountKey] or focuses the
+  /// existing tab if an identical identity is already open (deduplication).
+  void openOrFocusTab(WorkspaceTab tab, {bool triggerEvaluate = true}) {
+    final bucket = _bucketFor(tab.key.accountKey);
+    bucket.loadedFromDisk = true;
+    final existingIdx = bucket.tabs.indexWhere((t) => t.key == tab.key);
+    if (existingIdx >= 0) {
+      bucket.activeTabIndex = existingIdx;
+      if (_activeAccountKey == tab.key.accountKey) {
+        _route = ShellRoute.workspace;
+      }
+      notifyListeners();
+      return;
+    }
+
+    bucket.tabs.add(tab);
+    bucket.activeTabIndex = bucket.tabs.length - 1;
+    bucket.lastClosedNotice = null;
+    if (_activeAccountKey == tab.key.accountKey) {
+      _route = ShellRoute.workspace;
+    }
+    notifyListeners();
+
+    if (triggerEvaluate &&
+        tab.planDraft != null &&
+        _activeAccountKey == tab.key.accountKey) {
+      unawaited(_evaluateTab(tab.key));
+    }
+  }
+
+  /// Creates an honest blank plan draft for the active account with zero fake
+  /// numbers.
+  WorkspaceTab? createBlankPlanDraft({String? title}) {
+    final account = activeAccount;
+    if (account == null) {
+      return null;
+    }
+    _draftSerial++;
+    final draftId = 'draft-$_draftSerial';
+    final tab = WorkspaceTab(
+      key: WorkspaceTabKey(
+        accountKey: account.accountKey,
+        objectType: WorkspaceObjectType.planDraft,
+        instanceUuid: 'plan-$_draftSerial',
+        revisionOrDraftId: draftId,
+      ),
+      title: title ?? '未命名计划 $_draftSerial',
+      planDraft: PlanDraftConfig(baseSnapshotId: account.activeSnapshotId),
+      isDirty: true,
+      jobStatus: WorkspaceJobStatus.waitingData,
+    );
+    openOrFocusTab(tab);
+    return tab;
+  }
+
+  /// Duplicates the active tab into an independent draft copy with deep-copied
+  /// configuration and reset scroll position.
+  WorkspaceTab? duplicateActiveTab() {
+    final current = activeTab;
+    if (current == null) {
+      return createBlankPlanDraft();
+    }
+    _draftSerial++;
+    final copy = current.duplicateAsDraft(
+      newInstanceUuid: 'copy-$_draftSerial',
+      newDraftId: 'draft-$_draftSerial',
+      newTitle: '${current.title} 副本 $_draftSerial',
+    );
+    openOrFocusTab(copy);
+    return copy;
+  }
+
+  void activateTab(int index) {
+    final bucket = _activeBucket;
+    if (bucket == null || index < 0 || index >= bucket.tabs.length) {
+      return;
+    }
+    if (bucket.activeTabIndex == index && _route == ShellRoute.workspace) {
+      return;
+    }
+    bucket.activeTabIndex = index;
+    _route = ShellRoute.workspace;
+    notifyListeners();
+  }
+
+  void cycleTab({required bool reverse}) {
+    final bucket = _activeBucket;
+    if (bucket == null || bucket.tabs.length <= 1) {
+      return;
+    }
+    final len = bucket.tabs.length;
+    final next = reverse
+        ? (bucket.activeTabIndex - 1 + len) % len
+        : (bucket.activeTabIndex + 1) % len;
+    activateTab(next);
+  }
+
+  /// Records per-tab scroll position without notifying listeners so scrolling
+  /// remains 60 Hz smooth and is restored on tab/account switch.
+  void recordTabScrollOffset(WorkspaceTabKey key, double offset) {
+    final bucket = _buckets[key.accountKey];
+    if (bucket == null) {
+      return;
+    }
+    final idx = bucket.tabs.indexWhere((t) => t.key == key);
+    if (idx < 0) {
+      return;
+    }
+    bucket.tabs[idx] = bucket.tabs[idx].copyWith(scrollOffset: offset);
+  }
+
+  void setInspectorWidth(double width) {
+    final bucket = _activeBucket;
+    final accountKey = _activeAccountKey;
+    if (bucket == null || accountKey == null) {
+      return;
+    }
+    final clamped = width.clamp(
+      ShebaSpacing.inspectorMediumMin,
+      ShebaSpacing.inspectorWideMax,
+    );
+    if ((bucket.inspectorWidth - clamped).abs() < 0.5) {
+      return;
+    }
+    bucket.inspectorWidth = clamped;
+    if (_startupError == null) {
+      _draftPersistence.saveInspectorWidth(
+        accountKey: accountKey,
+        width: clamped,
+      );
+    }
+    notifyListeners();
+  }
+
+  /// Applies an edit to the active plan draft, pushes undo history, marks the
+  /// tab dirty, and dispatches a version-stamped async evaluation.
+  Future<void> updateActivePlanDraft(
+    PlanDraftConfig Function(PlanDraftConfig current) transform, {
+    bool recordUndo = true,
+  }) async {
+    final bucket = _activeBucket;
+    final current = activeTab;
+    if (bucket == null || current == null || current.planDraft == null) {
+      return;
+    }
+    final oldConfig = current.planDraft!;
+    final nextConfig = transform(oldConfig.deepCopy());
+    if (nextConfig == oldConfig) {
+      return;
+    }
+
+    if (recordUndo) {
+      final undo = bucket.editUndoStacks.putIfAbsent(current.key, () => []);
+      undo.add(oldConfig);
+      if (undo.length > _maxUndoDepth) {
+        undo.removeAt(0);
+      }
+      bucket.editRedoStacks[current.key]?.clear();
+    }
+
+    final idx = bucket.tabs.indexWhere((t) => t.key == current.key);
+    if (idx < 0) {
+      return;
+    }
+    bucket.tabs[idx] = current.copyWith(
+      planDraft: nextConfig,
+      isDirty: true,
+      clearSaveError: true,
+      pendingCloseAfterSave: false,
+    );
+    notifyListeners();
+    await _evaluateTab(current.key);
+  }
+
+  Future<void> undoActiveEdit() async {
+    final bucket = _activeBucket;
+    final current = activeTab;
+    if (bucket == null || current == null || current.planDraft == null) {
+      return;
+    }
+    final undo = bucket.editUndoStacks[current.key];
+    if (undo == null || undo.isEmpty) {
+      return;
+    }
+    final previous = undo.removeLast();
+    final redo = bucket.editRedoStacks.putIfAbsent(current.key, () => []);
+    redo.add(current.planDraft!);
+
+    final idx = bucket.tabs.indexWhere((t) => t.key == current.key);
+    if (idx < 0) {
+      return;
+    }
+    bucket.tabs[idx] = current.copyWith(
+      planDraft: previous,
+      isDirty: true,
+      clearSaveError: true,
+    );
+    notifyListeners();
+    await _evaluateTab(current.key);
+  }
+
+  Future<void> redoActiveEdit() async {
+    final bucket = _activeBucket;
+    final current = activeTab;
+    if (bucket == null || current == null || current.planDraft == null) {
+      return;
+    }
+    final redo = bucket.editRedoStacks[current.key];
+    if (redo == null || redo.isEmpty) {
+      return;
+    }
+    final restored = redo.removeLast();
+    final undo = bucket.editUndoStacks.putIfAbsent(current.key, () => []);
+    undo.add(current.planDraft!);
+
+    final idx = bucket.tabs.indexWhere((t) => t.key == current.key);
+    if (idx < 0) {
+      return;
+    }
+    bucket.tabs[idx] = current.copyWith(
+      planDraft: restored,
+      isDirty: true,
+      clearSaveError: true,
+    );
+    notifyListeners();
+    await _evaluateTab(current.key);
+  }
+
+  Future<void> _evaluateTab(WorkspaceTabKey tabKey) async {
+    final bucket = _buckets[tabKey.accountKey];
+    if (bucket == null) {
+      return;
+    }
+    final idx = bucket.tabs.indexWhere((t) => t.key == tabKey);
+    if (idx < 0) {
+      return;
+    }
+    final tab = bucket.tabs[idx];
+    final draft = tab.planDraft;
+    if (draft == null) {
+      return;
+    }
+
+    final reqId = ++_requestSeq;
+    final stamp = RequestContext(
+      accountKey: tabKey.accountKey,
+      requestId: reqId,
+      snapshotId: draft.baseSnapshotId,
+      planId: tabKey.instanceUuid,
+      inputHash: draft.computeInputSignature(),
+    );
+
+    bucket.tabs[idx] = tab.copyWith(
+      jobStatus: WorkspaceJobStatus.computing,
+      activeRequestId: reqId,
+    );
+    notifyListeners();
+
+    final PlanEvaluationResult result;
+    try {
+      result = await _evaluator.evaluate(context: stamp, draft: draft.deepCopy());
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _applyStaleCheckedResult(
+        tabKey: tabKey,
+        expectedStamp: stamp,
+        result: PlanEvaluationResult(
+          stamp: stamp,
+          status: WorkspaceJobStatus.conflict,
+          targets: draft.targets,
+          conflict: error is ShebaError
+              ? error
+              : ShebaError(
+                  kind: ShebaFailureKind.invalidInput,
+                  summary: '计算未能完成',
+                  nextAction: '检查当前选项后重试',
+                  diagnosticDetail: 'evaluate_failed: ${error.runtimeType}',
+                ),
+        ),
+      );
+      return;
+    }
+
+    if (_disposed) {
+      return;
+    }
+    _applyStaleCheckedResult(
+      tabKey: tabKey,
+      expectedStamp: stamp,
+      result: result,
+    );
+  }
+
+  /// Drops late/stale async results whenever the active account changed,
+  /// the tab was closed, or a newer request superseded [expectedStamp].
+  void _applyStaleCheckedResult({
+    required WorkspaceTabKey tabKey,
+    required RequestContext expectedStamp,
+    required PlanEvaluationResult result,
+  }) {
+    if (_activeAccountKey != tabKey.accountKey) {
+      return;
+    }
+    if (!result.stamp.matchesExactly(expectedStamp)) {
+      return;
+    }
+    final bucket = _buckets[tabKey.accountKey];
+    if (bucket == null) {
+      return;
+    }
+    final idx = bucket.tabs.indexWhere((t) => t.key == tabKey);
+    if (idx < 0) {
+      return;
+    }
+    final current = bucket.tabs[idx];
+    if (current.activeRequestId != expectedStamp.requestId) {
+      return;
+    }
+    bucket.tabs[idx] = current.copyWith(
+      jobStatus: result.status,
+      evaluation: result,
+    );
+    notifyListeners();
+  }
+
+  /// Persists the active tab draft. On failure, keeps the tab open and dirty
+  /// with an actionable `重试` / `放弃更改` error state.
+  Future<bool> saveTab(int index) async {
+    final bucket = _activeBucket;
+    if (bucket == null || index < 0 || index >= bucket.tabs.length) {
+      return false;
+    }
+    final tab = bucket.tabs[index];
+    try {
+      await _draftPersistence.saveDraft(tab);
+    } catch (error) {
+      if (_disposed) {
+        return false;
+      }
+      final shebaError = error is ShebaError
+          ? error
+          : ShebaError(
+              kind: ShebaFailureKind.storageFailure,
+              summary: '保存草稿「${tab.title}」失败',
+              nextAction: '重试保存或放弃更改',
+              diagnosticDetail: 'draft_save_failed: ${error.runtimeType}',
+              causeCode: 'draft_save_failed',
+            );
+      final currentIdx = bucket.tabs.indexWhere((t) => t.key == tab.key);
+      if (currentIdx >= 0) {
+        bucket.tabs[currentIdx] = bucket.tabs[currentIdx].copyWith(
+          saveError: shebaError,
+        );
+        notifyListeners();
+      }
+      return false;
+    }
+
+    if (_disposed) {
+      return false;
+    }
+    final currentIdx = bucket.tabs.indexWhere((t) => t.key == tab.key);
+    if (currentIdx >= 0) {
+      bucket.tabs[currentIdx] = bucket.tabs[currentIdx].copyWith(
+        isDirty: false,
+        clearSaveError: true,
+        pendingCloseAfterSave: false,
+      );
+      notifyListeners();
+    }
+    return true;
+  }
+
+  Future<bool> saveActiveTab() => saveTab(activeTabIndex);
+
+  /// Closes tab at [index]. Dirty tabs attempt persistence first; if saving
+  /// fails, stays on the tab with explicit `重试` and `放弃更改` actions.
+  Future<bool> requestCloseTab(int index) async {
+    final bucket = _activeBucket;
+    if (bucket == null || index < 0 || index >= bucket.tabs.length) {
+      return false;
+    }
+    final tab = bucket.tabs[index];
+    if (tab.isDirty) {
+      final saved = await saveTab(index);
+      if (!saved) {
+        final failedIdx = bucket.tabs.indexWhere((t) => t.key == tab.key);
+        if (failedIdx >= 0) {
+          bucket.activeTabIndex = failedIdx;
+          bucket.tabs[failedIdx] = bucket.tabs[failedIdx].copyWith(
+            pendingCloseAfterSave: true,
+          );
+          notifyListeners();
+        }
+        return false;
+      }
+    }
+
+    final latestIdx = bucket.tabs.indexWhere((t) => t.key == tab.key);
+    if (latestIdx < 0) {
+      return false;
+    }
+    _performRemoveTab(bucket, latestIdx, closedTab: tab);
+    return true;
+  }
+
+  /// Retries saving and closing the active tab after a save failure.
+  Future<bool> retryCloseActiveTab() async {
+    final idx = activeTabIndex;
+    if (idx < 0) {
+      return false;
+    }
+    return requestCloseTab(idx);
+  }
+
+  /// Discards unsaved persistence error and closes the active tab while still
+  /// retaining a session undo record so accidental close remains reversible.
+  void discardAndCloseActiveTab() {
+    final bucket = _activeBucket;
+    if (bucket == null ||
+        bucket.activeTabIndex < 0 ||
+        bucket.activeTabIndex >= bucket.tabs.length) {
+      return;
+    }
+    final idx = bucket.activeTabIndex;
+    final tab = bucket.tabs[idx].copyWith(
+      clearSaveError: true,
+      pendingCloseAfterSave: false,
+    );
+    _performRemoveTab(bucket, idx, closedTab: tab);
+  }
+
+  void _performRemoveTab(
+    _AccountWorkspaceBucket bucket,
+    int index, {
+    required WorkspaceTab closedTab,
+  }) {
+    bucket.tabs.removeAt(index);
+    final record = ClosedTabRecord(
+      tab: closedTab,
+      closedIndex: index,
+      closedAtUtc: DateTime.now().toUtc(),
+    );
+    bucket.closedUndoStack.add(record);
+    if (bucket.closedUndoStack.length > _maxUndoDepth) {
+      bucket.closedUndoStack.removeAt(0);
+    }
+    bucket.lastClosedNotice = record;
+
+    if (bucket.tabs.isEmpty) {
+      bucket.activeTabIndex = -1;
+    } else if (bucket.activeTabIndex >= bucket.tabs.length) {
+      bucket.activeTabIndex = bucket.tabs.length - 1;
+    } else if (index < bucket.activeTabIndex) {
+      bucket.activeTabIndex -= 1;
+    } else {
+      bucket.activeTabIndex = math.min(index, bucket.tabs.length - 1);
+    }
+    notifyListeners();
+  }
+
+  /// Restores the most recently closed tab for the active account at its
+  /// previous position with its exact draft state and scroll offset.
+  bool undoCloseTab() {
+    final bucket = _activeBucket;
+    if (bucket == null || bucket.closedUndoStack.isEmpty) {
+      return false;
+    }
+    final record = bucket.closedUndoStack.removeLast();
+    final insertAt = record.closedIndex.clamp(0, bucket.tabs.length);
+    bucket.tabs.insert(insertAt, record.tab);
+    bucket.activeTabIndex = insertAt;
+    bucket.lastClosedNotice = null;
+    _route = ShellRoute.workspace;
+    notifyListeners();
+    return true;
+  }
+
+  void dismissClosedNotice() {
+    final bucket = _activeBucket;
+    if (bucket == null || bucket.lastClosedNotice == null) {
+      return;
+    }
+    bucket.lastClosedNotice = null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}

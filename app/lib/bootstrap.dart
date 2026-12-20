@@ -4,15 +4,19 @@ import 'package:sheba_contracts/sheba_contracts.dart';
 
 import 'data/shell_repositories.dart';
 import 'data/sqlite_storage.dart';
-import 'shell/shell_controller.dart';
+import 'shell/workspace_controller.dart';
+import 'shell/workspace_models.dart';
 
-/// Explicit composition root wiring persistence adapters and shell state.
+/// Explicit composition root wiring persistence adapters, evaluator port,
+/// and the single desktop [WorkspaceController].
 final class AppDependencies {
   AppDependencies._({
     required this.storage,
     required this.accountSummaries,
     required this.preferences,
-    required this.shellController,
+    required this.draftPersistence,
+    required this.evaluator,
+    required this.workspaceController,
     this.databasePath,
   });
 
@@ -31,16 +35,22 @@ final class AppDependencies {
 
     final accountSummaries = SqliteAccountSummaryRepository(storage);
     final preferences = SqliteAppPreferencesRepository(storage);
-    final shellController = ShellController(
+    final draftPersistence = SqliteWorkspaceDraftRepository(storage);
+    const evaluator = EmptyWorkspaceEvaluator();
+    final workspaceController = WorkspaceController(
       accountSummaries: accountSummaries,
       preferences: preferences,
+      draftPersistence: draftPersistence,
+      evaluator: evaluator,
       startupError: startupError,
     );
     return AppDependencies._(
       storage: storage,
       accountSummaries: accountSummaries,
       preferences: preferences,
-      shellController: shellController,
+      draftPersistence: draftPersistence,
+      evaluator: evaluator,
+      workspaceController: workspaceController,
       databasePath: databasePath,
     );
   }
@@ -50,6 +60,8 @@ final class AppDependencies {
     StoragePort? storage,
     AccountSummaryPort? accountSummaries,
     AppPreferencesPort? preferences,
+    WorkspaceDraftPersistencePort? draftPersistence,
+    WorkspaceEvaluatorPort? evaluator,
     ShebaError? startupError,
   }) {
     final resolvedStorage = storage ??
@@ -62,9 +74,15 @@ final class AppDependencies {
         accountSummaries ?? SqliteAccountSummaryRepository(resolvedStorage);
     final resolvedPreferences =
         preferences ?? SqliteAppPreferencesRepository(resolvedStorage);
-    final shellController = ShellController(
+    final resolvedDrafts =
+        draftPersistence ?? SqliteWorkspaceDraftRepository(resolvedStorage);
+    final resolvedEvaluator = evaluator ?? const EmptyWorkspaceEvaluator();
+
+    final workspaceController = WorkspaceController(
       accountSummaries: resolvedAccounts,
       preferences: resolvedPreferences,
+      draftPersistence: resolvedDrafts,
+      evaluator: resolvedEvaluator,
       startupError: startupError,
     );
 
@@ -72,18 +90,22 @@ final class AppDependencies {
       storage: resolvedStorage,
       accountSummaries: resolvedAccounts,
       preferences: resolvedPreferences,
-      shellController: shellController,
+      draftPersistence: resolvedDrafts,
+      evaluator: resolvedEvaluator,
+      workspaceController: workspaceController,
     );
   }
 
   final StoragePort storage;
   final AccountSummaryPort accountSummaries;
   final AppPreferencesPort preferences;
-  final ShellController shellController;
+  final WorkspaceDraftPersistencePort draftPersistence;
+  final WorkspaceEvaluatorPort evaluator;
+  final WorkspaceController workspaceController;
   final String? databasePath;
 
   void dispose() {
-    shellController.dispose();
+    workspaceController.dispose();
     storage.close();
   }
 }

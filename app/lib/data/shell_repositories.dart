@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:convert';
+
 import 'package:sheba_contracts/sheba_contracts.dart';
 
-/// Baseline schema migrations for the P0.02 desktop shell.
-final List<StorageMigration> shebaShellMigrations = List<StorageMigration>.unmodifiable([
+import '../shell/workspace_models.dart';
+
+/// Ordered schema migrations for the desktop shell and multi-tab workspace.
+final List<StorageMigration> shebaShellMigrations =
+    List<StorageMigration>.unmodifiable([
   StorageMigration(
     version: 1,
     description: 'Create shell preferences and account summary tables',
@@ -23,6 +28,32 @@ final List<StorageMigration> shebaShellMigrations = List<StorageMigration>.unmod
         active_snapshot_id TEXT,
         last_synced_at_utc TEXT,
         created_at_utc TEXT NOT NULL
+      );
+      ''',
+    ],
+  ),
+  StorageMigration(
+    version: 2,
+    description: 'Create workspace draft and per-account layout tables',
+    statements: const [
+      '''
+      CREATE TABLE IF NOT EXISTS sheba_workspace_drafts (
+        account_key TEXT NOT NULL,
+        tab_key TEXT NOT NULL,
+        object_type TEXT NOT NULL,
+        instance_uuid TEXT NOT NULL,
+        revision_or_draft_id TEXT,
+        title TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL,
+        PRIMARY KEY (account_key, tab_key)
+      );
+      ''',
+      '''
+      CREATE TABLE IF NOT EXISTS sheba_workspace_layout (
+        account_key TEXT PRIMARY KEY,
+        inspector_width REAL NOT NULL,
+        updated_at_utc TEXT NOT NULL
       );
       ''',
     ],
@@ -146,5 +177,122 @@ final class SqliteAccountSummaryRepository implements AccountSummaryPort {
         ],
       );
     });
+  }
+}
+
+/// SQLite-backed persistence for workspace object drafts and split-pane width.
+final class SqliteWorkspaceDraftRepository
+    implements WorkspaceDraftPersistencePort {
+  SqliteWorkspaceDraftRepository(this._storage);
+
+  final StoragePort _storage;
+
+  @override
+  Future<void> saveDraft(WorkspaceTab tab) async {
+    final payload = tab.planDraft == null
+        ? '{}'
+        : jsonEncode(tab.planDraft!.toJson());
+    _storage.runInTransaction<void>((tx) {
+      tx.execute(
+        '''
+        INSERT INTO sheba_workspace_drafts (
+          account_key, tab_key, object_type, instance_uuid, revision_or_draft_id,
+          title, payload_json, updated_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(account_key, tab_key) DO UPDATE SET
+          title = excluded.title,
+          payload_json = excluded.payload_json,
+          updated_at_utc = excluded.updated_at_utc;
+        ''',
+        [
+          tab.key.accountKey.value,
+          tab.key.storageKey,
+          tab.key.objectType.code,
+          tab.key.instanceUuid,
+          tab.key.revisionOrDraftId,
+          tab.title,
+          payload,
+          DateTime.now().toUtc().toIso8601String(),
+        ],
+      );
+    });
+  }
+
+  @override
+  List<WorkspaceTab> loadDraftsForAccount(AccountKey accountKey) {
+    final rows = _storage.select(
+      '''
+      SELECT object_type, instance_uuid, revision_or_draft_id, title, payload_json
+      FROM sheba_workspace_drafts
+      WHERE account_key = ?
+      ORDER BY updated_at_utc ASC, instance_uuid ASC;
+      ''',
+      [accountKey.value],
+    );
+    final result = <WorkspaceTab>[];
+    for (final row in rows) {
+      final objectType = WorkspaceObjectType.fromCode(
+        row['object_type']! as String,
+      );
+      final rawPayload = row['payload_json']! as String;
+      PlanDraftConfig? draft;
+      if (objectType == WorkspaceObjectType.planDraft) {
+        final decoded = jsonDecode(rawPayload) as Map<String, Object?>;
+        draft = decoded.isEmpty
+            ? PlanDraftConfig()
+            : PlanDraftConfig.fromJson(decoded);
+      }
+      result.add(
+        WorkspaceTab(
+          key: WorkspaceTabKey(
+            accountKey: accountKey,
+            objectType: objectType,
+            instanceUuid: row['instance_uuid']! as String,
+            revisionOrDraftId: row['revision_or_draft_id'] as String?,
+          ),
+          title: row['title']! as String,
+          planDraft: draft,
+          isDirty: false,
+          jobStatus: WorkspaceJobStatus.waitingData,
+        ),
+      );
+    }
+    return result;
+  }
+
+  @override
+  void saveInspectorWidth({
+    required AccountKey accountKey,
+    required double width,
+  }) {
+    _storage.runInTransaction<void>((tx) {
+      tx.execute(
+        '''
+        INSERT INTO sheba_workspace_layout (
+          account_key, inspector_width, updated_at_utc
+        ) VALUES (?, ?, ?)
+        ON CONFLICT(account_key) DO UPDATE SET
+          inspector_width = excluded.inspector_width,
+          updated_at_utc = excluded.updated_at_utc;
+        ''',
+        [
+          accountKey.value,
+          width,
+          DateTime.now().toUtc().toIso8601String(),
+        ],
+      );
+    });
+  }
+
+  @override
+  double? loadInspectorWidth(AccountKey accountKey) {
+    final rows = _storage.select(
+      'SELECT inspector_width FROM sheba_workspace_layout WHERE account_key = ?;',
+      [accountKey.value],
+    );
+    if (rows.isEmpty) {
+      return null;
+    }
+    return (rows.first['inspector_width'] as num?)?.toDouble();
   }
 }
