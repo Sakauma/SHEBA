@@ -1,0 +1,15 @@
+name: sheba_adapter_fgocapture
+description: Public contract and file-bridge boundary for standalone FGOCapture exports.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  sheba_contracts:
+    path: ../../packages/contracts
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.26.0

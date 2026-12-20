@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "fixtures": [
+    {
+      "id": "account_cn_snapshot_plain",
+      "domain": "account",
+      "path": "tests/fixtures/account/synthetic_cn_snapshot_plain.json",
+      "usedBySteps": [
+        "P0.03",
+        "P1.02",
+        "P1.03"
+      ],
+      "purpose": "Synthetic anonymized CN account snapshot JSON with explicit zero vs missing bond fields and duplicate servant instances.",
+      "synthetic": true,
+      "bytes": 2299,
+      "sha256": "da195e4600588bc69bf90a827f88f5cd3426de62f325290cf6d0a78dc7ffcde6"
+    },
+    {
+      "id": "account_cn_snapshot_b64",
+      "domain": "account",
+      "path": "tests/fixtures/account/synthetic_cn_snapshot_b64.txt",
+      "usedBySteps": [
+        "P0.03",
+        "P1.02"
+      ],
+      "purpose": "Base64 encoding of synthetic_cn_snapshot_plain.json for plaintext/Base64 equivalence tests.",
+      "synthetic": true,
+      "bytes": 3069,
+      "sha256": "605152c76daa7f76c486a502c35d7529acb295174a2ce4daba005549ca12276f"
+    },
+    {
+      "id": "bond_quartz_threshold",
+      "domain": "bond",
+      "path": "tests/fixtures/bond/synthetic_quartz_threshold.json",
+      "usedBySteps": [
+        "P0.03",
+        "P0.05",
+        "P3.01"
+      ],
+      "purpose": "Synthetic 16-entry bond growth fixture verifying quartz threshold crossing, claimed threshold, and shortfall without dreamfire.",
+      "synthetic": true,
+      "bytes": 2745,
+      "sha256": "4d72577a6dce217dbd728b776edb0fe55a0d602f20a6f7eab00416a3e3f1d887"
+    },
+    {
+      "id": "converter_3wave_team",
+      "domain": "converter",
+      "path": "tests/fixtures/converter/synthetic_3wave_team.json",
+      "usedBySteps": [
+        "P0.03",
+        "P0.05",
+        "P6.02"
+      ],
+      "purpose": "Synthetic 4-servant 3-wave/3-turn, 3-wave/4-turn (2+1+1), and missing-actions conversion golden fixture.",
+      "synthetic": true,
+      "bytes": 5533,
+      "sha256": "b1064623866a64977720c07fc780f0f31371af3bce34dfd6da02a0be4e3a0eab"
+    },
+    {
+      "id": "optimizer_winter",
+      "domain": "optimizer",
+      "path": "packages/optimizer/fixtures/winter.json",
+      "usedBySteps": [
+        "P0.03",
+        "P0.05",
+        "P4.01",
+        "P4.02"
+      ],
+      "purpose": "Existing deterministic two-window optimizer fixture with refund apple and expiring tea.",
+      "synthetic": true,
+      "bytes": 2692,
+      "sha256": "46d72139518f951c308881896693c2ee723b1f4f6f1f2558098a910b235f314a"
+    }
+  ]
+}

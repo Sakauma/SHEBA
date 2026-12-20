@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | P0.01 | 工具链与版本身份 | 01 | VERIFIED | check.cjs 25/25+3968 UI；preflight.test.cjs 6/6；preflight/check.cjs 实测 Flutter 3.50.0/Dart 3.14.0、归档与引导器 SHA-256/签名、pub.dev 隔离缓存通过；本机缺失 MSVC/SDK/CMake，Windows 原生构建路线 BLOCKED 待决策 |
 | P0.02 | Windows 空壳启动和包分层 | 01 | VERIFIED | VS Build Tools 18.13.2/MSVC 14.52/Win11SDK 26100/CMake 4.3.1 preflight PASS；contracts 11/11+app 10/10+analyze 0；Windows debug 构建 SHEBA.exe 并实机启窗「示巴 · SHEBA」(1280x720) 正常关闭退出码 0；check.cjs 通过 |
-| P0.03 | 上游版本、许可与最小适配 | 01 | TODO | — |
+| P0.03 | 上游版本、许可与最小适配 | 01 | VERIFIED | verify.cjs --require-checkouts 6/6 PASS（4 锁定上游 SHA/LICENSE/anchor/无子模块 + NOTICES.md + 5 合成夹具 SHA-256）；upstream.test.cjs 7/7（含 SHA/许可/锚点/夹具篡改负例与干净树重建）；4 公开适配包（chaldea_laplace/bond_js/converter_js/fgocapture）analyze 0 问题且 dart test 9/9 PASS；check.cjs 通过 |
 | P0.04 | Laplace 逐动作对照探针 | 01 | TODO | — |
 | P0.05 | JS 宿主三组探针 | 01 | TODO | — |
 | P0.06 | 设计系统和多标签工作区 | 01 | TODO | — |

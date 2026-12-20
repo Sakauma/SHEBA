@@ -1,0 +1,107 @@
+{
+  "response": [
+    {
+      "resCode": "00",
+      "success": {}
+    }
+  ],
+  "cache": {
+    "replaced": {
+      "userGame": [
+        {
+          "userId": "100001",
+          "name": "SyntheticMaster",
+          "lv": 140,
+          "qp": 125000000,
+          "stone": 120,
+          "freeStone": 100,
+          "chargeStone": 20,
+          "actMax": 142
+        }
+      ],
+      "userLogin": [
+        {
+          "totalLoginCount": 365,
+          "seqLoginCount": 14,
+          "lastLoginAt": 1767225600
+        }
+      ],
+      "userItem": [
+        { "itemId": 100, "num": 12 },
+        { "itemId": 101, "num": 5 },
+        { "itemId": 102, "num": 0 },
+        { "itemId": 4001, "num": 3 },
+        { "itemId": 6501, "num": 80 },
+        { "itemId": 7999, "num": 1 }
+      ],
+      "userSvt": [
+        {
+          "id": "500001",
+          "svtId": 100100,
+          "status": 0,
+          "lv": 90,
+          "limitCount": 4,
+          "dispLimitCount": 3,
+          "skillLv1": 10,
+          "skillLv2": 10,
+          "skillLv3": 10,
+          "treasureDeviceLv1": 2
+        },
+        {
+          "id": "500002",
+          "svtId": 100100,
+          "status": 0,
+          "lv": 70,
+          "limitCount": 2,
+          "dispLimitCount": 1,
+          "skillLv1": 6,
+          "skillLv2": 6,
+          "skillLv3": 6,
+          "treasureDeviceLv1": 1
+        },
+        {
+          "id": "600001",
+          "svtId": 9400340,
+          "status": 0,
+          "lv": 100,
+          "limitCount": 4
+        }
+      ],
+      "userSvtStorage": [
+        {
+          "id": "600002",
+          "svtId": 9400340,
+          "status": 0,
+          "lv": 20,
+          "limitCount": 0
+        }
+      ],
+      "userSvtCollection": [
+        {
+          "svtId": 100100,
+          "status": 2,
+          "maxLimitCount": 4,
+          "friendship": 1095000,
+          "friendshipRank": 9,
+          "friendshipExceedCount": 1,
+          "costumeIds": []
+        },
+        {
+          "svtId": 504500,
+          "status": 2,
+          "maxLimitCount": 4,
+          "friendshipRank": 6,
+          "costumeIds": []
+        }
+      ],
+      "userSvtGrand": [],
+      "userGacha": [
+        {
+          "gachaId": 90001,
+          "num": 33,
+          "updatedAt": 1767225600
+        }
+      ]
+    }
+  }
+}

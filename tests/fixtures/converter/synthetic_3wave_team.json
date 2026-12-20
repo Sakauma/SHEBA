@@ -1,0 +1,142 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "description": "Synthetic 4-servant 3-wave converter fixture aligned with P0.05 and P6.02 goldens.",
+  "mappingData": {
+    "servantInfo": {
+      "SyntheticAlpha": { "SN": 101, "skill_type": [1, 0, 0] },
+      "SyntheticBeta": { "SN": 102, "skill_type": [0, 0, 0] },
+      "SyntheticGamma": { "SN": 103, "skill_type": [0, 0, 0] },
+      "SyntheticDelta": { "SN": 104, "skill_type": [1, 0, 0] }
+    },
+    "masterInfo": {
+      "合成战斗服": { "SN": 7 }
+    },
+    "mcNames": {
+      "合成カルデア戦闘服": { "CN": "合成战斗服" }
+    },
+    "baseFunctions": [
+      { "funcId": 1001, "funcType": "addState", "funcTargetType": "ptOne" },
+      { "funcId": 1002, "funcType": "addState", "funcTargetType": "ptAll" },
+      { "funcId": 1003, "funcType": "replaceMember", "funcTargetType": "ptOne" },
+      { "funcId": 2001, "funcType": "damageNp", "funcTargetType": "enemyAll" },
+      { "funcId": 2002, "funcType": "damageNp", "funcTargetType": "enemy" }
+    ],
+    "baseSkills": [
+      { "id": 3001, "functions": [{ "funcId": 1001, "svals": [{}] }] },
+      { "id": 3002, "functions": [{ "funcId": 1002, "svals": [{}] }] },
+      { "id": 3003, "functions": [{ "funcId": 1003, "svals": [{}] }] }
+    ],
+    "baseTds": [
+      { "id": 4001, "functions": [{ "funcId": 2001, "svals": [{}] }] },
+      { "id": 4002, "functions": [{ "funcId": 2002, "svals": [{}] }] }
+    ],
+    "mysticCodes": [
+      {
+        "id": 900,
+        "name": "合成カルデア戦闘服",
+        "skills": [
+          { "id": 3002 },
+          { "id": 3002 },
+          { "id": 3003 }
+        ]
+      }
+    ]
+  },
+  "waveSlots": [
+    [1, 2, 3],
+    [1, 2, 3],
+    [1, 2, 3]
+  ],
+  "team3Wave3Turn": {
+    "appBuild": 992,
+    "quest": { "id": 90000101 },
+    "team": {
+      "name": "Synthetic 3W3T",
+      "mysticCode": { "mysticCodeId": 900 },
+      "onFieldSvts": [
+        { "svtId": 101, "supportType": "none", "skillIds": [3001, 3002, 3002], "tdId": 4001 },
+        { "svtId": 102, "supportType": "none", "skillIds": [3002, 3002, 3002], "tdId": 4002 },
+        { "svtId": 103, "supportType": "friend", "skillIds": [3002, 3002, 3002], "tdId": 4001 }
+      ],
+      "backupSvts": [
+        { "svtId": 104, "supportType": "none", "skillIds": [3001, 3002, 3002], "tdId": 4001 }
+      ]
+    },
+    "delegate": {
+      "replaceMemberIndexes": [[1, 0]]
+    },
+    "actions": [
+      { "type": "skill", "svt": 0, "skill": 0, "options": { "playerTarget": 2, "enemyTarget": 0 } },
+      { "type": "attack", "attacks": [{ "svt": 0, "isTD": true, "tdId": 4001 }], "options": { "enemyTarget": 0 } },
+      { "type": "skill", "svt": 1, "skill": 1, "options": { "playerTarget": 0, "enemyTarget": 0 } },
+      { "type": "attack", "attacks": [{ "svt": 1, "isTD": true, "tdId": 4002 }], "options": { "enemyTarget": 2 } },
+      { "type": "skill", "svt": null, "skill": 2, "options": { "playerTarget": 0, "enemyTarget": 0 } },
+      { "type": "skill", "svt": 1, "skill": 0, "options": { "playerTarget": 0, "enemyTarget": 0 } },
+      {
+        "type": "attack",
+        "attacks": [
+          { "svt": 2, "isTD": true, "tdId": 4001 },
+          { "svt": 1, "isTD": true, "tdId": 4001 }
+        ],
+        "options": { "enemyTarget": 0 }
+      }
+    ]
+  },
+  "team3Wave4Turn": {
+    "appBuild": 992,
+    "quest": { "id": 90000102 },
+    "team": {
+      "name": "Synthetic 3W4T",
+      "mysticCode": { "mysticCodeId": 900 },
+      "onFieldSvts": [
+        { "svtId": 101, "supportType": "none", "skillIds": [3001, 3002, 3002], "tdId": 4001 },
+        { "svtId": 102, "supportType": "none", "skillIds": [3002, 3002, 3002], "tdId": 4002 },
+        { "svtId": 103, "supportType": "friend", "skillIds": [3002, 3002, 3002], "tdId": 4001 }
+      ],
+      "backupSvts": [
+        { "svtId": 104, "supportType": "none", "skillIds": [3001, 3002, 3002], "tdId": 4001 }
+      ]
+    },
+    "delegate": {
+      "replaceMemberIndexes": [[1, 0]]
+    },
+    "actions": [
+      { "type": "skill", "svt": 0, "skill": 0, "options": { "playerTarget": 2, "enemyTarget": 0 } },
+      { "type": "attack", "attacks": [{ "svt": 0, "isTD": true, "tdId": 4001 }], "options": { "enemyTarget": 0 } },
+      { "type": "attack", "attacks": [{ "svt": 0, "isTD": false, "card": 0, "cardType": 1 }], "options": { "enemyTarget": 1 } },
+      { "type": "skill", "svt": 1, "skill": 1, "options": { "playerTarget": 0, "enemyTarget": 0 } },
+      { "type": "attack", "attacks": [{ "svt": 1, "isTD": true, "tdId": 4002 }], "options": { "enemyTarget": 2 } },
+      { "type": "skill", "svt": null, "skill": 2, "options": { "playerTarget": 0, "enemyTarget": 0 } },
+      { "type": "skill", "svt": 1, "skill": 0, "options": { "playerTarget": 0, "enemyTarget": 0 } },
+      {
+        "type": "attack",
+        "attacks": [
+          { "svt": 2, "isTD": true, "tdId": 4001 },
+          { "svt": 1, "isTD": true, "tdId": 4001 }
+        ],
+        "options": { "enemyTarget": 0 }
+      }
+    ]
+  },
+  "teamMissingActions": {
+    "appBuild": 992,
+    "quest": { "id": 90000103 },
+    "team": {
+      "name": "Synthetic Empty Actions",
+      "mysticCode": { "mysticCodeId": 900 },
+      "onFieldSvts": [
+        { "svtId": 101, "supportType": "none", "skillIds": [3001, 3002, 3002], "tdId": 4001 }
+      ],
+      "backupSvts": []
+    },
+    "actions": []
+  },
+  "expected3Wave3Turn": {
+    "master_equip": 7,
+    "assistIdx": 2,
+    "roundTurns": [1, 1, 1],
+    "nps": [[1], [2], [3, 2]],
+    "skills": [[[1, 3]], [5, [13, 3]], [[12, 2, 4], [4, 1]]]
+  }
+}

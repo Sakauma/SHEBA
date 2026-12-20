@@ -1,0 +1,101 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "description": "Synthetic 16-entry bond growth threshold fixture aligned with P0.05 and P3.01 acceptance.",
+  "catalog": {
+    "rateCap": 5000,
+    "servants": [
+      {
+        "id": 701,
+        "no": 701,
+        "name": "Synthetic Servant 701",
+        "rarity": 5,
+        "growth": [120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200, 1320, 1440, 1560, 1680, 1800, 1920],
+        "variants": {
+          "4": { "cost": 4, "traits": [] }
+        }
+      },
+      {
+        "id": 702,
+        "no": 702,
+        "name": "Synthetic Servant 702",
+        "rarity": 5,
+        "growth": [120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200, 1320, 1440, 1560, 1680, 1800, 1920],
+        "variants": {
+          "4": { "cost": 4, "traits": [] }
+        }
+      }
+    ],
+    "ces": []
+  },
+  "cases": {
+    "crossThreshold": {
+      "account": {
+        "servants": [
+          { "id": 701, "points": 737, "rank": 6, "maxRank": 10, "ascension": 4, "grand": false },
+          { "id": 702, "points": 712, "rank": 5, "maxRank": 10, "ascension": 4, "grand": false }
+        ],
+        "inventory": []
+      },
+      "config": {
+        "mode": "runs",
+        "level": 10,
+        "quest": { "ap": 35, "bond": 12 },
+        "maxCost": 20,
+        "apBudget": null,
+        "runLimit": 1,
+        "teaCount": 0,
+        "multiplier": 2,
+        "optimizeQuartz": true,
+        "autoLanterns": 0,
+        "manualLanterns": [],
+        "lanternCatchUpIds": [],
+        "finishLanterns": true,
+        "frontBonus": false,
+        "eventBonus": false,
+        "exact": true,
+        "onlyCnSupport": true,
+        "grandMax": 0,
+        "supplementedCEs": [],
+        "excludedServants": [],
+        "formations": [
+          [
+            { "allowFixed15": false }
+          ]
+        ]
+      },
+      "expected": {
+        "selectedServantId": 702,
+        "runs": 1,
+        "quartz": 3,
+        "feedsLength": 0
+      }
+    },
+    "alreadyClaimed": {
+      "account": {
+        "servants": [
+          { "id": 701, "points": 737, "rank": 6, "maxRank": 10, "ascension": 4, "grand": false },
+          { "id": 702, "points": 724, "rank": 6, "maxRank": 10, "ascension": 4, "grand": false }
+        ],
+        "inventory": []
+      },
+      "expected": {
+        "quartz": 0,
+        "feedsLength": 0
+      }
+    },
+    "shortfallPoints": {
+      "account": {
+        "servants": [
+          { "id": 701, "points": 737, "rank": 6, "maxRank": 10, "ascension": 4, "grand": false },
+          { "id": 702, "points": 700, "rank": 5, "maxRank": 10, "ascension": 4, "grand": false }
+        ],
+        "inventory": []
+      },
+      "expected": {
+        "quartz": 0,
+        "feedsLength": 0
+      }
+    }
+  }
+}
