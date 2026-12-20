@@ -112,8 +112,15 @@ verification status, rationale, and replacement cost.
 
 | Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
 |---|---|---|---|---|---|
-| `sheba_contracts` / `sheba_game_data` | `path: ../contracts` / `../game_data` | `0.1.0` | AGPL-3.0-only | Pure-Dart immutable `BattleScenario`, `BattleEnginePort`, `BattleTraceStep`, and single-queue `BattleSessionCoordinator` (zero Flutter, zero Chaldea upstream imports, 0 new external pub deps). | Internal domain package. |
-| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P5.01 session immutability, offline boundary, and FIFO concurrency tests. | Dev-only. |
+| `sheba_contracts` / `sheba_game_data` | `path: ../contracts` / `../game_data` | `0.1.0` | AGPL-3.0-only | Pure-Dart immutable `BattleScenario`, `BattleEnginePort`, `BattleTraceStep`, single-queue `BattleSessionCoordinator`, `MinimumRollEnforcer`, `BattleTurnVerifier`, shared `BattleTimeline`/`BattleTimelineEditor`, and P6.01 `BattleShareParser`/`LocalSharedTeamProvider`/`TeamAccountDiffEngine` (zero Flutter, zero Chaldea upstream imports, 0 new external pub deps). | Internal domain package. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P5.01–P6.01 battle/timeline/shared-team unit test suites. | Dev-only. |
+
+## `packages/script/` (`sheba_script`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `sheba_contracts` / `sheba_battle` / `sheba_adapter_converter_js` | `path: ../contracts` / `../battle` / `../../adapters/converter_js` | `0.1.0` | AGPL-3.0-only | Pure-Dart BBChannel export-only script converter, region-scoped read-only `ConverterMappingContext`, P5 timeline projector, and independent per-action `ExportAuditEngine` (zero Flutter, zero external runner execution, 0 new external pub deps). | Internal domain package. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P6.02 4-servant golden, wave-turn, cross-region, and audit test suite. | Dev-only. |
 
 ## Deliberately Omitted Dependencies (P0.02)
 

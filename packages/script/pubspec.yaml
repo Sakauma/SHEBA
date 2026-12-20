@@ -1,0 +1,19 @@
+name: sheba_script
+description: Pure-Dart BBChannel export-only script converter, region-scoped mapping context, and independent export audit for SHEBA.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  sheba_adapter_converter_js:
+    path: ../../adapters/converter_js
+  sheba_battle:
+    path: ../battle
+  sheba_contracts:
+    path: ../contracts
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.26.0
