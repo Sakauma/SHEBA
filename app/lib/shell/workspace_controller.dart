@@ -8,11 +8,13 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
+import 'package:sheba_bond/sheba_bond.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 import 'package:sheba_material/sheba_material.dart';
 
 import '../design/sheba_theme.dart';
+import '../features/bond/bond_snapshot_mapper.dart';
 import '../features/events/event_scope_state.dart';
 import '../features/material/material_state.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
@@ -180,6 +182,10 @@ final class WorkspaceController extends ChangeNotifier {
   List<CaptureBridgeCandidate> _captureCandidates = const [];
   int _captureTaskSerial = 0;
 
+  static const BondSessionService _bondService = BondSessionService();
+  BondAccountOverview? _activeBondOverview;
+  BondDreamfireRecommendation? _activeBondAdvisory;
+
   int _requestSeq = 0;
   int _draftSerial = 0;
   bool _disposed = false;
@@ -199,6 +205,8 @@ final class WorkspaceController extends ChangeNotifier {
           : null);
   AccountSnapshotRecord? get activeAccountSnapshot => _activeAccountSnapshot;
   RosterDataset get activeRosterDataset => _activeRosterDataset;
+  BondAccountOverview? get activeBondOverview => _activeBondOverview;
+  BondDreamfireRecommendation? get activeBondAdvisory => _activeBondAdvisory;
   MaterialDevelopmentState get activeMaterialState {
     final key = _activeAccountKey;
     if (key == null) {
@@ -1314,6 +1322,32 @@ final class WorkspaceController extends ChangeNotifier {
           : mapSnapshotToRosterInput(snapshot: activeSnapshot, region: region),
     );
     _recomputeMaterialViews();
+    _recomputeBondOverview();
+  }
+
+  void _recomputeBondOverview() {
+    final snapshot = _activeAccountSnapshot;
+    final catalog = activeRosterCatalog;
+    final acct = activeAccount;
+    if (snapshot == null || catalog == null || acct == null) {
+      _activeBondOverview = null;
+      _activeBondAdvisory = null;
+      return;
+    }
+    final bondCatalog = mapCatalogToBondCatalog(catalog);
+    final bondAccount = mapSnapshotToBondInput(
+      snapshot: snapshot,
+      region: acct.region,
+    );
+    final overview = _bondService.resolveAccountBonds(
+      account: bondAccount,
+      catalog: bondCatalog,
+    );
+    _activeBondOverview = overview;
+    _activeBondAdvisory = _bondService.buildStaticDreamfireAdvisory(
+      recommendationId: 'advisory_${snapshot.snapshotId}',
+      overview: overview,
+    );
   }
 
   void clearMaterialError() {

@@ -8,6 +8,7 @@ enum ShellRoute {
   roster,
   development,
   events,
+  bond,
   accounts,
 }
 

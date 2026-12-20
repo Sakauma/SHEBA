@@ -2,6 +2,7 @@
 library;
 
 export 'src/errors.dart';
+export 'src/events.dart';
 export 'src/identifiers.dart';
 export 'src/ports.dart';
 export 'src/presence.dart';

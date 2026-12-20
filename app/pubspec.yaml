@@ -13,12 +13,16 @@ dependencies:
   path: ^1.9.1
   sheba_account:
     path: ../packages/account
+  sheba_adapter_bond_js:
+    path: ../adapters/bond_js
   sheba_adapter_chaldea_data:
     path: ../adapters/chaldea_data
   sheba_adapter_fgocapture:
     path: ../adapters/fgocapture
   sheba_adapter_js_host:
     path: ../adapters/js_host
+  sheba_bond:
+    path: ../packages/bond
   sheba_contracts:
     path: ../packages/contracts
   sheba_game_data:

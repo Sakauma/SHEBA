@@ -2,3 +2,4 @@
 library;
 
 export 'src/contract.dart';
+export 'src/sanitizer.dart';

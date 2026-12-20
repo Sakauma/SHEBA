@@ -12,9 +12,11 @@ verification status, rationale, and replacement cost.
 | `sqlite3` | `^3.0.0` | `3.9.3` | MIT (SQLite C engine: Public Domain) | Desktop SQLite FFI engine with Dart Native Assets (`hook/build.dart` fetches SHA-256-verified Windows x64 `sqlite3.dll` and bundles via `app/windows/CMakeLists.txt`). Supports transactions, ordered migrations, WAL mode, and `VACUUM INTO` backups. | Low (fully encapsulated behind `StoragePort` in `app/lib/data/sqlite_storage.dart`). |
 | `path` | `^1.9.1` | `1.9.1` | BSD-3-Clause | Platform-safe path joining for portable `userdata/` database paths and tests. | Trivial. |
 | `sheba_account` | `path: ../packages/account` | `0.1.0` | AGPL-3.0-only | Three-layer account identity (`AccountKey` <-> `(region, channel, gameUserId)`), SQLite v3 migration, immutable Layer-2 snapshots, Layer-3 plan revisions & idempotent executions, and `VACUUM INTO` verified portability archives. | Internal domain package. |
+| `sheba_adapter_bond_js` | `path: ../adapters/bond_js` | `0.1.0` | AGPL-3.0-only (upstream `fgo-bond-planner`: AGPL-3.0) | Contract pins and formal-mode config/output sanitizer (`BondFormalConfigSanitizer`) for pinned `Gulzar2000/fgo-bond-planner@7be84bf`. Zero external runtime pub deps. | Internal adapter layer. |
 | `sheba_adapter_chaldea_data` | `path: ../adapters/chaldea_data` | `0.1.0` | AGPL-3.0-only | Adapter parsing pinned Chaldea `980ee5c` dataset manifests/shards and `dart:io` HTTP transport (zero live `AtlasApi` calls). | Internal adapter layer. |
 | `sheba_adapter_fgocapture` | `path: ../adapters/fgocapture` | `0.1.0` | AGPL-3.0-only (upstream CLI reference: MIT, external binary not bundled) | Isolated file-bridge adapter for user-configured standalone FGOCapture executable (`FgoCaptureOutputLocator`, `ProcessFgoCaptureRunner`, `FgoCaptureSyncCoordinator`). Zero external pub dependencies beyond `sheba_contracts`. | Internal adapter layer. |
 | `sheba_adapter_js_host` | `path: ../adapters/js_host` | `0.1.0` | AGPL-3.0-only (QuickJS C bridge DLL: MIT) | Embedded Windows x64 QuickJS FFI host (`hook/build.dart` Dart Native Assets bundling SHA-256-verified `quickjs_c_bridge.dll` from pinned `ElvynForge/flutter_js@94bb036a50ad79aa95b0a7fb67c1ddd560774f40` without Flutter plugin symlinks) + verified built-in JS assets (`sheba_optimizer.js`, `bond_engine.js`, `converter_engine.js`). | Low (encapsulated behind `JsHostPort` in `adapters/js_host/`). |
+| `sheba_bond` | `path: ../packages/bond` | `0.1.0` | AGPL-3.0-only | Pure-Dart shared-bond resolution, verified unlocked cap enforcement (`exceedCount`, Mash `5+exceed`), canonical `bond/<groupId>/<rank>` threshold rewards, formal-mode bond planning, and isolated read-only dreamfire advisories (depends only on `sheba_contracts`). | Internal domain package. |
 | `sheba_contracts` | `path: ../packages/contracts` | `0.1.0` | AGPL-3.0-only | Internal pure-Dart domain contract package (IDs, units, errors, request contexts, repository ports). | Internal contract layer. |
 | `sheba_game_data` | `path: ../packages/game_data` | `0.1.0` | AGPL-3.0-only | Versioned read-only game data catalog, atomic staging/pointer-swap updater, rollback/pin retention, event stats gate, and lazy image cache. | Internal domain package. |
 | `sheba_material` | `path: ../packages/material` | `0.1.0` | AGPL-3.0-only | Pure-Dart servant/class-score upgrade cost calculator, unified material demand lines (`development_prefill` + `manual`), and S02 snapshot inventory reconciliation (zero external runtime pub deps). | Internal domain package. |
@@ -70,6 +72,13 @@ verification status, rationale, and replacement cost.
 | `sheba_contracts` | `path: ../contracts` | `0.1.0` | AGPL-3.0-only | Shared IDs, `DataPresence<T>`, and structured `ShebaError` primitives (zero external runtime pub deps). | Internal contract layer. |
 | `sheba_game_data` | `path: ../game_data` | `0.1.0` | AGPL-3.0-only | Read-only indexed `DataCatalog` (`CatalogServant` upgrade tables & `CatalogClassBoard` squares). | Internal domain package. |
 | `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P2.02 upgrade-cost / demand / reconciliation unit test suite. | Dev-only. |
+
+## `packages/bond/` (`sheba_bond`) & `adapters/bond_js/` (`sheba_adapter_bond_js`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `sheba_contracts` | `path: ../contracts` / `../../packages/contracts` | `0.1.0` | AGPL-3.0-only | Shared IDs, `DataPresence<T>`, `ProjectedBondRewardEvent`, `RequestContext`, and `ShebaError` primitives (zero external runtime pub deps). | Internal contract layer. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P3.01 unlocked bond cap, reward threshold, sanitizer, and formal-mode parity test suites. | Dev-only. |
 
 ## Deliberately Omitted Dependencies (P0.02)
 

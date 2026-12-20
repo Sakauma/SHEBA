@@ -196,4 +196,50 @@ void main() {
       );
     });
   });
+
+  group('ProjectedBondRewardEvent', () {
+    test('enforces canonical bond/<groupId>/<rank> key, UTC, and non-negative payouts', () {
+      final ev = ProjectedBondRewardEvent(
+        rewardId: 'bond/702/6',
+        bondGroupId: DecimalId('702'),
+        svtId: DecimalId('702'),
+        targetRank: 6,
+        requiredPoints: 720,
+        remainingPoints: 8,
+        freeStone: 3,
+        servantCoins: 10,
+        isConfirmedUnlocked: true,
+        reliableUpperBoundUtc: DateTime.utc(2026, 6, 1),
+      );
+      expect(ev.hasAnyPayout, isTrue);
+
+      expect(
+        () => ProjectedBondRewardEvent(
+          rewardId: 'wrong/702/6',
+          bondGroupId: DecimalId('702'),
+          svtId: DecimalId('702'),
+          targetRank: 6,
+          requiredPoints: 720,
+          remainingPoints: 8,
+          freeStone: 3,
+          isConfirmedUnlocked: true,
+        ),
+        throwsFormatException,
+      );
+
+      expect(
+        () => ProjectedBondRewardEvent(
+          rewardId: 'bond/702/6',
+          bondGroupId: DecimalId('702'),
+          svtId: DecimalId('702'),
+          targetRank: 6,
+          requiredPoints: 720,
+          remainingPoints: 8,
+          freeStone: -1,
+          isConfirmedUnlocked: true,
+        ),
+        throwsFormatException,
+      );
+    });
+  });
 }

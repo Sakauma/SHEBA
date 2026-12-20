@@ -12,6 +12,7 @@ import '../design/sheba_components.dart';
 import '../design/sheba_formatters.dart';
 import '../design/sheba_split_pane.dart';
 import '../design/sheba_theme.dart';
+import '../features/bond/bond_overview_view.dart';
 import '../features/events/event_drops_view.dart';
 import '../features/material/material_development_view.dart';
 import '../features/roster/roster_dex_view.dart';
@@ -221,6 +222,13 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
         subtitle: '筛选参与活动、配置礼装加成与查看直接掉落统计',
         icon: Icons.event_available_outlined,
         onExecute: () => _controller.selectRoute(ShellRoute.events),
+      ),
+      ShebaCommandEntry(
+        id: 'route_bond',
+        title: '切换到羁绊',
+        subtitle: '核验已解锁羁绊上限、下一奖励门槛与独立梦火建议',
+        icon: Icons.favorite_border,
+        onExecute: () => _controller.selectRoute(ShellRoute.bond),
       ),
       ShebaCommandEntry(
         id: 'route_accounts',
@@ -568,6 +576,20 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
       );
     }
 
+    if (_controller.route == ShellRoute.bond) {
+      return FocusScope(
+        node: _mainScope,
+        autofocus: true,
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: BondOverviewView(
+            controller: _controller,
+            availableWidth: availableWidth,
+          ),
+        ),
+      );
+    }
+
     if (_controller.route == ShellRoute.accounts) {
       return FocusScope(
         node: _mainScope,
@@ -730,88 +752,101 @@ final class _NavigationRailContent extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          if (!compactIconsOnly)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
-              child: Text(
-                '工作区',
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-            ),
-          _RailNavItem(
-            key: const Key('nav_workspace'),
-            icon: Icons.space_dashboard_outlined,
-            label: '工作区',
-            selected: controller.route == ShellRoute.workspace,
-            compact: compactIconsOnly,
-            onPressed: () {
-              controller.selectRoute(ShellRoute.workspace);
-              onSelectComplete?.call();
-            },
-          ),
-          const SizedBox(height: 4),
-          _RailNavItem(
-            key: const Key('nav_roster'),
-            icon: Icons.menu_book_outlined,
-            label: '图鉴',
-            selected: controller.route == ShellRoute.roster,
-            compact: compactIconsOnly,
-            onPressed: () {
-              controller.selectRoute(ShellRoute.roster);
-              onSelectComplete?.call();
-            },
-          ),
-          const SizedBox(height: 4),
-          _RailNavItem(
-            key: const Key('nav_development'),
-            icon: Icons.upgrade_outlined,
-            label: '养成',
-            selected: controller.route == ShellRoute.development,
-            compact: compactIconsOnly,
-            onPressed: () {
-              controller.selectRoute(ShellRoute.development);
-              onSelectComplete?.call();
-            },
-          ),
-          const SizedBox(height: 4),
-          _RailNavItem(
-            key: const Key('nav_events'),
-            icon: Icons.event_available_outlined,
-            label: '活动',
-            selected: controller.route == ShellRoute.events,
-            compact: compactIconsOnly,
-            onPressed: () {
-              controller.selectRoute(ShellRoute.events);
-              onSelectComplete?.call();
-            },
-          ),
-          const SizedBox(height: 4),
-          _RailNavItem(
-            key: const Key('nav_accounts'),
-            icon: Icons.badge_outlined,
-            label: '账号档案',
-            selected: controller.route == ShellRoute.accounts,
-            compact: compactIconsOnly,
-            onPressed: () {
-              controller.selectRoute(ShellRoute.accounts);
-              onSelectComplete?.call();
-            },
-          ),
-          if (showInlineEvents &&
-              !compactIconsOnly &&
-              activeDraft != null &&
-              activeDraft.events.isNotEmpty) ...[
-            Divider(height: 24, color: colors.edge),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-              child: Text(
-                '参与活动',
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                children: [
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                if (!compactIconsOnly)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+                    child: Text(
+                      '工作区',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
+                _RailNavItem(
+                  key: const Key('nav_workspace'),
+                  icon: Icons.space_dashboard_outlined,
+                  label: '工作区',
+                  selected: controller.route == ShellRoute.workspace,
+                  compact: compactIconsOnly,
+                  onPressed: () {
+                    controller.selectRoute(ShellRoute.workspace);
+                    onSelectComplete?.call();
+                  },
+                ),
+                const SizedBox(height: 4),
+                _RailNavItem(
+                  key: const Key('nav_roster'),
+                  icon: Icons.menu_book_outlined,
+                  label: '图鉴',
+                  selected: controller.route == ShellRoute.roster,
+                  compact: compactIconsOnly,
+                  onPressed: () {
+                    controller.selectRoute(ShellRoute.roster);
+                    onSelectComplete?.call();
+                  },
+                ),
+                const SizedBox(height: 4),
+                _RailNavItem(
+                  key: const Key('nav_development'),
+                  icon: Icons.upgrade_outlined,
+                  label: '养成',
+                  selected: controller.route == ShellRoute.development,
+                  compact: compactIconsOnly,
+                  onPressed: () {
+                    controller.selectRoute(ShellRoute.development);
+                    onSelectComplete?.call();
+                  },
+                ),
+                const SizedBox(height: 4),
+                _RailNavItem(
+                  key: const Key('nav_events'),
+                  icon: Icons.event_available_outlined,
+                  label: '活动',
+                  selected: controller.route == ShellRoute.events,
+                  compact: compactIconsOnly,
+                  onPressed: () {
+                    controller.selectRoute(ShellRoute.events);
+                    onSelectComplete?.call();
+                  },
+                ),
+                const SizedBox(height: 4),
+                _RailNavItem(
+                  key: const Key('nav_bond'),
+                  icon: Icons.favorite_border,
+                  label: '羁绊',
+                  selected: controller.route == ShellRoute.bond,
+                  compact: compactIconsOnly,
+                  onPressed: () {
+                    controller.selectRoute(ShellRoute.bond);
+                    onSelectComplete?.call();
+                  },
+                ),
+                const SizedBox(height: 4),
+                _RailNavItem(
+                  key: const Key('nav_accounts'),
+                  icon: Icons.badge_outlined,
+                  label: '账号档案',
+                  selected: controller.route == ShellRoute.accounts,
+                  compact: compactIconsOnly,
+                  onPressed: () {
+                    controller.selectRoute(ShellRoute.accounts);
+                    onSelectComplete?.call();
+                  },
+                ),
+                if (showInlineEvents &&
+                    !compactIconsOnly &&
+                    activeDraft != null &&
+                    activeDraft.events.isNotEmpty) ...[
+                  Divider(height: 24, color: colors.edge),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                    child: Text(
+                      '参与活动',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
                   for (var i = 0; i < activeDraft.events.length; i++)
                     _RailEventCheckbox(
                       event: activeDraft.events[i],
@@ -835,10 +870,9 @@ final class _NavigationRailContent extends StatelessWidget {
                           : null,
                     ),
                 ],
-              ),
+              ],
             ),
-          ] else
-            const Spacer(),
+          ),
           Divider(height: 20, color: colors.edge),
           _RailNavItem(
             key: const Key('theme_toggle_button'),

@@ -68,6 +68,13 @@ final class JsBondClient {
 
   /// Runs bond planning with formal-mode validation (forbidding unconfirmed
   /// dreamfire unlocks when [enforceFormalNoDreamfire] is true).
+  ///
+  /// Note: In upstream `engine.js`, `result['lanterns']` counts servants who
+  /// ALREADY hold a verified unlocked cap `maxRank > 10` (`exceedCount >= 1`,
+  /// `points < unlocked`) in the real snapshot, whereas `result['feeds']`
+  /// contains newly fed speculative dreamfires. Therefore formal mode permits
+  /// already-unlocked Lv11+ servants (`lanterns >= 0`) and rejects ONLY
+  /// non-empty `feeds`.
   Future<Map<String, Object?>> planRaw({
     required Map<String, Object?> catalog,
     required Map<String, Object?> account,
@@ -76,20 +83,7 @@ final class JsBondClient {
     Duration? timeout,
   }) async {
     if (enforceFormalNoDreamfire) {
-      final int autoLanterns = (config['autoLanterns'] as num?)?.toInt() ?? 0;
-      final List<Object?> manualLanterns =
-          (config['manualLanterns'] as List<Object?>?) ?? const <Object?>[];
-      final bool allowFixed15 = _hasAllowFixed15(config);
-      if (autoLanterns != 0 || manualLanterns.isNotEmpty || allowFixed15) {
-        throw const ShebaError(
-          kind: ShebaFailureKind.inputConflict,
-          summary:
-              'Formal bond planning forbids speculative dreamfire unlocks.',
-          nextAction:
-              'Disable autoLanterns, manualLanterns, and allowFixed15 in formal mode.',
-          causeCode: 'bond.formal_dreamfire_forbidden',
-        );
-      }
+      BondFormalConfigSanitizer.assertFormalConfig(config);
     }
 
     final Map<String, Object?> result = await _host.callJSON(
@@ -103,16 +97,7 @@ final class JsBondClient {
     );
 
     if (enforceFormalNoDreamfire) {
-      final List<Object?> feeds =
-          (result['feeds'] as List<Object?>?) ?? const <Object?>[];
-      final int lanterns = (result['lanterns'] as num?)?.toInt() ?? 0;
-      if (feeds.isNotEmpty || lanterns != 0) {
-        throw const ShebaError(
-          kind: ShebaFailureKind.inputConflict,
-          summary: 'Bond engine emitted unconfirmed dreamfire feeds.',
-          causeCode: 'bond.unconfirmed_unlock',
-        );
-      }
+      BondFormalConfigSanitizer.assertFormalResultNoFeeds(result);
     }
     return result;
   }
@@ -138,20 +123,6 @@ final class JsBondClient {
           .map((Object? e) => '$e')
           .toList(growable: false),
     );
-  }
-
-  static bool _hasAllowFixed15(Map<String, Object?> config) {
-    final Object? formations = config['formations'];
-    if (formations is! List<Object?>) return false;
-    for (final Object? team in formations) {
-      if (team is! List<Object?>) continue;
-      for (final Object? slot in team) {
-        if (slot is Map<Object?, Object?> && slot['allowFixed15'] == true) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   Future<void> dispose() => _host.dispose();

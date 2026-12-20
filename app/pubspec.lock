@@ -272,7 +272,7 @@ packages:
     source: path
     version: "0.1.0"
   sheba_adapter_bond_js:
-    dependency: transitive
+    dependency: "direct main"
     description:
       path: "../adapters/bond_js"
       relative: true
@@ -303,6 +303,13 @@ packages:
     dependency: "direct main"
     description:
       path: "../adapters/js_host"
+      relative: true
+    source: path
+    version: "0.1.0"
+  sheba_bond:
+    dependency: "direct main"
+    description:
+      path: "../packages/bond"
       relative: true
     source: path
     version: "0.1.0"

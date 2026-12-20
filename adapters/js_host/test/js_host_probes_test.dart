@@ -221,6 +221,10 @@ void main() {
         autoLanternCfg['autoLanterns'] = 1;
         final Map<String, Object?> manualLanternCfg = _deepClone(config);
         manualLanternCfg['manualLanterns'] = <int>[702];
+        final Map<String, Object?> lanternsModeCfg = _deepClone(config);
+        lanternsModeCfg['mode'] = 'lanterns';
+        final Map<String, Object?> catchUpCfg = _deepClone(config);
+        catchUpCfg['lanternCatchUpIds'] = <int>[702];
         final Map<String, Object?> allowFixed15Cfg = _deepClone(config);
         allowFixed15Cfg['formations'] = <Object?>[
           <Object?>[
@@ -228,10 +232,18 @@ void main() {
             <String, Object?>{'allowFixed15': false},
           ],
         ];
+        final Map<String, Object?> legacySlotsFixed15Cfg = _deepClone(config);
+        legacySlotsFixed15Cfg.remove('formations');
+        legacySlotsFixed15Cfg['slots'] = <Object?>[
+          <String, Object?>{'servant': 701, 'allowFixed15': true},
+        ];
         for (final Map<String, Object?> forbiddenCfg in <Map<String, Object?>>[
           autoLanternCfg,
           manualLanternCfg,
+          lanternsModeCfg,
+          catchUpCfg,
           allowFixed15Cfg,
+          legacySlotsFixed15Cfg,
         ]) {
           await expectLater(
             () => client.planRaw(
@@ -256,6 +268,54 @@ void main() {
             ),
           );
         }
+
+        // P3.01 regression: already-unlocked Lv11 servant (`maxRank: 11`,
+        // `result['lanterns'] == 1`, `result['feeds'] == []`) MUST succeed in
+        // formal mode and match Node field-for-field (+30 SQ on Lv11 crossing)!
+        final Map<String, Object?> alreadyUnlockedAccount = <String, Object?>{
+          'servants': <Object?>[
+            <String, Object?>{
+              'id': 701,
+              'points': 737,
+              'rank': 6,
+              'maxRank': 10,
+              'ascension': 4,
+              'grand': false,
+            },
+            <String, Object?>{
+              'id': 702,
+              'points': 1315,
+              'rank': 10,
+              'maxRank': 11,
+              'ascension': 4,
+              'grand': false,
+            },
+          ],
+          'inventory': const <Object?>[],
+        };
+        final Map<String, Object?> unlockedCfg = _deepClone(config);
+        unlockedCfg['level'] = 15;
+        final Map<String, Object?> unlockedNodeOut = await _runNodeReference(
+          'bond',
+          <String, Object?>{
+            'catalog': catalog,
+            'account': alreadyUnlockedAccount,
+            'config': unlockedCfg,
+          },
+        );
+        final Map<String, Object?> unlockedQjsOut = await client.planRaw(
+          catalog: catalog,
+          account: alreadyUnlockedAccount,
+          config: unlockedCfg,
+          enforceFormalNoDreamfire: true,
+        );
+        expect(unlockedQjsOut, equals(unlockedNodeOut));
+        expect(unlockedQjsOut['lanterns'], equals(1));
+        expect(unlockedQjsOut['quartz'], equals(30));
+        expect(
+          (unlockedQjsOut['feeds'] as List<Object?>?) ?? const <Object?>[],
+          isEmpty,
+        );
       },
     );
 
