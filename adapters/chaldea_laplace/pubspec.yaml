@@ -17,6 +17,8 @@ dependencies:
   material_ui: ^1.14.0
   meta: '>=1.17.0 <2.0.0'
   path: ^1.9.1
+  sheba_battle:
+    path: ../../packages/battle
   sheba_contracts:
     path: ../../packages/contracts
   tuple: ^2.0.1

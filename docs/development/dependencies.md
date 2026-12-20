@@ -106,6 +106,13 @@ verification status, rationale, and replacement cost.
 | `sheba_contracts` / `sheba_optimizer` | `path: ../../packages/...` | `0.1.0` | AGPL-3.0-only | Implements `SolverWorkerPort` (`QuickJsSolverWorker`) for `solve` and `curve` with strict schema pre-validation and structured `ShebaError` mapping (0 new external pub deps). | Internal adapter layer. |
 | `flutter_lints` / `flutter_test` *(dev)* | `^6.0.0` / SDK | `6.0.0` / SDK | BSD-3-Clause | Flutter linting and Windows x64 QuickJS vs Node CJS parity tests. | Dev-only. |
 
+## `packages/battle/` (`sheba_battle`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `sheba_contracts` / `sheba_game_data` | `path: ../contracts` / `../game_data` | `0.1.0` | AGPL-3.0-only | Pure-Dart immutable `BattleScenario`, `BattleEnginePort`, `BattleTraceStep`, and single-queue `BattleSessionCoordinator` (zero Flutter, zero Chaldea upstream imports, 0 new external pub deps). | Internal domain package. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P5.01 session immutability, offline boundary, and FIFO concurrency tests. | Dev-only. |
+
 ## Deliberately Omitted Dependencies (P0.02)
 
 - **No third-party state management / DI / router packages**: uses Flutter SDK `ChangeNotifier`/`ValueNotifier` + `ListenableBuilder`, explicit constructor DI via `AppDependencies`, and single state-driven shell routing.
