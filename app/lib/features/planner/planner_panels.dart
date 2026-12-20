@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'package:material_ui/material_ui.dart';
+import 'package:sheba_optimizer/sheba_optimizer.dart';
 
 import '../../design/sheba_components.dart';
 import '../../design/sheba_formatters.dart';
@@ -615,6 +616,133 @@ final class PlannerComparisonPanel extends StatelessWidget {
         DataCell(Text(left, style: ShebaTypography.numeric(colors))),
         DataCell(Text(right, style: ShebaTypography.numeric(colors))),
       ],
+    );
+  }
+}
+
+/// Execution progress logging, snapshot replanning, template invalidation, and
+/// read-only script attachment indicator (`docs/handoff/02-OPTIMIZER.md` § P4.07).
+final class PlannerExecutionReplanPanel extends StatelessWidget {
+  const PlannerExecutionReplanPanel({
+    super.key,
+    required this.isComputing,
+    required this.planRevision,
+    required this.completedRuns,
+    required this.canRevert,
+    required this.lastReplan,
+    required this.invalidationNotice,
+    required this.scriptAttachments,
+    required this.onRecordProgress,
+    required this.onRevertProgress,
+    required this.onReplanSnapshot,
+  });
+
+  final bool isComputing;
+  final int planRevision;
+  final int completedRuns;
+  final bool canRevert;
+  final ReplanCompilationResult? lastReplan;
+  final TemplateInvalidationNotice? invalidationNotice;
+  final List<PlanScriptAttachment> scriptAttachments;
+  final VoidCallback onRecordProgress;
+  final VoidCallback onRevertProgress;
+  final VoidCallback onReplanSnapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    return ShebaSurfacePanel(
+      key: const Key('planner_execution_replan_panel'),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '执行进度与快照重排',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  _MetricPill(
+                    label: '修订',
+                    value: 'v$planRevision',
+                    colors: colors,
+                  ),
+                  _MetricPill(
+                    label: '已完成',
+                    value: '$completedRuns 场',
+                    colors: colors,
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    key: const Key('planner_record_progress_button'),
+                    onPressed: isComputing ? null : onRecordProgress,
+                    child: const Text('记录执行进度'),
+                  ),
+                  OutlinedButton(
+                    key: const Key('planner_revert_progress_button'),
+                    onPressed:
+                        (!isComputing && canRevert) ? onRevertProgress : null,
+                    child: const Text('撤销进度'),
+                  ),
+                  FilledButton.tonal(
+                    key: const Key('planner_replan_snapshot_button'),
+                    onPressed: isComputing ? null : onReplanSnapshot,
+                    child: const Text('按最新快照重排'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (lastReplan != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '重排修订 v${lastReplan!.planRevision}'
+              '${lastReplan!.snapshotId == null ? '' : ' · 快照 ${lastReplan!.snapshotId}'}'
+              '${lastReplan!.remainingByTargetId.isEmpty ? '' : ' · 剩余需求 ${lastReplan!.remainingByTargetId.entries.map((e) => '${e.key} ${e.value}').join('，')}'}',
+              key: const Key('planner_replan_summary_text'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          if (invalidationNotice != null &&
+              invalidationNotice!.requiresBattleReverification) ...[
+            const SizedBox(height: 6),
+            Text(
+              '前排模板已变更（${invalidationNotice!.changedTeamIds.join('，')}），需复核关联时间线：${invalidationNotice!.invalidatedTimelineIds.join('，')}',
+              key: const Key('planner_template_invalidation_text'),
+              style: TextStyle(fontSize: 12, color: colors.warning),
+            ),
+          ],
+          if (scriptAttachments.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final att in scriptAttachments)
+                  Text(
+                    '只读导出附件：${att.fileName}（模板 v${att.boundTemplateRevision}）',
+                    style: TextStyle(fontSize: 12, color: colors.dim),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

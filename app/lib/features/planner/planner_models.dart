@@ -23,6 +23,11 @@ final class PlannerProblemContext {
     Map<String, DateTime> windowDateUtcById = const <String, DateTime>{},
     List<ByproductProjection> byproducts = const <ByproductProjection>[],
     Map<String, String> choiceIdBySignature = const <String, String>{},
+    List<ReplanMaterialBaseline> materialBaselines =
+        const <ReplanMaterialBaseline>[],
+    List<RunLockSpec> userLocks = const <RunLockSpec>[],
+    List<PlanScriptAttachment> scriptAttachments =
+        const <PlanScriptAttachment>[],
   })  : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
         itemNames = Map<String, String>.unmodifiable(itemNames),
         eventNames = Map<String, String>.unmodifiable(eventNames),
@@ -33,7 +38,12 @@ final class PlannerProblemContext {
             Map<String, DateTime>.unmodifiable(windowDateUtcById),
         byproducts = List<ByproductProjection>.unmodifiable(byproducts),
         choiceIdBySignature =
-            Map<String, String>.unmodifiable(choiceIdBySignature);
+            Map<String, String>.unmodifiable(choiceIdBySignature),
+        materialBaselines =
+            List<ReplanMaterialBaseline>.unmodifiable(materialBaselines),
+        userLocks = List<RunLockSpec>.unmodifiable(userLocks),
+        scriptAttachments =
+            List<PlanScriptAttachment>.unmodifiable(scriptAttachments);
 
   final SolverRequest request;
 
@@ -54,6 +64,38 @@ final class PlannerProblemContext {
   final Map<String, DateTime> windowDateUtcById;
   final List<ByproductProjection> byproducts;
   final Map<String, String> choiceIdBySignature;
+  final List<ReplanMaterialBaseline> materialBaselines;
+  final List<RunLockSpec> userLocks;
+  final List<PlanScriptAttachment> scriptAttachments;
+
+  PlannerProblemContext copyWith({
+    SolverRequest? request,
+    int? planRevision,
+    List<RunLockSpec>? userLocks,
+    List<PlanScriptAttachment>? scriptAttachments,
+  }) {
+    return PlannerProblemContext(
+      request: request ?? this.request,
+      appleUnitAp: appleUnitAp,
+      beam: beam,
+      maxNodes: maxNodes,
+      dataVersion: dataVersion,
+      ruleVersion: ruleVersion,
+      planRevision: planRevision ?? this.planRevision,
+      itemScaleById: itemScaleById,
+      itemNames: itemNames,
+      eventNames: eventNames,
+      questNames: questNames,
+      teamNames: teamNames,
+      personNames: personNames,
+      windowDateUtcById: windowDateUtcById,
+      byproducts: byproducts,
+      choiceIdBySignature: choiceIdBySignature,
+      materialBaselines: materialBaselines,
+      userLocks: userLocks ?? this.userLocks,
+      scriptAttachments: scriptAttachments ?? this.scriptAttachments,
+    );
+  }
 
   int scaleForItem(String itemId) {
     final s = itemScaleById[itemId];

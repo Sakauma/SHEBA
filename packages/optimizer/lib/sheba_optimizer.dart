@@ -7,6 +7,7 @@ export 'src/constraints.dart';
 export 'src/independent_verifier.dart';
 export 'src/input_builder.dart';
 export 'src/models.dart';
+export 'src/replan.dart';
 export 'src/replay_verifier.dart';
 export 'src/reward_compiler.dart';
 export 'src/validator.dart';

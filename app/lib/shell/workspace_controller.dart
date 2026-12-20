@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -12,6 +13,7 @@ import 'package:sheba_bond/sheba_bond.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 import 'package:sheba_material/sheba_material.dart';
+import 'package:sheba_optimizer/sheba_optimizer.dart';
 import 'package:sheba_quartz/sheba_quartz.dart';
 
 import '../design/sheba_theme.dart';
@@ -237,11 +239,325 @@ final class WorkspaceController extends ChangeNotifier {
   PlannerComparisonSnapshot? _comparisonSnapshot;
   bool _isLoadingComparison = false;
 
+  final ExecutionProgressLedger _executionLedger = ExecutionProgressLedger();
+  final Map<AccountKey, ReplanCompilationResult> _lastReplanByAccount = {};
+  final Map<AccountKey, TemplateInvalidationNotice> _lastInvalidationByAccount =
+      {};
+  int _execEventSerial = 0;
+
   bool get comparisonVisible => _comparisonVisible;
   PlannerPreferenceMode? get comparisonMode => _comparisonMode;
   WorkspaceTabKey? get comparisonTabKey => _comparisonTabKey;
   PlannerComparisonSnapshot? get comparisonSnapshot => _comparisonSnapshot;
   bool get isLoadingComparison => _isLoadingComparison;
+
+  ReplanCompilationResult? get lastReplanCompilation =>
+      _activeAccountKey == null ? null : _lastReplanByAccount[_activeAccountKey];
+
+  TemplateInvalidationNotice? get lastTemplateInvalidation =>
+      _activeAccountKey == null
+          ? null
+          : _lastInvalidationByAccount[_activeAccountKey];
+
+  int get activePlanCompletedRuns {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null) {
+      return 0;
+    }
+    final planId = tab.key.instanceUuid;
+    final store = _accountStore;
+    if (store != null) {
+      return math.max<int>(
+        0,
+        store.sumExecutedRuns(accountKey: key, planId: planId),
+      );
+    }
+    return _executionLedger.netCompletedRuns(accountKey: key, planId: planId);
+  }
+
+  bool get canRevertActivePlanProgress => activePlanCompletedRuns > 0;
+
+  List<PlanScriptAttachment> get activeScriptAttachments {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return const <PlanScriptAttachment>[];
+    }
+    return _plannerProblems[key]?.scriptAttachments ??
+        const <PlanScriptAttachment>[];
+  }
+
+  /// Records an idempotent execution progress event into Layer-3
+  /// `plan_executions` (never mutating Layer-2 snapshots) and triggers replan.
+  Future<bool> recordActivePlanProgress({
+    String stepId = 'step_0',
+    int runsDelta = 1,
+    String? eventId,
+  }) async {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null || runsDelta <= 0) {
+      return false;
+    }
+    final planId = tab.key.instanceUuid;
+    final resolvedEventId = eventId ?? 'exec_${++_execEventSerial}';
+    final nowUtc = DateTime.now().toUtc();
+
+    var inserted = false;
+    final store = _accountStore;
+    if (store != null) {
+      inserted = store.recordExecution(
+        event: PlanExecutionEventRecord(
+          accountKey: key,
+          planId: planId,
+          stepId: stepId,
+          eventId: resolvedEventId,
+          runsDelta: runsDelta,
+          recordedAtUtc: nowUtc,
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: ++_requestSeq,
+          planId: planId,
+        ),
+      );
+    }
+    final memInserted = _executionLedger.record(
+      ExecutionProgressEvent(
+        accountKey: key,
+        planId: planId,
+        stepId: stepId,
+        eventId: resolvedEventId,
+        runsDelta: runsDelta,
+        recordedAtUtc: nowUtc,
+      ),
+    );
+    if (!inserted && !memInserted) {
+      return false;
+    }
+    await replanActiveTabFromLatestSnapshot();
+    return true;
+  }
+
+  /// Reverts the most recent non-reverted execution event on the active plan
+  /// via a compensating negative-delta event and replans.
+  Future<bool> revertLastActivePlanProgress({String? stepId}) async {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null) {
+      return false;
+    }
+    final planId = tab.key.instanceUuid;
+    final nowUtc = DateTime.now().toUtc();
+    final store = _accountStore;
+
+    String? targetStepId;
+    String? targetEventId;
+    int? targetDelta;
+
+    if (store != null) {
+      final events = store.listExecutions(accountKey: key, planId: planId);
+      final revertedIds = <String>{
+        for (final e in events)
+          if (e.revertedEventId != null) e.revertedEventId!,
+      };
+      for (var i = events.length - 1; i >= 0; i--) {
+        final e = events[i];
+        if (e.runsDelta > 0 &&
+            !revertedIds.contains(e.eventId) &&
+            (stepId == null || e.stepId == stepId)) {
+          targetStepId = e.stepId;
+          targetEventId = e.eventId;
+          targetDelta = e.runsDelta;
+          break;
+        }
+      }
+      if (targetEventId == null || targetStepId == null || targetDelta == null) {
+        return false;
+      }
+      final revId = 'revert_${targetEventId}_${++_execEventSerial}';
+      store.recordExecution(
+        event: PlanExecutionEventRecord(
+          accountKey: key,
+          planId: planId,
+          stepId: targetStepId,
+          eventId: revId,
+          runsDelta: -targetDelta,
+          recordedAtUtc: nowUtc,
+          revertedEventId: targetEventId,
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: ++_requestSeq,
+          planId: planId,
+        ),
+      );
+      _executionLedger.revert(
+        accountKey: key,
+        planId: planId,
+        stepId: targetStepId,
+        originalEventId: targetEventId,
+        revertEventId: revId,
+        recordedAtUtc: nowUtc,
+      );
+    } else {
+      final events =
+          _executionLedger.listForPlan(accountKey: key, planId: planId);
+      final revertedIds = <String>{
+        for (final e in events)
+          if (e.revertedEventId != null) e.revertedEventId!,
+      };
+      for (var i = events.length - 1; i >= 0; i--) {
+        final e = events[i];
+        if (e.runsDelta > 0 &&
+            !revertedIds.contains(e.eventId) &&
+            (stepId == null || e.stepId == stepId)) {
+          targetStepId = e.stepId;
+          targetEventId = e.eventId;
+          break;
+        }
+      }
+      if (targetEventId == null || targetStepId == null) {
+        return false;
+      }
+      final ok = _executionLedger.revert(
+        accountKey: key,
+        planId: planId,
+        stepId: targetStepId,
+        originalEventId: targetEventId,
+        revertEventId: 'revert_${targetEventId}_${++_execEventSerial}',
+        recordedAtUtc: nowUtc,
+      );
+      if (!ok) {
+        return false;
+      }
+    }
+
+    await replanActiveTabFromLatestSnapshot();
+    return true;
+  }
+
+  /// Replans the active tab against the latest Layer-2 snapshot and Layer-3
+  /// execution progress without mutating snapshots, user `requested` targets,
+  /// or user hard locks, persisting the new Layer-3 revision.
+  Future<ReplanCompilationResult?> replanActiveTabFromLatestSnapshot({
+    Map<String, int>? snapshotStockOverride,
+    Map<String, int>? snapshotApplesOverride,
+    Set<String> claimedRewardIds = const <String>{},
+    String? snapshotIdOverride,
+  }) async {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null) {
+      return null;
+    }
+    final problem = _plannerProblems[key];
+    if (problem == null) {
+      return null;
+    }
+    final planId = tab.key.instanceUuid;
+    final nextRevision = problem.planRevision + 1;
+    final latestSnapId =
+        snapshotIdOverride ?? _activeAccountSnapshot?.snapshotId;
+
+    // Derive latest stock map from active Layer-2 snapshot if no override given.
+    final stockMap = <String, int>{};
+    if (snapshotStockOverride != null) {
+      stockMap.addAll(snapshotStockOverride);
+    } else if (_activeAccountSnapshot != null) {
+      for (final entry in _activeAccountSnapshot!.inventory) {
+        final val = entry.quantity.valueOrNull;
+        if (val != null) {
+          stockMap[entry.itemId.value] = val;
+        }
+      }
+    }
+
+    final completedRuns = activePlanCompletedRuns;
+    final completedByLock = <String, int>{
+      for (final lock in problem.userLocks) lock.lockId: completedRuns,
+    };
+
+    final compiled = ExecutionReplanEngine.replan(
+      accountKey: key,
+      planId: planId,
+      newPlanRevision: nextRevision,
+      baseRequest: problem.request,
+      latestSnapshotId: latestSnapId,
+      materialBaselines: problem.materialBaselines,
+      latestSnapshotStockByTargetId: stockMap,
+      latestSnapshotApplesById: snapshotApplesOverride ?? const <String, int>{},
+      claimedCanonicalRewardIds: claimedRewardIds,
+      userLocks: problem.userLocks,
+      completedRunsByLockId: completedByLock,
+    );
+
+    _lastReplanByAccount[key] = compiled;
+    final updatedProblem = problem.copyWith(
+      request: compiled.replannedRequest,
+      planRevision: nextRevision,
+    );
+    _plannerProblems[key] = updatedProblem;
+
+    // Persist Layer-3 revision metadata in SQLite when AccountStore is present.
+    final store = _accountStore;
+    if (store != null) {
+      store.savePlanRevision(
+        revision: AccountPlanRevisionRecord(
+          accountKey: key,
+          planId: planId,
+          revision: nextRevision,
+          ruleVersion: problem.ruleVersion,
+          dataVersion: problem.dataVersion,
+          baseSnapshotId: latestSnapId,
+          inputsJson: jsonEncode(<String, Object?>{
+            'requestedByTargetId': compiled.requestedByTargetId,
+            'remainingByTargetId': compiled.remainingByTargetId,
+            'completedRuns': completedRuns,
+          }),
+          locksJson: jsonEncode(<Object?>[
+            for (final l in problem.userLocks)
+              <String, Object?>{
+                'lockId': l.lockId,
+                'min': l.minTotalRuns,
+                'max': l.maxTotalRuns,
+              },
+          ]),
+          createdAtUtc: DateTime.now().toUtc(),
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: ++_requestSeq,
+          snapshotId: latestSnapId,
+          planId: planId,
+        ),
+      );
+    }
+
+    await _evaluateTab(tab.key);
+    return compiled;
+  }
+
+  /// Evaluates whether a frontline template edit invalidated dependent battle
+  /// timelines for the active account.
+  TemplateInvalidationNotice? checkActiveTemplateInvalidation({
+    required Map<String, int> previousFrontlineRevisionsByTeamId,
+    required Map<String, int> nextFrontlineRevisionsByTeamId,
+    required Map<String, String> timelineTeamIdByTimelineId,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return null;
+    }
+    final notice = ExecutionReplanEngine.detectTemplateInvalidation(
+      previousFrontlineRevisionsByTeamId: previousFrontlineRevisionsByTeamId,
+      nextFrontlineRevisionsByTeamId: nextFrontlineRevisionsByTeamId,
+      timelineTeamIdByTimelineId: timelineTeamIdByTimelineId,
+    );
+    _lastInvalidationByAccount[key] = notice;
+    notifyListeners();
+    return notice;
+  }
 
   OptimizerWorkspaceEvaluator? get optimizerEvaluator =>
       _evaluator is OptimizerWorkspaceEvaluator ? _evaluator : null;

@@ -3472,6 +3472,28 @@ final class _PrimaryPlanColumn extends StatelessWidget {
           ),
           const SizedBox(height: 12),
         ],
+        if (controller.activeAccountKey != null &&
+            controller.plannerProblemForAccount(controller.activeAccountKey!) !=
+                null) ...[
+          PlannerExecutionReplanPanel(
+            isComputing: isComputing,
+            planRevision: controller
+                .plannerProblemForAccount(controller.activeAccountKey!)!
+                .planRevision,
+            completedRuns: controller.activePlanCompletedRuns,
+            canRevert: controller.canRevertActivePlanProgress,
+            lastReplan: controller.lastReplanCompilation,
+            invalidationNotice: controller.lastTemplateInvalidation,
+            scriptAttachments: controller.activeScriptAttachments,
+            onRecordProgress: () =>
+                unawaited(controller.recordActivePlanProgress()),
+            onRevertProgress: () =>
+                unawaited(controller.revertLastActivePlanProgress()),
+            onReplanSnapshot: () =>
+                unawaited(controller.replanActiveTabFromLatestSnapshot()),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (payload?.switchDelta != null) ...[
           PlannerSwitchDeltaCard(delta: payload!.switchDelta!),
           const SizedBox(height: 12),
