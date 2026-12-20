@@ -1,0 +1,29 @@
+name: sheba_adapter_solver_js
+description: Embedded QuickJS background solver worker adapter implementing SolverWorkerPort over sheba_adapter_js_host.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  sheba_adapter_js_host:
+    path: ../js_host
+  sheba_contracts:
+    path: ../../packages/contracts
+  sheba_optimizer:
+    path: ../../packages/optimizer
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+  sheba_bond:
+    path: ../../packages/bond
+  sheba_game_data:
+    path: ../../packages/game_data
+  sheba_material:
+    path: ../../packages/material

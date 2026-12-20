@@ -93,8 +93,16 @@ verification status, rationale, and replacement cost.
 | Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
 |---|---|---|---|---|---|
 | `crypto` | `^3.0.6` | `3.0.8` | BSD-3-Clause | Deterministic SHA-256 `inputHash` computation over canonical schema-v1 solver JSON. | Low. |
-| `sheba_contracts` / `sheba_game_data` / `sheba_material` / `sheba_bond` | `path: ../...` | `0.1.0` | AGPL-3.0-only | Compiles verified P1–P3 domain inputs into canonical schema-v1 `sheba.js` requests with strict schema pre-validation, per-item `FixedScaleTable`, off-solver byproducts, and bidirectional lookup (zero `sheba_account`, zero Flutter). | Internal domain packages. |
-| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P4.01 compiler/validator test suite (coexists alongside `src/sheba.js` and `test/*.test.cjs`). | Dev-only. |
+| `sheba_contracts` / `sheba_game_data` / `sheba_material` / `sheba_bond` | `path: ../...` | `0.1.0` | AGPL-3.0-only | Compiles verified P1–P3 domain inputs into canonical schema-v1 `sheba.js` requests with strict schema pre-validation, per-item `FixedScaleTable`, off-solver byproducts, bidirectional lookup, and `SolverJobCoordinator` 7-tuple request isolation (zero `sheba_account`, zero Flutter). | Internal domain packages. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P4.01/P4.02 compiler, validator, and coordinator test suites (coexists alongside `src/sheba.js` and `test/*.test.cjs`). | Dev-only. |
+
+## `adapters/solver_js/` (`sheba_adapter_solver_js`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `sheba_adapter_js_host` | `path: ../js_host` | `0.1.0` | AGPL-3.0-only (QuickJS DLL: MIT) | Executes SHA-256-pinned `sheba_optimizer.js` inside a dedicated background `QuickJsHost` worker Isolate via safe `callJSON` (zero `eval`), with clean Isolate recycle on cancel/timeout. | Internal adapter layer. |
+| `sheba_contracts` / `sheba_optimizer` | `path: ../../packages/...` | `0.1.0` | AGPL-3.0-only | Implements `SolverWorkerPort` (`QuickJsSolverWorker`) for `solve` and `curve` with strict schema pre-validation and structured `ShebaError` mapping (0 new external pub deps). | Internal adapter layer. |
+| `flutter_lints` / `flutter_test` *(dev)* | `^6.0.0` / SDK | `6.0.0` / SDK | BSD-3-Clause | Flutter linting and Windows x64 QuickJS vs Node CJS parity tests. | Dev-only. |
 
 ## Deliberately Omitted Dependencies (P0.02)
 
