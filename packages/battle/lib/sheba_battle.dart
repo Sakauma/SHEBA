@@ -7,6 +7,9 @@
 /// Chaldea upstream imports).
 library;
 
+export 'src/minimum_damage.dart';
 export 'src/ports.dart';
+export 'src/replay.dart';
 export 'src/scenario.dart';
 export 'src/session.dart';
+export 'src/trace.dart';
