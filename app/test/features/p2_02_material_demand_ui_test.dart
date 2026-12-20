@@ -411,7 +411,6 @@ void main() {
         ]) {
           expect(find.textContaining(forbidden), findsNothing);
         }
-        expect(find.text('战斗'), findsNothing);
 
         // Switch to JP account -> isolated JP demand only.
         deps.workspaceController.selectAccount(jpProfile.accountKey);

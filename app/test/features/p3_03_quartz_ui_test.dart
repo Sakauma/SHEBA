@@ -220,8 +220,8 @@ void main() {
         await tester.pumpWidget(ShebaApp(dependencies: deps));
         await tester.pumpAndSettle();
 
-        // Navigate to 召唤 (`nav_summon`); verify 战斗 remains absent until P5!
-        expect(find.text('战斗'), findsNothing);
+        // Navigate to 召唤 (`nav_summon`); 战斗 is now wired in P5.03.
+        expect(find.byKey(const Key('nav_battle')), findsOneWidget);
         await tester.tap(find.byKey(const Key('nav_summon')));
         await tester.pumpAndSettle();
 

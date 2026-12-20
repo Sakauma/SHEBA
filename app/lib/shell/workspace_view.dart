@@ -12,6 +12,7 @@ import '../design/sheba_components.dart';
 import '../design/sheba_formatters.dart';
 import '../design/sheba_split_pane.dart';
 import '../design/sheba_theme.dart';
+import '../features/battle/battle_editor_view.dart';
 import '../features/bond/bond_overview_view.dart';
 import '../features/events/event_drops_view.dart';
 import '../features/material/material_development_view.dart';
@@ -238,6 +239,13 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
         subtitle: '查看分币种攒石台账、逐池结余与双向羁绊联动',
         icon: Icons.auto_awesome_outlined,
         onExecute: () => _controller.selectRoute(ShellRoute.summon),
+      ),
+      ShebaCommandEntry(
+        id: 'route_battle',
+        title: '切换到战斗',
+        subtitle: '编辑共用时间线并执行离线最低乱数逐回合验证',
+        icon: Icons.sports_martial_arts_outlined,
+        onExecute: () => _controller.selectRoute(ShellRoute.battle),
       ),
       ShebaCommandEntry(
         id: 'route_accounts',
@@ -613,6 +621,20 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
       );
     }
 
+    if (_controller.route == ShellRoute.battle) {
+      return FocusScope(
+        node: _mainScope,
+        autofocus: true,
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: BattleEditorView(
+            controller: _controller,
+            availableWidth: availableWidth,
+          ),
+        ),
+      );
+    }
+
     if (_controller.route == ShellRoute.accounts) {
       return FocusScope(
         node: _mainScope,
@@ -774,14 +796,14 @@ final class _NavigationRailContent extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           Expanded(
             child: ListView(
               padding: EdgeInsets.zero,
               children: [
                 if (!compactIconsOnly)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+                    padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
                     child: Text(
                       '工作区',
                       style: Theme.of(context).textTheme.labelMedium,
@@ -798,7 +820,7 @@ final class _NavigationRailContent extends StatelessWidget {
                     onSelectComplete?.call();
                   },
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 _RailNavItem(
                   key: const Key('nav_roster'),
                   icon: Icons.menu_book_outlined,
@@ -810,7 +832,7 @@ final class _NavigationRailContent extends StatelessWidget {
                     onSelectComplete?.call();
                   },
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 _RailNavItem(
                   key: const Key('nav_development'),
                   icon: Icons.upgrade_outlined,
@@ -822,7 +844,7 @@ final class _NavigationRailContent extends StatelessWidget {
                     onSelectComplete?.call();
                   },
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 _RailNavItem(
                   key: const Key('nav_events'),
                   icon: Icons.event_available_outlined,
@@ -834,7 +856,7 @@ final class _NavigationRailContent extends StatelessWidget {
                     onSelectComplete?.call();
                   },
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 _RailNavItem(
                   key: const Key('nav_bond'),
                   icon: Icons.favorite_border,
@@ -846,7 +868,7 @@ final class _NavigationRailContent extends StatelessWidget {
                     onSelectComplete?.call();
                   },
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 _RailNavItem(
                   key: const Key('nav_summon'),
                   icon: Icons.auto_awesome_outlined,
@@ -858,7 +880,19 @@ final class _NavigationRailContent extends StatelessWidget {
                     onSelectComplete?.call();
                   },
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
+                _RailNavItem(
+                  key: const Key('nav_battle'),
+                  icon: Icons.sports_martial_arts_outlined,
+                  label: '战斗',
+                  selected: controller.route == ShellRoute.battle,
+                  compact: compactIconsOnly,
+                  onPressed: () {
+                    controller.selectRoute(ShellRoute.battle);
+                    onSelectComplete?.call();
+                  },
+                ),
+                const SizedBox(height: 2),
                 _RailNavItem(
                   key: const Key('nav_accounts'),
                   icon: Icons.badge_outlined,
@@ -1017,9 +1051,9 @@ final class _RailNavItem extends StatelessWidget {
     final button = TextButton(
       onPressed: onPressed,
       style: ButtonStyle(
-        minimumSize: const WidgetStatePropertyAll(Size(40, 40)),
+        minimumSize: const WidgetStatePropertyAll(Size(40, 36)),
         padding: WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: compact ? 8 : 12, vertical: 8),
+          EdgeInsets.symmetric(horizontal: compact ? 8 : 12, vertical: 6),
         ),
         alignment: compact ? Alignment.center : Alignment.centerLeft,
         backgroundColor: WidgetStateProperty.resolveWith((states) {

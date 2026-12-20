@@ -184,6 +184,8 @@ void main() {
 
       await tester.tap(find.byKey(const Key('drawer_menu_button')));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('nav_accounts')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav_accounts')));
       await tester.pumpAndSettle();
       final jpAccountRow = find.descendant(

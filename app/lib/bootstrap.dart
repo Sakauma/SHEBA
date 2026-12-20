@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_adapter_chaldea_data/sheba_adapter_chaldea_data.dart';
 import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
+import 'package:sheba_battle/sheba_battle.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
@@ -49,6 +50,7 @@ final class AppDependencies {
     CatalogTransportPort? catalogTransport,
     FgoCaptureRunnerPort? captureRunner,
     FgoCaptureOutputLocator? captureLocator,
+    BattleEnginePort? battleEngine,
   }) {
     final portableRoot = Directory(databasePath).parent.parent.path;
     final resolvedGameDataDir =
@@ -113,6 +115,7 @@ final class AppDependencies {
       captureRunner: resolvedCaptureRunner,
       captureLocator: resolvedCaptureLocator,
       captureTasksRootDir: captureTasksRootDir,
+      battleEngine: battleEngine,
       startupError: startupError,
     );
     return AppDependencies._(
@@ -153,6 +156,7 @@ final class AppDependencies {
     FgoCaptureRunnerPort? captureRunner,
     FgoCaptureOutputLocator? captureLocator,
     String? captureTasksRootDir,
+    BattleEnginePort? battleEngine,
     ShebaError? startupError,
   }) {
     final resolvedStorage = storage ??
@@ -250,6 +254,7 @@ final class AppDependencies {
       captureRunner: resolvedCaptureRunner,
       captureLocator: resolvedCaptureLocator,
       captureTasksRootDir: resolvedCaptureTasksDir,
+      battleEngine: battleEngine,
       startupError: startupError,
     );
 

@@ -12,4 +12,6 @@ export 'src/ports.dart';
 export 'src/replay.dart';
 export 'src/scenario.dart';
 export 'src/session.dart';
+export 'src/timeline/timeline_editor.dart';
+export 'src/timeline/timeline_models.dart';
 export 'src/trace.dart';

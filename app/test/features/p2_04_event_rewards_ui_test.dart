@@ -270,8 +270,7 @@ void main() {
         );
 
         // Anti-pattern checks: unbuilt modules stay absent; zero disclaimers/TODOs.
-        expect(find.text('战斗'), findsNothing);
-        expect(find.textContaining('TODO'), findsNothing);
+          expect(find.textContaining('TODO'), findsNothing);
         expect(find.textContaining('免责声明'), findsNothing);
         expect(find.textContaining('敬请期待'), findsNothing);
       },

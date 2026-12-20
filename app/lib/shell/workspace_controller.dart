@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
+import 'package:sheba_battle/sheba_battle.dart';
 import 'package:sheba_bond/sheba_bond.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
@@ -17,6 +18,7 @@ import 'package:sheba_optimizer/sheba_optimizer.dart';
 import 'package:sheba_quartz/sheba_quartz.dart';
 
 import '../design/sheba_theme.dart';
+import '../features/battle/battle_editor_state.dart';
 import '../features/bond/bond_snapshot_mapper.dart';
 import '../features/bond/bond_template_state.dart';
 import '../features/events/event_scope_state.dart';
@@ -113,8 +115,14 @@ final class WorkspaceController extends ChangeNotifier {
     this._captureRunner,
     this._captureLocator,
     this._captureTasksRootDir,
+    BattleEnginePort? battleEngine,
     this._startupError,
-  }) : _imageFetcher = imageFetcher ?? const OfflineImageFetchPort() {
+  })  : _imageFetcher = imageFetcher ?? const OfflineImageFetchPort(),
+        _battleVerifier = BattleTurnVerifier(
+          coordinator: BattleSessionCoordinator(
+            engine: battleEngine ?? const UnboundOfflineBattleEngine(),
+          ),
+        ) {
     if (_evaluator is OptimizerWorkspaceEvaluator) {
       _evaluator.setProblemProvider(
         (context, draft) => _plannerProblems[context.accountKey],
@@ -212,6 +220,12 @@ final class WorkspaceController extends ChangeNotifier {
 
   final Map<AccountKey, QuartzPlanState> _quartzPlanStates = {};
   final Set<AccountKey> _quartzPlanStatesLoaded = {};
+  final Map<AccountKey, BattleAccountState> _battleStates = {};
+  final Set<AccountKey> _battleStatesLoaded = {};
+  final BattleTurnVerifier _battleVerifier;
+  int _battleActionSerial = 0;
+  int _battleDraftSerial = 0;
+  int _battleSessionSerial = 0;
   QuartzSnapshotBaseline? _activeQuartzBaseline;
   BannerTimelineResult? _activeQuartzTimeline;
   List<BondLinkAssessment> _activeQuartzBondAssessments = const [];
@@ -726,6 +740,15 @@ final class WorkspaceController extends ChangeNotifier {
       return QuartzPlanState();
     }
     return _quartzPlanStates[key] ?? QuartzPlanState();
+  }
+
+  BattleAccountState get activeBattleState {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return BattleAccountState();
+    }
+    _ensureBattleStateLoaded(key);
+    return _battleStates[key] ?? BattleAccountState();
   }
 
   QuartzSnapshotBaseline? get activeQuartzBaseline => _activeQuartzBaseline;
@@ -4284,6 +4307,361 @@ final class WorkspaceController extends ChangeNotifier {
     }
     bucket.lastClosedNotice = null;
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // P5.03 Shared Battle Timeline & Minimum-Roll Verification (per-account)
+  // ---------------------------------------------------------------------------
+
+  void _ensureBattleStateLoaded(AccountKey key) {
+    if (_battleStatesLoaded.contains(key)) {
+      return;
+    }
+    _battleStatesLoaded.add(key);
+    final state = _battleStates.putIfAbsent(key, BattleAccountState.new);
+    final store = _accountStore;
+    if (store == null || _startupError != null) {
+      return;
+    }
+    final revisions = store.listPlanRevisions(
+      accountKey: key,
+      planId: BattleAccountState.planId,
+    );
+    if (revisions.isNotEmpty) {
+      final latest = revisions.last;
+      state.hydrateFromInputsJson(latest.inputsJson, revision: latest.revision);
+    }
+  }
+
+  void _persistBattleState(AccountKey key, BattleAccountState state) {
+    state.persistedRevision += 1;
+    final store = _accountStore;
+    if (store != null && _startupError == null) {
+      _requestSeq++;
+      store.savePlanRevision(
+        revision: AccountPlanRevisionRecord(
+          accountKey: key,
+          planId: BattleAccountState.planId,
+          revision: state.persistedRevision,
+          baseSnapshotId: activeAccount?.activeSnapshotId,
+          ruleVersion: BattleAccountState.ruleVersion,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+          inputsJson: state.toInputsJson(),
+          locksJson: '{}',
+          createdAtUtc: DateTime.now().toUtc(),
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: _requestSeq,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+        ),
+      );
+    }
+  }
+
+  /// Registers verified replayable battle cases for [accountKey] (strictly
+  /// per-account isolated; never leaks across CN/JP accounts).
+  void registerBattleCasesForAccount(
+    AccountKey accountKey,
+    List<BattleWorkspaceCase> cases,
+  ) {
+    _ensureBattleStateLoaded(accountKey);
+    final state = _battleStates.putIfAbsent(accountKey, BattleAccountState.new);
+    state.cases
+      ..clear()
+      ..addAll(cases);
+    for (final c in cases) {
+      state.templateRevisionByCaseId.putIfAbsent(
+        c.caseId,
+        () => c.scenario.templateRevision,
+      );
+      state.templateFingerprintByCaseId.putIfAbsent(
+        c.caseId,
+        () => c.initialTimeline.formationFingerprint,
+      );
+    }
+    if (state.drafts.isEmpty && cases.isNotEmpty) {
+      final first = cases.first;
+      state.drafts.add(
+        BattleTimelineTabDraft(
+          draftId: 'bd_${++_battleDraftSerial}',
+          caseId: first.caseId,
+          title: first.title,
+          editor: BattleTimelineEditor(initial: first.initialTimeline),
+        ),
+      );
+      state.activeDraftIndex = 0;
+    }
+    _refreshBattleStaleness(state);
+    if (_activeAccountKey == accountKey) {
+      notifyListeners();
+    }
+  }
+
+  void selectBattleCase(String caseId) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureBattleStateLoaded(key);
+    final state = _battleStates[key];
+    if (state == null) return;
+    final targetCase = state.caseById(caseId);
+    if (targetCase == null) return;
+
+    final existingIdx =
+        state.drafts.indexWhere((BattleTimelineTabDraft d) => d.caseId == caseId);
+    if (existingIdx >= 0) {
+      state.activeDraftIndex = existingIdx;
+    } else {
+      state.drafts.add(
+        BattleTimelineTabDraft(
+          draftId: 'bd_${++_battleDraftSerial}',
+          caseId: targetCase.caseId,
+          title: targetCase.title,
+          editor: BattleTimelineEditor(initial: targetCase.initialTimeline),
+        ),
+      );
+      state.activeDraftIndex = state.drafts.length - 1;
+    }
+    _refreshBattleStaleness(state);
+    _persistBattleState(key, state);
+    notifyListeners();
+  }
+
+  void selectBattleDraftTab(int index) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    if (state == null || index < 0 || index >= state.drafts.length) return;
+    state.activeDraftIndex = index;
+    _refreshBattleStaleness(state);
+    notifyListeners();
+  }
+
+  void forkActiveBattleDraft() {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    final current = state?.activeDraft;
+    if (state == null || current == null) return;
+    final newId = 'bd_${++_battleDraftSerial}';
+    final forked = BattleTimelineTabDraft(
+      draftId: newId,
+      caseId: current.caseId,
+      title: '${current.title} · 副本${state.drafts.length + 1}',
+      editor: current.editor.fork(newTimelineId: 'tl_$newId'),
+    );
+    state.drafts.add(forked);
+    state.activeDraftIndex = state.drafts.length - 1;
+    _refreshBattleStaleness(state);
+    _persistBattleState(key, state);
+    notifyListeners();
+  }
+
+  void addDefaultBattleAction({
+    required int waveIndex,
+    required int turnIndex,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    final draft = state?.activeDraft;
+    if (state == null || draft == null) return;
+    draft.editor.insertAction(
+      waveIndex: waveIndex,
+      turnIndex: turnIndex,
+      action: TimelineAction(
+        actionId: 'usr_${++_battleActionSerial}',
+        source: BattleActionSource.masterSkill,
+        skillIndex: 0,
+        allyTargetSlot: 0,
+      ),
+    );
+    draft.verificationError = null;
+    _persistBattleState(key, state);
+    notifyListeners();
+  }
+
+  void removeBattleAction({
+    required int waveIndex,
+    required int turnIndex,
+    required String actionId,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    final draft = state?.activeDraft;
+    if (state == null || draft == null) return;
+    draft.editor.removeAction(
+      waveIndex: waveIndex,
+      turnIndex: turnIndex,
+      actionId: actionId,
+    );
+    draft.verificationError = null;
+    _persistBattleState(key, state);
+    notifyListeners();
+  }
+
+  void reorderBattleAction({
+    required int waveIndex,
+    required int turnIndex,
+    required int oldIndex,
+    required int newIndex,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    final draft = state?.activeDraft;
+    if (state == null || draft == null) return;
+    draft.editor.reorderAction(
+      waveIndex: waveIndex,
+      turnIndex: turnIndex,
+      oldIndex: oldIndex,
+      newIndex: newIndex,
+    );
+    draft.verificationError = null;
+    _persistBattleState(key, state);
+    notifyListeners();
+  }
+
+  void cycleBattleOrderChangeBackSlot({
+    required int waveIndex,
+    required int turnIndex,
+    required String actionId,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    final draft = state?.activeDraft;
+    if (state == null || draft == null) return;
+    final turn = draft.timeline.waves[waveIndex].turns[turnIndex];
+    final action = turn.orderedActions
+        .firstWhere((TimelineAction a) => a.actionId == actionId);
+    final nextBack = ((action.orderChangeBackIndex ?? 0) + 1) % 3;
+    draft.editor.updateAction(
+      waveIndex: waveIndex,
+      turnIndex: turnIndex,
+      actionId: actionId,
+      updated: action.copyWith(orderChangeBackIndex: nextBack),
+    );
+    draft.verificationError = null;
+    _persistBattleState(key, state);
+    notifyListeners();
+  }
+
+  void undoBattleTimelineEdit() {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    final draft = state?.activeDraft;
+    if (state == null || draft == null) return;
+    if (draft.editor.undo()) {
+      draft.verificationError = null;
+      _persistBattleState(key, state);
+      notifyListeners();
+    }
+  }
+
+  void redoBattleTimelineEdit() {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    final draft = state?.activeDraft;
+    if (state == null || draft == null) return;
+    if (draft.editor.redo()) {
+      draft.verificationError = null;
+      _persistBattleState(key, state);
+      notifyListeners();
+    }
+  }
+
+  /// Notifies the active account's battle timelines that a linked frontline
+  /// template changed (triggers staleness banner without destroying old replay).
+  void notifyBattleTemplateUpdated({
+    required String caseId,
+    required int newTemplateRevision,
+    required String newFrontlineFingerprint,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureBattleStateLoaded(key);
+    final state = _battleStates[key];
+    if (state == null) return;
+    state.templateRevisionByCaseId[caseId] = newTemplateRevision;
+    state.templateFingerprintByCaseId[caseId] = newFrontlineFingerprint;
+    _refreshBattleStaleness(state);
+    _persistBattleState(key, state);
+    notifyListeners();
+  }
+
+  void adoptLatestBattleTemplateRevision() {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    final state = _battleStates[key];
+    final draft = state?.activeDraft;
+    if (state == null || draft == null) return;
+    final latestRev = state.templateRevisionByCaseId[draft.caseId];
+    final latestFp = state.templateFingerprintByCaseId[draft.caseId];
+    if (latestRev == null || latestFp == null) return;
+    draft.editor.adoptTemplateRevision(
+      newTemplateRevision: latestRev,
+      newFormationFingerprint: latestFp,
+    );
+    _refreshBattleStaleness(state);
+    _persistBattleState(key, state);
+    notifyListeners();
+  }
+
+  Future<BattleVerificationReport?> verifyActiveBattleTimeline() async {
+    final key = _activeAccountKey;
+    if (key == null) return null;
+    _ensureBattleStateLoaded(key);
+    final state = _battleStates[key];
+    final draft = state?.activeDraft;
+    if (state == null || draft == null) return null;
+    final battleCase = state.caseById(draft.caseId);
+    if (battleCase == null) return null;
+
+    draft.isVerifying = true;
+    draft.verificationError = null;
+    notifyListeners();
+
+    try {
+      final sid = 'b${++_battleSessionSerial}';
+      final report = await draft.editor.verifyCurrent(
+        verifier: _battleVerifier,
+        baseScenario: battleCase.scenario,
+        sessionId: sid,
+        context: RequestContext(
+          accountKey: key,
+          requestId: ++_requestSeq,
+          dataVersion: battleCase.scenario.dataVersion,
+        ),
+      );
+      if (_disposed) return null;
+      draft.isVerifying = false;
+      _persistBattleState(key, state);
+      notifyListeners();
+      return report;
+    } on ShebaError catch (err) {
+      if (_disposed) return null;
+      draft.isVerifying = false;
+      draft.verificationError = err;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  void _refreshBattleStaleness(BattleAccountState state) {
+    for (final draft in state.drafts) {
+      final latestRev = state.templateRevisionByCaseId[draft.caseId];
+      final latestFp = state.templateFingerprintByCaseId[draft.caseId];
+      if (latestRev != null && latestFp != null) {
+        draft.stalenessNotice = draft.editor.checkTemplateStaleness(
+          currentTemplateRevision: latestRev,
+          currentFrontlineFingerprint: latestFp,
+        );
+      }
+    }
   }
 
   @override

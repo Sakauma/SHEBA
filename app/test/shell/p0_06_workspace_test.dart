@@ -340,7 +340,7 @@ void main() {
           expect(find.textContaining(forbidden), findsNothing);
         }
         // Unimplemented modules must not appear as clickable nav buttons.
-        expect(find.text('战斗'), findsNothing);
+        expect(find.byKey(const Key('nav_battle')), findsOneWidget);
 
         // Uncheck both events -> honest empty state, never auto-reselected.
         await tester.tap(find.byKey(const Key('rail_event_ev-a')));

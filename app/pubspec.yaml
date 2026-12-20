@@ -17,12 +17,16 @@ dependencies:
     path: ../adapters/bond_js
   sheba_adapter_chaldea_data:
     path: ../adapters/chaldea_data
+  sheba_adapter_chaldea_laplace:
+    path: ../adapters/chaldea_laplace
   sheba_adapter_fgocapture:
     path: ../adapters/fgocapture
   sheba_adapter_js_host:
     path: ../adapters/js_host
   sheba_adapter_solver_js:
     path: ../adapters/solver_js
+  sheba_battle:
+    path: ../packages/battle
   sheba_bond:
     path: ../packages/bond
   sheba_contracts:

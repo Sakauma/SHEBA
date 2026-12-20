@@ -12,6 +12,7 @@ enum ShellRoute {
   events,
   bond,
   summon,
+  battle,
   accounts,
 }
 
