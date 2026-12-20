@@ -16,6 +16,7 @@ import 'package:sheba_game_data/sheba_game_data.dart';
 import 'package:sheba_material/sheba_material.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
 import 'package:sheba_quartz/sheba_quartz.dart';
+import 'package:sheba_script/sheba_script.dart';
 
 import '../design/sheba_theme.dart';
 import '../features/battle/battle_editor_state.dart';
@@ -28,6 +29,7 @@ import '../features/planner/planner_models.dart';
 import '../features/quartz/quartz_plan_state.dart';
 import '../features/quartz/quartz_snapshot_mapper.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
+import '../features/script/script_editor_state.dart';
 import '../features/teams/shared_teams_state.dart';
 import 'workspace_models.dart';
 
@@ -225,6 +227,8 @@ final class WorkspaceController extends ChangeNotifier {
   final Set<AccountKey> _battleStatesLoaded = {};
   final Map<AccountKey, SharedTeamsAccountState> _sharedTeamsStates = {};
   final Set<AccountKey> _sharedTeamsStatesLoaded = {};
+  final Map<AccountKey, ScriptEditorAccountState> _scriptEditorStates = {};
+  final Set<AccountKey> _scriptEditorStatesLoaded = {};
   final BattleTurnVerifier _battleVerifier;
   int _battleActionSerial = 0;
   int _battleDraftSerial = 0;
@@ -761,6 +765,15 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _ensureSharedTeamsStateLoaded(key);
     return _sharedTeamsStates[key] ?? SharedTeamsAccountState();
+  }
+
+  ScriptEditorAccountState get activeScriptEditorState {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return ScriptEditorAccountState();
+    }
+    _ensureScriptEditorStateLoaded(key);
+    return _scriptEditorStates[key] ?? ScriptEditorAccountState();
   }
 
   List<SharedTeamRecord> get filteredSharedTeams {
@@ -4910,6 +4923,128 @@ final class WorkspaceController extends ChangeNotifier {
     _persistBattleState(key, battleState);
     notifyListeners();
     return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // P6.03 Lossless BB Script Editor, Strategies & Templates (per-account)
+  // ---------------------------------------------------------------------------
+
+  void _ensureScriptEditorStateLoaded(AccountKey key) {
+    if (_scriptEditorStatesLoaded.contains(key)) return;
+    _scriptEditorStatesLoaded.add(key);
+    final state =
+        _scriptEditorStates.putIfAbsent(key, ScriptEditorAccountState.new);
+    final store = _accountStore;
+    if (store == null || _startupError != null) return;
+    final revisions = store.listPlanRevisions(
+      accountKey: key,
+      planId: ScriptEditorAccountState.planId,
+    );
+    if (revisions.isNotEmpty) {
+      final latest = revisions.last;
+      state.hydrateFromInputsJson(latest.inputsJson, revision: latest.revision);
+    }
+  }
+
+  void _persistScriptEditorState(
+    AccountKey key,
+    ScriptEditorAccountState state,
+  ) {
+    state.persistedRevision += 1;
+    final store = _accountStore;
+    if (store != null && _startupError == null) {
+      _requestSeq++;
+      store.savePlanRevision(
+        revision: AccountPlanRevisionRecord(
+          accountKey: key,
+          planId: ScriptEditorAccountState.planId,
+          revision: state.persistedRevision,
+          baseSnapshotId: activeAccount?.activeSnapshotId,
+          ruleVersion: ScriptEditorAccountState.ruleVersion,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+          inputsJson: state.toInputsJson(),
+          locksJson: '{}',
+          createdAtUtc: DateTime.now().toUtc(),
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: _requestSeq,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+        ),
+      );
+    }
+  }
+
+  bool loadBbScriptJson(String rawJson) {
+    final key = _activeAccountKey;
+    if (key == null) return false;
+    _ensureScriptEditorStateLoaded(key);
+    final state =
+        _scriptEditorStates.putIfAbsent(key, ScriptEditorAccountState.new);
+    try {
+      final doc = BbScriptDocument.parseString(rawJson);
+      state.document = doc;
+      state.lastRoundTripReport = null;
+      state.lastError = null;
+      _persistScriptEditorState(key, state);
+      notifyListeners();
+      return true;
+    } on ShebaError catch (err) {
+      state.lastError = err;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void toggleActiveScriptColorFirst() {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureScriptEditorStateLoaded(key);
+    final state = _scriptEditorStates[key];
+    final doc = state?.document;
+    if (state == null || doc == null) return;
+    final current = BbStrategyPatcher.readTurnStrategy(doc, round: 1, turn: 0);
+    final nextVal = !(current.colorFirst ?? false);
+    state.document = BbStrategyPatcher.patchTurnStrategy(
+      doc,
+      round: 1,
+      turn: 0,
+      colorFirst: nextVal,
+    );
+    state.lastRoundTripReport = null;
+    _persistScriptEditorState(key, state);
+    notifyListeners();
+  }
+
+  void applyDefaultScriptTurnTemplate() {
+    final key = _activeAccountKey;
+    if (key == null) return;
+    _ensureScriptEditorStateLoaded(key);
+    final state = _scriptEditorStates[key];
+    final doc = state?.document;
+    if (state == null || doc == null) return;
+    state.document = BbTemplateEngine.applyTemplate(
+      doc: doc,
+      template: ScriptEditorAccountState.defaultTurnTemplate,
+      targetRound: 1,
+      targetTurn: 0,
+    );
+    state.lastRoundTripReport = null;
+    _persistScriptEditorState(key, state);
+    notifyListeners();
+  }
+
+  BbRoundTripReport? verifyActiveScriptRoundTrip() {
+    final key = _activeAccountKey;
+    if (key == null) return null;
+    _ensureScriptEditorStateLoaded(key);
+    final state = _scriptEditorStates[key];
+    final doc = state?.document;
+    if (state == null || doc == null) return null;
+    final report = BbRoundTripVerifier.verify2x(doc);
+    state.lastRoundTripReport = report;
+    notifyListeners();
+    return report;
   }
 
   @override

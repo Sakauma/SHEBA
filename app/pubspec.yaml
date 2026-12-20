@@ -39,6 +39,8 @@ dependencies:
     path: ../packages/optimizer
   sheba_quartz:
     path: ../packages/quartz
+  sheba_script:
+    path: ../packages/script
   sqlite3: ^3.0.0
 
 dev_dependencies:

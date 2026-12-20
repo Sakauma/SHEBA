@@ -8,10 +8,13 @@ import 'package:sheba_battle/sheba_battle.dart';
 import '../../design/sheba_components.dart';
 import '../../design/sheba_theme.dart';
 import '../../shell/workspace_controller.dart';
+import '../script/script_editor_panel.dart';
 import '../teams/shared_teams_panel.dart';
 import 'battle_editor_state.dart';
 
-/// Desktop `战斗` workspace view (`ShellRoute.battle`, `03-MODULES.md` § P5.03 & P6.01).
+enum _BattleSubTab { editor, sharedTeams, scriptEditor }
+
+/// Desktop `战斗` workspace view (`ShellRoute.battle`, `03-MODULES.md` § P5.03, P6.01, P6.03).
 final class BattleEditorView extends StatefulWidget {
   const BattleEditorView({
     super.key,
@@ -27,7 +30,7 @@ final class BattleEditorView extends StatefulWidget {
 }
 
 final class _BattleEditorViewState extends State<BattleEditorView> {
-  bool _showSharedTeams = false;
+  _BattleSubTab _activeTab = _BattleSubTab.editor;
 
   WorkspaceController get controller => widget.controller;
   double get availableWidth => widget.availableWidth;
@@ -68,13 +71,20 @@ final class _BattleEditorViewState extends State<BattleEditorView> {
             children: <Widget>[
               _buildHeaderBar(context, state, draft),
               const SizedBox(height: 10),
-              if (_showSharedTeams)
+              if (_activeTab == _BattleSubTab.sharedTeams)
                 Expanded(
                   child: SharedTeamsPanel(
                     controller: controller,
                     availableWidth: availableWidth,
                     onCopiedToEditor: () =>
-                        setState(() => _showSharedTeams = false),
+                        setState(() => _activeTab = _BattleSubTab.editor),
+                  ),
+                )
+              else if (_activeTab == _BattleSubTab.scriptEditor)
+                Expanded(
+                  child: ScriptEditorPanel(
+                    controller: controller,
+                    availableWidth: availableWidth,
                   ),
                 )
               else ...<Widget>[
@@ -126,14 +136,23 @@ final class _BattleEditorViewState extends State<BattleEditorView> {
               ChoiceChip(
                 key: const Key('battle_tab_editor'),
                 label: const Text('时间线编辑器'),
-                selected: !_showSharedTeams,
-                onSelected: (_) => setState(() => _showSharedTeams = false),
+                selected: _activeTab == _BattleSubTab.editor,
+                onSelected: (_) =>
+                    setState(() => _activeTab = _BattleSubTab.editor),
               ),
               ChoiceChip(
                 key: const Key('battle_tab_shared_teams'),
                 label: const Text('共享配队检索与导入'),
-                selected: _showSharedTeams,
-                onSelected: (_) => setState(() => _showSharedTeams = true),
+                selected: _activeTab == _BattleSubTab.sharedTeams,
+                onSelected: (_) =>
+                    setState(() => _activeTab = _BattleSubTab.sharedTeams),
+              ),
+              ChoiceChip(
+                key: const Key('battle_tab_script_editor'),
+                label: const Text('BB 脚本无损编辑'),
+                selected: _activeTab == _BattleSubTab.scriptEditor,
+                onSelected: (_) =>
+                    setState(() => _activeTab = _BattleSubTab.scriptEditor),
               ),
               _TagChip(
                 key: const Key('battle_region_badge'),
