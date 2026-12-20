@@ -7,7 +7,7 @@
 | 步骤 | 目标 | 手册 | 验证 | 公开证据摘要 |
 |---|---|---|---|---|
 | P0.01 | 工具链与版本身份 | 01 | VERIFIED | check.cjs 25/25+3968 UI；preflight.test.cjs 6/6；preflight/check.cjs 实测 Flutter 3.50.0/Dart 3.14.0、归档与引导器 SHA-256/签名、pub.dev 隔离缓存通过；本机缺失 MSVC/SDK/CMake，Windows 原生构建路线 BLOCKED 待决策 |
-| P0.02 | Windows 空壳启动和包分层 | 01 | TODO | — |
+| P0.02 | Windows 空壳启动和包分层 | 01 | VERIFIED | VS Build Tools 18.13.2/MSVC 14.52/Win11SDK 26100/CMake 4.3.1 preflight PASS；contracts 11/11+app 10/10+analyze 0；Windows debug 构建 SHEBA.exe 并实机启窗「示巴 · SHEBA」(1280x720) 正常关闭退出码 0；check.cjs 通过 |
 | P0.03 | 上游版本、许可与最小适配 | 01 | TODO | — |
 | P0.04 | Laplace 逐动作对照探针 | 01 | TODO | — |
 | P0.05 | JS 宿主三组探针 | 01 | TODO | — |
