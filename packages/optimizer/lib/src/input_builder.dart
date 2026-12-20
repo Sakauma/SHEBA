@@ -33,6 +33,8 @@ final class CompilerWindowSpec {
     this.carryCap,
     this.teaCount = 0,
     this.teaUntilWindowId,
+    this.appleMinByCode = const <String, int>{},
+    this.appleMaxByCode = const <String, int>{},
   });
 
   final String windowId;
@@ -41,6 +43,8 @@ final class CompilerWindowSpec {
   final int? carryCap;
   final int teaCount;
   final String? teaUntilWindowId;
+  final Map<String, int> appleMinByCode;
+  final Map<String, int> appleMaxByCode;
 }
 
 /// Single candidate pairing a verified P2.03 [QuestProfile] with an approved
@@ -464,6 +468,8 @@ abstract final class OptimizerInputBuilder {
           carryCap: w.carryCap,
           tea: w.teaCount,
           teaUntil: w.teaUntilWindowId,
+          appleMin: w.appleMinByCode,
+          appleMax: w.appleMaxByCode,
         ),
     ];
 

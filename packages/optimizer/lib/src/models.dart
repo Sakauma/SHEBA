@@ -145,14 +145,17 @@ final class SolverApple {
 
 /// Chronological time window entry in schema v1.
 final class SolverWindow {
-  const SolverWindow({
+  SolverWindow({
     required this.id,
     required this.ap,
     required this.maxRuns,
     this.carryCap,
     this.tea = 0,
     this.teaUntil,
-  });
+    Map<String, int> appleMin = const <String, int>{},
+    Map<String, int> appleMax = const <String, int>{},
+  })  : appleMin = Map<String, int>.unmodifiable(appleMin),
+        appleMax = Map<String, int>.unmodifiable(appleMax);
 
   final String id;
   final int ap;
@@ -160,9 +163,13 @@ final class SolverWindow {
   final int? carryCap;
   final int tea;
   final String? teaUntil;
+  final Map<String, int> appleMin;
+  final Map<String, int> appleMax;
 
   Map<String, Object?> toJson() => <String, Object?>{
         'ap': ap,
+        if (appleMax.isNotEmpty) 'appleMax': _sortedIntMap(appleMax),
+        if (appleMin.isNotEmpty) 'appleMin': _sortedIntMap(appleMin),
         if (carryCap != null) 'carryCap': carryCap,
         'id': id,
         'maxRuns': maxRuns,

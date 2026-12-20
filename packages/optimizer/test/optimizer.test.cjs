@@ -176,3 +176,25 @@ test('quick search reaches a 100-run hard goal with four apple types and ten set
   x.choices=Array.from({length:10},(_,i)=>variant('setup'+i,{X:1}));
   const r=solve(x); assert.equal(r.status,'candidate'); assert.equal(r.plan.runs,100);
 });
+test('segmented per-window appleMin and appleMax constraints enforce exact window spending',()=>{
+  const x=base();
+  x.targets=[{id:'X',need:4,hard:true}];
+  x.apples=[{id:'gold',ap:120,stock:2},{id:'blue',ap:40,stock:4}];
+  x.windows=[
+    {id:'w1',ap:0,maxRuns:3,appleMax:{gold:0},appleMin:{blue:2}},
+    {id:'w2',ap:0,maxRuns:3,appleMin:{gold:1},appleMax:{gold:1}},
+  ];
+  x.choices=[variant('A',{X:1},{window:'w1'}),variant('B',{X:1},{window:'w2'})];
+  const r=exact(x);
+  assert.equal(r.status,'optimal');
+  assert.equal(r.plan.windowApples.w1.gold,0);
+  assert.ok(r.plan.windowApples.w1.blue>=2);
+  assert.equal(r.plan.windowApples.w2.gold,1);
+  assert.deepEqual(r.plan.windowAppleShortfall,{w1:{gold:0,blue:0},w2:{gold:0,blue:0}});
+  // Impossible segmented cap (gold max=0 in both windows, blue stock=1) -> infeasible.
+  x.apples[1].stock=1;
+  x.windows[1].appleMin={}; x.windows[1].appleMax={gold:0};
+  const bad=exact(x);
+  assert.equal(bad.status,'infeasible');
+  assert.equal(bad.plan,null);
+});

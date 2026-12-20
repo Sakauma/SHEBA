@@ -300,5 +300,116 @@ void main() {
         expect(coordinator.lastVerifiedSolve?.plan?['runs'], 2);
       },
     );
+
+    test(
+      'matches Node CJS field-for-field on segmented per-window appleMin/appleMax constraints',
+      () async {
+        final SolverRequest segReq = PlanConstraintCompiler.applyToRequest(
+          baseRequest: SolverRequest(
+            selectedEvents: const <String>['e1'],
+            targets: const <SolverTarget>[
+              SolverTarget(id: 'X', need: 4, hard: true),
+            ],
+            people: const <SolverPerson>[],
+            apples: const <SolverApple>[
+              SolverApple(id: 'golden', ap: 120, stock: 2),
+              SolverApple(id: 'cobalt', ap: 40, stock: 4),
+            ],
+            windows: <SolverWindow>[
+              SolverWindow(id: 'W1', ap: 0, maxRuns: 3),
+              SolverWindow(id: 'W2', ap: 0, maxRuns: 3),
+            ],
+            choices: <SolverChoice>[
+              SolverChoice(
+                id: 'c1',
+                event: 'e1',
+                window: 'W1',
+                quest: 'Q1',
+                team: 'T1',
+                setup: 'S1',
+                source: 'chaldea',
+                samples: 100,
+                approved: true,
+                ap: 40,
+                items: const <String, int>{'X': 1},
+              ),
+              SolverChoice(
+                id: 'c2',
+                event: 'e1',
+                window: 'W2',
+                quest: 'Q2',
+                team: 'T2',
+                setup: 'S2',
+                source: 'chaldea',
+                samples: 100,
+                approved: true,
+                ap: 40,
+                items: const <String, int>{'X': 1},
+              ),
+            ],
+          ),
+          segmentedApples: <SegmentedAppleConstraint>[
+            SegmentedAppleConstraint(
+              windowId: 'W1',
+              appleKind: AppleKind.golden,
+              maxCount: 0,
+            ),
+            SegmentedAppleConstraint(
+              windowId: 'W1',
+              appleKind: AppleKind.cobalt,
+              minCount: 2,
+            ),
+            SegmentedAppleConstraint(
+              windowId: 'W2',
+              appleKind: AppleKind.golden,
+              minCount: 1,
+              maxCount: 1,
+            ),
+          ],
+        );
+
+        final SolverOptions opts = SolverOptions(
+          mode: SolverMode.material,
+          beam: 0,
+        );
+        final Map<String, Object?> nodeOut = (await _runNodeSheba(
+          'const fs=require("node:fs");'
+              'const api=require("./src/sheba.js");'
+              'process.stdout.write(api.solveJSON(fs.readFileSync(0,"utf8")));',
+          jsonEncode(<String, Object?>{
+            'input': segReq.toJson(),
+            'options': opts.toJson(),
+          }),
+        ))! as Map<String, Object?>;
+
+        final QuickJsSolverWorker worker =
+            QuickJsSolverWorker(bundle: rootBundle);
+        addTearDown(worker.dispose);
+
+        final SolverSolveResponse qjsOut = await worker.solve(
+          SolverJobRequest(
+            stamp: SolverJobStamp(
+              requestId: 1,
+              accountKey: AccountKey('acct-p404-seg'),
+              snapshotId: 'snap-1',
+              planRevision: 1,
+              dataVersion: 'v1',
+              ruleVersion: 'p4.04-v1',
+              inputHash: 'seg-apple',
+            ),
+            inputJson: segReq.toJson(),
+            options: opts,
+          ),
+        );
+        expect(qjsOut.rawResult, equals(nodeOut));
+        expect(qjsOut.status, 'optimal');
+        final Map<String, Object?> winApples = Map<String, Object?>.from(
+          qjsOut.plan!['windowApples']! as Map<Object?, Object?>,
+        );
+        expect((winApples['W1']! as Map<Object?, Object?>)['golden'], 0);
+        expect((winApples['W1']! as Map<Object?, Object?>)['cobalt'], 2);
+        expect((winApples['W2']! as Map<Object?, Object?>)['golden'], 1);
+      },
+    );
   });
 }

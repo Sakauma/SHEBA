@@ -59,6 +59,8 @@ abstract final class SolverSchemaValidator {
     'carryCap',
     'tea',
     'teaUntil',
+    'appleMin',
+    'appleMax',
   };
 
   static const Set<String> _trackKeys = <String>{'id'};
@@ -254,6 +256,31 @@ abstract final class SolverSchemaValidator {
       }
       if (m.containsKey('tea')) {
         _requireSafeInt(m['tea'], 'windows[$id].tea', min: 0);
+      }
+      final Map<String, int> winAppleMin = m.containsKey('appleMin')
+          ? _validateIntMap(
+              m['appleMin'],
+              appleIds,
+              'windows[$id].appleMin',
+              min: 0,
+            )
+          : const <String, int>{};
+      final Map<String, int> winAppleMax = m.containsKey('appleMax')
+          ? _validateIntMap(
+              m['appleMax'],
+              appleIds,
+              'windows[$id].appleMax',
+              min: 0,
+            )
+          : const <String, int>{};
+      for (final MapEntry<String, int> minEntry in winAppleMin.entries) {
+        final int? maxVal = winAppleMax[minEntry.key];
+        if (maxVal != null && minEntry.value > maxVal) {
+          throw _invalid(
+            '时间窗 $id 苹果 ${minEntry.key} 的下限（${minEntry.value}）大于上限（$maxVal）。',
+            'optimizer.empty_window_apple_range',
+          );
+        }
       }
       windowMaps.add(m);
     }

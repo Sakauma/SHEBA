@@ -81,11 +81,22 @@
     const appleOrder = apValue.map((_,i) => i).sort((i,j) => apValue[j]-apValue[i]);
     const supply = apples.map(a => int(int(a.stock, 'stock') - int(a.reserve ?? 0, 'reserve'), 'spendable'));
     const limits = apples.map(a => int(a.limit ?? Number.MAX_SAFE_INTEGER, 'apple limit'));
+    const hasSegApple = windows.some(w => (w.appleMin && Object.keys(w.appleMin).length) || (w.appleMax && Object.keys(w.appleMax).length));
     const periods = windows.map((w, i) => {
       const expiry = wi.get(w.teaUntil ?? w.id);
       check(expiry !== undefined && expiry >= i, 'invalid tea expiry');
+      const appleMin = vec(w.appleMin, ai, 'window appleMin');
+      const appleMax = Array(ai.size).fill(Number.MAX_SAFE_INTEGER);
+      if (w.appleMax != null) {
+        check(typeof w.appleMax === 'object' && !Array.isArray(w.appleMax), 'window appleMax must be a map');
+        for (const [k, n] of Object.entries(w.appleMax)) {
+          check(ai.has(k), 'window appleMax unknown ID ' + k);
+          appleMax[ai.get(k)] = int(n, 'window appleMax');
+        }
+      }
+      for (let a = 0; a < ai.size; a++) check(appleMin[a] <= appleMax[a], 'empty window apple range');
       return { ap: int(w.ap, 'new AP'), count: int(w.maxRuns, 'maxRuns'), tea: int(w.tea ?? 0, 'tea'),
-        carry: int(w.carryCap ?? Number.MAX_SAFE_INTEGER, 'carryCap'), expiry };
+        carry: int(w.carryCap ?? Number.MAX_SAFE_INTEGER, 'carryCap'), expiry, appleMin, appleMax };
     });
     // No inferred event, no speculative rate, no filling in front-line slots.
     const skipped = [];
@@ -127,9 +138,18 @@
 
     const start = { w:-1, turn:0, ap:0, tea:zeros(wi.size), items:zeros(mi.size), bond:zeros(pi.size),
       stock:supply, used:zeros(ai.size), refunded:zeros(ai.size), flags:zeros(rules.length), tracks:zeros(ti.size),
+      winUsed:hasSegApple ? zeros(wi.size * ai.size) : null,
       gross:0, spentAP:0, swaps:0, last:null, runs:0, prev:null, action:null };
     function enter(s, dest) {
       if (dest === s.w) return s;
+      if (hasSegApple) {
+        for (let j = Math.max(0, s.w); j < dest; j++) {
+          const baseIdx = j * ai.size;
+          for (let a = 0; a < ai.size; a++) {
+            if (s.winUsed[baseIdx + a] < periods[j].appleMin[a]) return null;
+          }
+        }
+      }
       let ap = s.ap;
       const tea = s.tea.slice();
       for (let j = s.w + 1; j <= dest; j++) {
@@ -144,19 +164,27 @@
     // Enumerate minimal refill sequences (not just the smallest or biggest apple).
     // Never borrow a refund from the very run it would fund.
     function* pay(s, cost) {
-      const stack = [{ap:s.ap,stock:s.stock,used:s.used,gross:s.gross,from:0}];
+      const winBase = hasSegApple ? s.w * ai.size : 0;
+      const winMax = hasSegApple ? periods[s.w].appleMax : null;
+      const winMin = hasSegApple ? periods[s.w].appleMin : null;
+      const stack = [{ap:s.ap,stock:s.stock,used:s.used,winUsed:s.winUsed,gross:s.gross,from:0}];
       while (stack.length) {
         if (visited >= maxNodes) { truncated = true; return; }
         const x = stack.pop();
         visited++;
-        if (x.ap >= cost) { yield x; continue; }
+        const enough = x.ap >= cost;
+        if (enough) { yield x; if (!hasSegApple) continue; }
         // Non-increasing denomination; postponing an unnecessary fruit never reduces future AP.
         for (let j = x.from; j < appleOrder.length; j++) {
           const i = appleOrder[j];
+          if (enough && x.winUsed[winBase + i] >= winMin[i]) continue;
           if (!x.stock[i] || x.used[i] >= limits[i] || apValue[i] > grossLimit - x.gross) continue;
+          if (hasSegApple && x.winUsed[winBase + i] >= winMax[i]) continue;
           const stock = x.stock.slice(), used = x.used.slice();
+          const winUsed = hasSegApple ? x.winUsed.slice() : null;
           stock[i]--; used[i]++;
-          stack.push({ap:add(x.ap,apValue[i]), gross:add(x.gross,apValue[i]), stock, used,from:j});
+          if (hasSegApple) winUsed[winBase + i]++;
+          stack.push({ap:add(x.ap,apValue[i]), gross:add(x.gross,apValue[i]), stock, used, winUsed, from:j});
         }
       }
     }
@@ -172,7 +200,7 @@
       }
       const bond = s.bond.map((x,i) => Math.min(caps[i], add(x,v.bond[i])));
       return {w:v.w, turn:s.turn+1, ap:p.ap-v.cost, tea, items, bond, stock, used:p.used, refunded, flags, tracks:track,
-        gross:p.gross, spentAP:add(s.spentAP,v.cost), swaps:s.swaps + +(s.last !== null && s.last !== v.setup),
+        winUsed:p.winUsed, gross:p.gross, spentAP:add(s.spentAP,v.cost), swaps:s.swaps + +(s.last !== null && s.last !== v.setup),
         last:v.setup, runs:s.runs+1, prev, action:v};
     }
     function score(s) {
@@ -187,7 +215,20 @@
         / (4 * (1 - 0.5 ** levels.length)) : 1;
       const constraints = rates.filter((_,i) => hard[i]);
       rules.forEach((l,i) => { if (l.min) constraints.push(Math.min(1,s.flags[i] / l.min)); });
-      const feasible = need.every((n,i) => !hard[i] || s.items[i] >= n) &&
+      let segOk = true;
+      if (hasSegApple) {
+        for (let w = 0; w < wi.size; w++) {
+          const baseIdx = w * ai.size;
+          for (let a = 0; a < ai.size; a++) {
+            const reqMin = periods[w].appleMin[a];
+            if (reqMin > 0) {
+              constraints.push(Math.min(1, s.winUsed[baseIdx + a] / reqMin));
+              if (s.winUsed[baseIdx + a] < reqMin) segOk = false;
+            }
+          }
+        }
+      }
+      const feasible = segOk && need.every((n,i) => !hard[i] || s.items[i] >= n) &&
         rules.every((l,i) => s.flags[i] >= l.min);
       let stones = 0;
       milestones.forEach((ms,i) => ms.forEach(([at,n]) => { if (s.bond[i] >= at) stones = add(stones,n); }));
@@ -220,7 +261,9 @@
     }
     function key(s) {
       // Same continuation and economic state; history is needed only for switch count and replay.
-      return JSON.stringify([s.w,s.turn,s.ap,s.tea,s.items,s.bond,s.stock,s.used,s.refunded,s.flags,s.tracks,s.last,s.spentAP]);
+      const parts = [s.w,s.turn,s.ap,s.tea,s.items,s.bond,s.stock,s.used,s.refunded,s.flags,s.tracks,s.last,s.spentAP];
+      if (hasSegApple) parts.push(s.winUsed);
+      return JSON.stringify(parts);
     }
     let layer = [score(start)];
     const horizon = periods.reduce((n,p) => add(n,p.count),0);
@@ -237,7 +280,7 @@
               v.minBond.some((x,i) => s.bond[i] < x)) continue;
           if (!timeline.has(v.w)) timeline.set(v.w,enter(s,v.w));
           const now = timeline.get(v.w);
-          if (now.turn >= periods[v.w].count) continue;
+          if (!now || now.turn >= periods[v.w].count) continue;
           const flags = sumVec(s.flags,v.counts);
           if (flags.some((n,i) => n > rules[i].max)) continue;
           const tea = now.tea.slice();
@@ -284,12 +327,24 @@
     }
     function summarize(a) {
       const s = a.s;
-      return { runs:s.runs, usedAp:s.spentAP, grossAppleAp:s.gross, netAppleAp:s.gross-dot(s.refunded,apValue),
+      const out = { runs:s.runs, usedAp:s.spentAP, grossAppleAp:s.gross, netAppleAp:s.gross-dot(s.refunded,apValue),
         apples:named(apples,s.used), returned:named(apples,s.refunded), leftAp:s.ap,
         materials:named(targets,s.items), missing:named(targets,need.map((n,i) => Math.max(0,n-s.items[i]))),
         materialUtility:a.utility, bond:named(people,s.bond), totalBond:s.bond.reduce(add,0),
         weightedBond:a.effective, stones:a.stones, switches:s.swaps,
         lockShortfall:named(locks,rules.map((r,i) => Math.max(0,r.min-s.flags[i]))) };
+      if (hasSegApple) {
+        const winApples = {}, winShortfall = {};
+        for (let w = 0; w < wi.size; w++) {
+          const baseIdx = w * ai.size;
+          const slice = s.winUsed.slice(baseIdx, baseIdx + ai.size);
+          winApples[windows[w].id] = named(apples, slice);
+          winShortfall[windows[w].id] = named(apples, periods[w].appleMin.map((m, i) => Math.max(0, m - slice[i])));
+        }
+        out.windowApples = winApples;
+        out.windowAppleShortfall = winShortfall;
+      }
+      return out;
     }
     function detail(a) {
       const steps = [];
