@@ -107,6 +107,7 @@ final class AppDependencies {
       catalogStore: catalogStore,
       catalogParser: parser,
       catalogTransport: transport,
+      imageCache: imageCache,
       captureRunner: resolvedCaptureRunner,
       captureLocator: resolvedCaptureLocator,
       captureTasksRootDir: captureTasksRootDir,
@@ -144,6 +145,8 @@ final class AppDependencies {
     GameDataCatalogStore? catalogStore,
     CatalogParserPort? catalogParser,
     CatalogTransportPort? catalogTransport,
+    LazyImageCache? imageCache,
+    ImageFetchPort? imageFetcher,
     FgoCaptureRunnerPort? captureRunner,
     FgoCaptureOutputLocator? captureLocator,
     String? captureTasksRootDir,
@@ -158,7 +161,26 @@ final class AppDependencies {
     Directory? ownedTemp;
     final GameDataCatalogStore resolvedCatalogStore;
     final LazyImageCache resolvedImageCache;
-    if (catalogStore != null) {
+    if (imageCache != null) {
+      resolvedImageCache = imageCache;
+      if (startupError == null) {
+        resolvedImageCache.open();
+      }
+      if (catalogStore != null) {
+        resolvedCatalogStore = catalogStore;
+        if (startupError == null && !resolvedCatalogStore.isOpen) {
+          resolvedCatalogStore.open();
+        }
+      } else {
+        ownedTemp = Directory.systemTemp.createTempSync('sheba_app_test_');
+        resolvedCatalogStore = GameDataCatalogStore(
+          rootDirectory: p.join(ownedTemp.path, 'gamedata'),
+        );
+        if (startupError == null) {
+          resolvedCatalogStore.open();
+        }
+      }
+    } else if (catalogStore != null) {
       resolvedCatalogStore = catalogStore;
       if (startupError == null && !resolvedCatalogStore.isOpen) {
         resolvedCatalogStore.open();
@@ -169,6 +191,9 @@ final class AppDependencies {
           'cache',
         ),
       );
+      if (startupError == null) {
+        resolvedImageCache.open();
+      }
     } else {
       ownedTemp = Directory.systemTemp.createTempSync('sheba_app_test_');
       resolvedCatalogStore = GameDataCatalogStore(
@@ -216,6 +241,8 @@ final class AppDependencies {
       catalogStore: resolvedCatalogStore,
       catalogParser: resolvedParser,
       catalogTransport: resolvedTransport,
+      imageCache: resolvedImageCache,
+      imageFetcher: imageFetcher ?? const OfflineImageFetchPort(),
       captureRunner: resolvedCaptureRunner,
       captureLocator: resolvedCaptureLocator,
       captureTasksRootDir: resolvedCaptureTasksDir,

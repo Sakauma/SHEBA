@@ -12,6 +12,7 @@ import '../design/sheba_components.dart';
 import '../design/sheba_formatters.dart';
 import '../design/sheba_split_pane.dart';
 import '../design/sheba_theme.dart';
+import '../features/roster/roster_dex_view.dart';
 import 'sheba_lens_mark.dart';
 import 'workspace_controller.dart';
 import 'workspace_models.dart';
@@ -197,6 +198,13 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
         subtitle: '查看已打开标签与当前计划',
         icon: Icons.space_dashboard_outlined,
         onExecute: () => _controller.selectRoute(ShellRoute.workspace),
+      ),
+      ShebaCommandEntry(
+        id: 'route_roster',
+        title: '切换到图鉴',
+        subtitle: '浏览游戏资料目录、账号持有实例与共享羁绊',
+        icon: Icons.menu_book_outlined,
+        onExecute: () => _controller.selectRoute(ShellRoute.roster),
       ),
       ShebaCommandEntry(
         id: 'route_accounts',
@@ -502,6 +510,20 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
       );
     }
 
+    if (_controller.route == ShellRoute.roster) {
+      return FocusScope(
+        node: _mainScope,
+        autofocus: true,
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: RosterDexView(
+            controller: _controller,
+            availableWidth: availableWidth,
+          ),
+        ),
+      );
+    }
+
     if (_controller.route == ShellRoute.accounts) {
       return FocusScope(
         node: _mainScope,
@@ -680,6 +702,18 @@ final class _NavigationRailContent extends StatelessWidget {
             compact: compactIconsOnly,
             onPressed: () {
               controller.selectRoute(ShellRoute.workspace);
+              onSelectComplete?.call();
+            },
+          ),
+          const SizedBox(height: 4),
+          _RailNavItem(
+            key: const Key('nav_roster'),
+            icon: Icons.menu_book_outlined,
+            label: '图鉴',
+            selected: controller.route == ShellRoute.roster,
+            compact: compactIconsOnly,
+            onPressed: () {
+              controller.selectRoute(ShellRoute.roster);
               onSelectComplete?.call();
             },
           ),

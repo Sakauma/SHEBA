@@ -12,6 +12,7 @@ import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 
 import '../design/sheba_theme.dart';
+import '../features/roster/roster_snapshot_mapper.dart';
 import 'workspace_models.dart';
 
 /// UI-facing view of a single located & validated FGOCapture export candidate
@@ -94,11 +95,13 @@ final class WorkspaceController extends ChangeNotifier {
     this._catalogStore,
     this._catalogParser,
     this._catalogTransport,
+    this._imageCache,
+    ImageFetchPort? imageFetcher,
     this._captureRunner,
     this._captureLocator,
     this._captureTasksRootDir,
     this._startupError,
-  }) {
+  }) : _imageFetcher = imageFetcher ?? const OfflineImageFetchPort() {
     if (_startupError == null) {
       _loadInitialState();
     }
@@ -116,6 +119,8 @@ final class WorkspaceController extends ChangeNotifier {
   final GameDataCatalogStore? _catalogStore;
   final CatalogParserPort? _catalogParser;
   final CatalogTransportPort? _catalogTransport;
+  final LazyImageCache? _imageCache;
+  final ImageFetchPort _imageFetcher;
   final FgoCaptureRunnerPort? _captureRunner;
   final FgoCaptureOutputLocator? _captureLocator;
   final String? _captureTasksRootDir;
@@ -127,6 +132,9 @@ final class WorkspaceController extends ChangeNotifier {
   ThemePreference _themePreference = ThemePreference.system;
   Region _selectedCatalogRegion = Region.cn;
   DataCatalogMetadata? _activeCatalogMetadata;
+  final Map<Region, DataCatalog?> _loadedCatalogsByRegion = {};
+  AccountSnapshotRecord? _activeAccountSnapshot;
+  RosterDataset _activeRosterDataset = RosterDataset(region: Region.cn);
   bool _canRollbackCatalog = false;
   bool _isUpdatingCatalog = false;
   ShebaError? _catalogError;
@@ -164,6 +172,19 @@ final class WorkspaceController extends ChangeNotifier {
   ThemePreference get themePreference => _themePreference;
   Region get selectedCatalogRegion => _selectedCatalogRegion;
   DataCatalogMetadata? get activeCatalogMetadata => _activeCatalogMetadata;
+  Region get activeRosterRegion =>
+      activeAccount?.region ?? _selectedCatalogRegion;
+  DataCatalog? get activeRosterCatalog =>
+      _loadedCatalogsByRegion[activeRosterRegion];
+  DataCatalogMetadata? get activeRosterCatalogMetadata =>
+      activeRosterCatalog?.metadata ??
+      (_catalogStore != null && _catalogStore.isOpen
+          ? _catalogStore.getActiveMetadata(activeRosterRegion)
+          : null);
+  AccountSnapshotRecord? get activeAccountSnapshot => _activeAccountSnapshot;
+  RosterDataset get activeRosterDataset => _activeRosterDataset;
+  LazyImageCache? get imageCache => _imageCache;
+  ImageFetchPort get imageFetcher => _imageFetcher;
   bool get canRollbackCatalog => _canRollbackCatalog;
   bool get isUpdatingCatalog => _isUpdatingCatalog;
   ShebaError? get catalogError => _catalogError;
@@ -328,7 +349,22 @@ final class WorkspaceController extends ChangeNotifier {
       _catalogRegionPreferences?.saveCatalogRegion(region);
     }
     _reloadCatalogMetadataOffline();
+    _reloadRosterOffline();
     notifyListeners();
+  }
+
+  /// Refreshes the game catalog for [activeRosterRegion] so the Roster Dex view
+  /// always updates the active account's server region directly.
+  Future<bool> refreshRosterCatalog() async {
+    final targetRegion = activeRosterRegion;
+    if (_selectedCatalogRegion != targetRegion) {
+      _selectedCatalogRegion = targetRegion;
+      if (_startupError == null) {
+        _catalogRegionPreferences?.saveCatalogRegion(targetRegion);
+      }
+      _reloadCatalogMetadataOffline();
+    }
+    return refreshCatalog();
   }
 
   /// Explicitly checks and downloads incremental catalog updates for the
@@ -359,6 +395,7 @@ final class WorkspaceController extends ChangeNotifier {
         return false;
       }
       _reloadCatalogMetadataOffline();
+      _reloadRosterOffline(invalidateRegion: targetRegion);
       return true;
     } catch (error) {
       if (_disposed) {
@@ -374,6 +411,7 @@ final class WorkspaceController extends ChangeNotifier {
               causeCode: 'catalog_refresh_failed',
             );
       _reloadCatalogMetadataOffline();
+      _reloadRosterOffline();
       return false;
     } finally {
       if (!_disposed) {
@@ -394,6 +432,7 @@ final class WorkspaceController extends ChangeNotifier {
       store.rollback(_selectedCatalogRegion);
       _catalogError = null;
       _reloadCatalogMetadataOffline();
+      _reloadRosterOffline(invalidateRegion: _selectedCatalogRegion);
       notifyListeners();
       return true;
     } catch (error) {
@@ -1144,6 +1183,7 @@ final class WorkspaceController extends ChangeNotifier {
       _diffOlderSnapshotId = null;
       _diffNewerSnapshotId = null;
       _selectedSnapshotDiff = null;
+      _reloadRosterOffline();
       return;
     }
 
@@ -1174,6 +1214,143 @@ final class WorkspaceController extends ChangeNotifier {
       _diffOlderSnapshotId = _selectedSnapshotDiff!.olderSnapshotId;
       _diffNewerSnapshotId = _selectedSnapshotDiff!.newerSnapshotId;
     }
+    _reloadRosterOffline();
+  }
+
+  void _reloadRosterOffline({Region? invalidateRegion}) {
+    if (invalidateRegion != null) {
+      _loadedCatalogsByRegion.remove(invalidateRegion);
+    }
+    final region = activeRosterRegion;
+    final store = _catalogStore;
+    final parser = _catalogParser;
+    if (!_loadedCatalogsByRegion.containsKey(region) &&
+        store != null &&
+        store.isOpen &&
+        parser != null) {
+      try {
+        _loadedCatalogsByRegion[region] = store.loadActiveCatalog(
+          region: region,
+          parser: parser,
+        );
+      } catch (error) {
+        _loadedCatalogsByRegion[region] = null;
+        _catalogError = error is ShebaError
+            ? error
+            : ShebaError(
+                kind: ShebaFailureKind.storageFailure,
+                summary: '读取本地游戏资料缓存失败，已降级为只读浏览',
+                nextAction: '尝试回滚资料版本或重新检查更新',
+                diagnosticDetail: 'catalog_load_failed: ${error.runtimeType}',
+                causeCode: 'catalog_load_failed',
+              );
+      }
+    }
+
+    AccountSnapshotRecord? activeSnapshot;
+    final acctStore = _accountStore;
+    final acctSummary = activeAccount;
+    if (acctStore != null &&
+        acctSummary != null &&
+        acctSummary.activeSnapshotId != null &&
+        _startupError == null) {
+      activeSnapshot = acctStore.getSnapshot(
+        accountKey: acctSummary.accountKey,
+        snapshotId: acctSummary.activeSnapshotId!,
+      );
+    }
+    _activeAccountSnapshot = activeSnapshot;
+
+    _activeRosterDataset = RosterViewBuilder.build(
+      region: region,
+      catalog: _loadedCatalogsByRegion[region],
+      account: activeSnapshot == null
+          ? null
+          : mapSnapshotToRosterInput(snapshot: activeSnapshot, region: region),
+    );
+  }
+
+  /// Creates an explicit plan draft tab for a selected servant instance from
+  /// the Roster Dex, pre-populating catalog upgrade materials when present,
+  /// and switches to the workspace only after the plan draft is created.
+  WorkspaceTab? createPlanDraftFromServant(
+    RosterServantEntry entry, {
+    RosterOwnedCardInput? instance,
+  }) {
+    final account = activeAccount;
+    if (account == null) {
+      return null;
+    }
+    final catalog = activeRosterCatalog;
+    final materialDemand = <DecimalId, int>{};
+    final catSvt = entry.catalog;
+    if (catSvt != null) {
+      final currentAsc = instance?.ascension ?? 0;
+      for (final stageEntry in catSvt.ascensionMaterials.entries) {
+        if (stageEntry.key >= currentAsc) {
+          for (final item in stageEntry.value.items.entries) {
+            materialDemand[item.key] =
+                (materialDemand[item.key] ?? 0) + item.value;
+          }
+        }
+      }
+      final currentSkills = instance?.skillLevels ?? const [1, 1, 1];
+      for (var s = 0; s < 3; s++) {
+        final curSkillLv = s < currentSkills.length && currentSkills[s] > 0
+            ? currentSkills[s]
+            : 1;
+        for (final stageEntry in catSvt.skillMaterials.entries) {
+          if (stageEntry.key >= curSkillLv) {
+            for (final item in stageEntry.value.items.entries) {
+              materialDemand[item.key] =
+                  (materialDemand[item.key] ?? 0) + item.value;
+            }
+          }
+        }
+      }
+    }
+
+    final targets = <PlanTargetLine>[];
+    var colorSlot = 0;
+    for (final demandEntry in materialDemand.entries) {
+      if (demandEntry.value <= 0) {
+        continue;
+      }
+      final rosterItem = _activeRosterDataset.itemsById[demandEntry.key];
+      final itemName = rosterItem?.displayName ??
+          catalog?.findItem(demandEntry.key)?.name ??
+          '道具 #${demandEntry.key.value}';
+      targets.add(
+        PlanTargetLine(
+          itemId: demandEntry.key.value,
+          name: itemName,
+          stock: rosterItem?.quantity ?? const DataPresence<int>.missing(),
+          requested: demandEntry.value,
+          projectedGain: 0,
+          colorSlot: colorSlot++,
+        ),
+      );
+    }
+
+    _draftSerial++;
+    final instanceTag = instance == null ? '' : ' · Lv.${instance.level}';
+    final tab = WorkspaceTab(
+      key: WorkspaceTabKey(
+        accountKey: account.accountKey,
+        objectType: WorkspaceObjectType.planDraft,
+        instanceUuid: 'plan-svt-${entry.svtId.value}-$_draftSerial',
+        revisionOrDraftId: 'draft-$_draftSerial',
+      ),
+      title: '养成 · ${entry.displayName}$instanceTag',
+      planDraft: PlanDraftConfig(
+        targets: targets,
+        baseSnapshotId: account.activeSnapshotId,
+      ),
+      isDirty: true,
+      jobStatus: WorkspaceJobStatus.waitingData,
+    );
+    openOrFocusTab(tab);
+    return tab;
   }
 
   /// Opens [tab] under its [WorkspaceTabKey.accountKey] or focuses the

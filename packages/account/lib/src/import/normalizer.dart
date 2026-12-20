@@ -631,7 +631,7 @@ final class CaptureNormalizer {
           );
         }
 
-        final costumeIds = _readIntList(row['costumeIds'])
+        final costumeIds = List<int>.of(_readIntList(row['costumeIds']))
           ..sort((a, b) => a.abs().compareTo(b.abs()));
 
         bondsByGroup[svtId.value] = SnapshotBondEntry(

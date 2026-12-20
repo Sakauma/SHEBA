@@ -244,26 +244,35 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
     }
 
     final servantsById = _parseServants(merged['servants']);
+    final craftEssencesById = _parseCraftEssences(merged['craftEssences']);
+    final commandCodesById = _parseCommandCodes(merged['commandCodes']);
+    final mysticCodesById = _parseMysticCodes(merged['mysticCodes']);
+    final classBoardsById = _parseClassBoards(merged['classBoards']);
     final itemsById = _parseItems(merged['items']);
     final wikiEvents = _parseWikiEvents(merged['wiki']);
     final eventsById = _parseEvents(merged['events'], wikiEvents);
-    final questsById = _parseQuests(
+    final warAndQuest = _parseWarsAndQuests(
       warsRaw: merged['wars'],
       questsRaw: merged['quests'],
       eventsById: eventsById,
     );
     final eventFreeDropsByQuestId = _parseDropData(
       dropDataRaw: merged['dropData'],
-      questsById: questsById,
+      questsById: warAndQuest.questsById,
       dataVersion: manifest.dataVersion,
     );
 
     return DataCatalog(
       metadata: metadata,
       servantsById: servantsById,
+      craftEssencesById: craftEssencesById,
+      commandCodesById: commandCodesById,
+      mysticCodesById: mysticCodesById,
+      classBoardsById: classBoardsById,
       itemsById: itemsById,
+      warsById: warAndQuest.warsById,
       eventsById: eventsById,
-      questsById: questsById,
+      questsById: warAndQuest.questsById,
       eventFreeDropsByQuestId: eventFreeDropsByQuestId,
     );
   }
@@ -339,33 +348,172 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
         continue;
       }
       final svtId = DecimalId(idRaw.toString());
-      final regions = <Region>{};
-      final rawRegions = map['regions'] as List<Object?>?;
-      if (rawRegions != null && rawRegions.isNotEmpty) {
-        for (final r in rawRegions) {
-          if (r is String) {
-            try {
-              regions.add(Region.fromCode(r));
-            } on FormatException {
-              // Ignore non-CN/JP regions cleanly.
-            }
-          }
-        }
-      } else {
-        regions.add(Region.jp);
-        if (map['releasedInCn'] == true) {
-          regions.add(Region.cn);
-        }
-      }
-      final bondRaw = (map['bondPoints'] as List<Object?>?) ?? const [];
+      final regions = _parseReleasedRegions(map);
+      final bondRaw = (map['bondGrowth'] as List<Object?>?) ??
+          (map['bondPoints'] as List<Object?>?) ??
+          const [];
+      final traits = _parseIntIdList(map['traits']);
+      final coinItemId = _parseCoinItemId(map);
+      final iconUrl = _extractCardIcon(map, extraBucket: 'ascension');
+
       result[svtId] = CatalogServant(
         svtId: svtId,
-        collectionNo: (map['collectionNo'] as int?) ?? 0,
+        collectionNo: (map['collectionNo'] as num?)?.toInt() ?? 0,
         name: (map['name'] as String?) ?? svtId.value,
-        rarity: (map['rarity'] as int?) ?? 0,
-        cost: (map['cost'] as int?) ?? 0,
+        classId: (map['classId'] as num?)?.toInt() ?? 0,
+        rarity: (map['rarity'] as num?)?.toInt() ?? 0,
+        cost: (map['cost'] as num?)?.toInt() ?? 0,
+        maxLevel: (map['lvMax'] as num?)?.toInt() ??
+            (map['maxLevel'] as num?)?.toInt() ??
+            0,
         releasedRegions: regions,
+        traits: traits,
         bondThresholds: [for (final p in bondRaw) (p! as num).toInt()],
+        ascensionMaterials: _parseIntStageMap(map['ascensionMaterials']),
+        skillMaterials: _parseIntStageMap(map['skillMaterials']),
+        appendSkillMaterials: _parseIntStageMap(map['appendSkillMaterials']),
+        costumeMaterials: _parseDecimalStageMap(map['costumeMaterials']),
+        coinItemId: coinItemId,
+        iconUrl: iconUrl,
+      );
+    }
+    return result;
+  }
+
+  Map<DecimalId, CatalogCraftEssence> _parseCraftEssences(Object? raw) {
+    final result = <DecimalId, CatalogCraftEssence>{};
+    for (final map in _iterEntityMaps(raw)) {
+      final idRaw = map['id'];
+      if (idRaw == null) {
+        continue;
+      }
+      final ceId = DecimalId(idRaw.toString());
+      result[ceId] = CatalogCraftEssence(
+        ceId: ceId,
+        collectionNo: (map['collectionNo'] as num?)?.toInt() ?? 0,
+        name: (map['name'] as String?) ?? ceId.value,
+        rarity: (map['rarity'] as num?)?.toInt() ?? 0,
+        cost: (map['cost'] as num?)?.toInt() ?? 0,
+        maxLevel: (map['lvMax'] as num?)?.toInt() ??
+            (map['maxLevel'] as num?)?.toInt() ??
+            100,
+        releasedRegions: _parseReleasedRegions(map),
+        iconUrl: _extractCardIcon(map, extraBucket: 'equip'),
+      );
+    }
+    return result;
+  }
+
+  Map<DecimalId, CatalogCommandCode> _parseCommandCodes(Object? raw) {
+    final result = <DecimalId, CatalogCommandCode>{};
+    for (final map in _iterEntityMaps(raw)) {
+      final idRaw = map['id'];
+      if (idRaw == null) {
+        continue;
+      }
+      final ccId = DecimalId(idRaw.toString());
+      result[ccId] = CatalogCommandCode(
+        ccId: ccId,
+        collectionNo: (map['collectionNo'] as num?)?.toInt() ?? 0,
+        name: (map['name'] as String?) ?? ccId.value,
+        rarity: (map['rarity'] as num?)?.toInt() ?? 0,
+        releasedRegions: _parseReleasedRegions(map),
+        iconUrl: _extractCardIcon(map, extraBucket: 'cc'),
+      );
+    }
+    return result;
+  }
+
+  Map<DecimalId, CatalogMysticCode> _parseMysticCodes(Object? raw) {
+    final result = <DecimalId, CatalogMysticCode>{};
+    for (final map in _iterEntityMaps(raw)) {
+      final idRaw = map['id'];
+      if (idRaw == null) {
+        continue;
+      }
+      final mcId = DecimalId(idRaw.toString());
+      final expRequired = map['expRequired'] as List<Object?>?;
+      final maxLevel = (map['maxLevel'] as num?)?.toInt() ??
+          (expRequired != null && expRequired.isNotEmpty
+              ? expRequired.length + 1
+              : 10);
+      String? iconUrl = (map['icon'] as String?)?.trim();
+      if (iconUrl == null || iconUrl.isEmpty) {
+        final extraAssets = map['extraAssets'];
+        if (extraAssets is Map<Object?, Object?>) {
+          final item = extraAssets['item'];
+          if (item is Map<Object?, Object?>) {
+            iconUrl = (item['male'] as String?) ?? (item['female'] as String?);
+          }
+        }
+      }
+      result[mcId] = CatalogMysticCode(
+        mcId: mcId,
+        name: (map['name'] as String?) ?? mcId.value,
+        maxLevel: maxLevel,
+        releasedRegions: _parseReleasedRegions(map),
+        iconUrl: iconUrl,
+      );
+    }
+    return result;
+  }
+
+  Map<DecimalId, CatalogClassBoard> _parseClassBoards(Object? raw) {
+    final result = <DecimalId, CatalogClassBoard>{};
+    for (final map in _iterEntityMaps(raw)) {
+      final idRaw = map['id'];
+      if (idRaw == null) {
+        continue;
+      }
+      final boardId = DecimalId(idRaw.toString());
+      final classIds = <int>[];
+      final rawClasses = map['classes'] as List<Object?>?;
+      if (rawClasses != null) {
+        for (final entry in rawClasses) {
+          if (entry is num) {
+            classIds.add(entry.toInt());
+          } else if (entry is Map<Object?, Object?> &&
+              entry['classId'] is num) {
+            classIds.add((entry['classId']! as num).toInt());
+          }
+        }
+      }
+      final squares = <CatalogClassBoardSquare>[];
+      final rawSquares = map['squares'] as List<Object?>?;
+      if (rawSquares != null) {
+        for (final sq in rawSquares) {
+          if (sq is! Map<Object?, Object?>) {
+            continue;
+          }
+          final sqId = (sq['id'] as num?)?.toInt();
+          if (sqId == null) {
+            continue;
+          }
+          final enhanceItems = _parseItemAmountCollection(sq['items']);
+          final lockObj = sq['lock'];
+          final lockItems = lockObj is Map<Object?, Object?>
+              ? _parseItemAmountCollection(lockObj['items'])
+              : const <DecimalId, int>{};
+          squares.add(
+            CatalogClassBoardSquare(
+              squareId: sqId,
+              lockItems: lockItems,
+              enhanceItems: enhanceItems,
+              priority: (sq['priority'] as num?)?.toInt() ?? 0,
+            ),
+          );
+        }
+      }
+      final parentId = (map['parentClassBoardBaseId'] as num?)?.toInt() ?? 0;
+      final numericBoardId = int.tryParse(boardId.value) ?? 0;
+      final isGrand = (map['isGrand'] as bool?) ??
+          (parentId > 0 || numericBoardId > 10000);
+      result[boardId] = CatalogClassBoard(
+        boardId: boardId,
+        name: (map['name'] as String?) ?? boardId.value,
+        classIds: classIds,
+        squares: squares,
+        isGrand: isGrand,
       );
     }
     return result;
@@ -382,10 +530,208 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
       result[itemId] = CatalogItem(
         itemId: itemId,
         name: (map['name'] as String?) ?? itemId.value,
-        category: (map['category'] as String?) ?? 'material',
+        category: _resolveItemCategory(itemId, map),
+        priority: (map['priority'] as num?)?.toInt() ?? 0,
+        iconUrl: (map['icon'] as String?)?.trim(),
       );
     }
     return result;
+  }
+
+  String _resolveItemCategory(DecimalId itemId, Map<String, Object?> map) {
+    final explicit = (map['category'] as String?)?.trim();
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit;
+    }
+    final type = (map['type'] as String?)?.toLowerCase() ?? '';
+    if (type == 'svtcoin') {
+      return 'coin';
+    }
+    if (type == 'eventpoint') {
+      return 'eventPoint';
+    }
+    if (type == 'eventitem') {
+      return 'event';
+    }
+    final numeric = int.tryParse(itemId.value) ?? 0;
+    if (numeric >= 6000 && numeric < 6300) {
+      return 'skill';
+    }
+    if (numeric >= 7000 && numeric < 7200) {
+      return 'ascension';
+    }
+    return 'material';
+  }
+
+  Set<Region> _parseReleasedRegions(Map<String, Object?> map) {
+    final regions = <Region>{};
+    final rawRegions = map['regions'] as List<Object?>?;
+    if (rawRegions != null && rawRegions.isNotEmpty) {
+      for (final r in rawRegions) {
+        if (r is String) {
+          try {
+            regions.add(Region.fromCode(r));
+          } on FormatException {
+            // Ignore non-CN/JP regions cleanly.
+          }
+        }
+      }
+      return regions;
+    }
+    regions.add(Region.jp);
+    if (map['releasedInCn'] == true) {
+      regions.add(Region.cn);
+    }
+    return regions;
+  }
+
+  List<int> _parseIntIdList(Object? raw) {
+    if (raw is! List<Object?>) {
+      return const [];
+    }
+    final out = <int>[];
+    for (final item in raw) {
+      if (item is num) {
+        out.add(item.toInt());
+      } else if (item is Map<Object?, Object?> && item['id'] is num) {
+        out.add((item['id']! as num).toInt());
+      }
+    }
+    return out;
+  }
+
+  DecimalId? _parseCoinItemId(Map<String, Object?> map) {
+    final direct = map['coinItemId'];
+    if (direct != null) {
+      return DecimalId(direct.toString());
+    }
+    final coin = map['coin'];
+    if (coin is Map<Object?, Object?>) {
+      final item = coin['item'];
+      if (item is Map<Object?, Object?> && item['id'] != null) {
+        return DecimalId(item['id'].toString());
+      }
+      if (coin['itemId'] != null) {
+        return DecimalId(coin['itemId'].toString());
+      }
+    }
+    return null;
+  }
+
+  String? _extractCardIcon(
+    Map<String, Object?> map, {
+    required String extraBucket,
+  }) {
+    final direct = (map['icon'] as String?)?.trim() ??
+        (map['face'] as String?)?.trim();
+    if (direct != null && direct.isNotEmpty) {
+      return direct;
+    }
+    final extraAssets = map['extraAssets'];
+    if (extraAssets is Map<Object?, Object?>) {
+      final faces = extraAssets['faces'];
+      if (faces is Map<Object?, Object?>) {
+        final bucket = faces[extraBucket];
+        if (bucket is Map<Object?, Object?> && bucket.isNotEmpty) {
+          for (final value in bucket.values) {
+            if (value is String && value.trim().isNotEmpty) {
+              return value.trim();
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  Map<int, CatalogUpgradeStage> _parseIntStageMap(Object? raw) {
+    if (raw is! Map<Object?, Object?>) {
+      return const {};
+    }
+    final result = <int, CatalogUpgradeStage>{};
+    for (final entry in raw.entries) {
+      final stageKey = int.tryParse(entry.key.toString());
+      if (stageKey == null) {
+        continue;
+      }
+      final stage = _parseUpgradeStage(entry.value);
+      if (stage != null) {
+        result[stageKey] = stage;
+      }
+    }
+    return result;
+  }
+
+  Map<DecimalId, CatalogUpgradeStage> _parseDecimalStageMap(Object? raw) {
+    if (raw is! Map<Object?, Object?>) {
+      return const {};
+    }
+    final result = <DecimalId, CatalogUpgradeStage>{};
+    for (final entry in raw.entries) {
+      final rawKey = entry.key.toString().trim();
+      if (rawKey.isEmpty || !RegExp(r'^\d+$').hasMatch(rawKey)) {
+        continue;
+      }
+      final stage = _parseUpgradeStage(entry.value);
+      if (stage != null) {
+        result[DecimalId(rawKey)] = stage;
+      }
+    }
+    return result;
+  }
+
+  CatalogUpgradeStage? _parseUpgradeStage(Object? raw) {
+    if (raw is! Map<Object?, Object?>) {
+      return null;
+    }
+    if (raw.containsKey('items') || raw.containsKey('qp')) {
+      final qp = (raw['qp'] as num?)?.toInt() ?? 0;
+      final items = _parseItemAmountCollection(raw['items']);
+      return CatalogUpgradeStage(items: items, qp: qp);
+    }
+    // Also support compact fixture maps `{ "6501": 10, "6502": 5 }`.
+    final items = <DecimalId, int>{};
+    for (final entry in raw.entries) {
+      final key = entry.key.toString().trim();
+      if (RegExp(r'^\d+$').hasMatch(key) && entry.value is num) {
+        items[DecimalId(key)] = (entry.value! as num).toInt();
+      }
+    }
+    return CatalogUpgradeStage(items: items);
+  }
+
+  Map<DecimalId, int> _parseItemAmountCollection(Object? raw) {
+    final out = <DecimalId, int>{};
+    if (raw is List<Object?>) {
+      for (final entry in raw) {
+        if (entry is! Map<Object?, Object?>) {
+          continue;
+        }
+        final amount = (entry['amount'] as num?)?.toInt() ??
+            (entry['num'] as num?)?.toInt() ??
+            0;
+        Object? idRaw = entry['itemId'];
+        if (idRaw == null && entry['item'] is Map<Object?, Object?>) {
+          idRaw = (entry['item']! as Map<Object?, Object?>)['id'];
+        }
+        if (idRaw != null && amount > 0) {
+          final id = DecimalId(idRaw.toString());
+          out[id] = (out[id] ?? 0) + amount;
+        }
+      }
+    } else if (raw is Map<Object?, Object?>) {
+      for (final entry in raw.entries) {
+        final key = entry.key.toString().trim();
+        if (RegExp(r'^\d+$').hasMatch(key) && entry.value is num) {
+          final amount = (entry.value! as num).toInt();
+          if (amount > 0) {
+            final id = DecimalId(key);
+            out[id] = (out[id] ?? 0) + amount;
+          }
+        }
+      }
+    }
+    return out;
   }
 
   Map<String, Map<String, Object?>> _parseWikiEvents(Object? wikiRaw) {
@@ -476,7 +822,7 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
     return result;
   }
 
-  Map<DecimalId, CatalogQuest> _parseQuests({
+  _WarsAndQuests _parseWarsAndQuests({
     required Object? warsRaw,
     required Object? questsRaw,
     required Map<DecimalId, CatalogEvent> eventsById,
@@ -488,12 +834,16 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
       }
     }
 
-    final result = <DecimalId, CatalogQuest>{};
+    final warsById = <DecimalId, CatalogWar>{};
+    final questsById = <DecimalId, CatalogQuest>{};
 
-    void addQuestMap(Map<String, Object?> map, {DecimalId? fallbackWarId}) {
+    DecimalId? addQuestMap(
+      Map<String, Object?> map, {
+      DecimalId? fallbackWarId,
+    }) {
       final idRaw = map['id'];
       if (idRaw == null) {
-        return;
+        return null;
       }
       final questId = DecimalId(idRaw.toString());
       final warId = map['warId'] != null
@@ -506,7 +856,7 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
           (map['isRepeatableFree'] as bool?) ?? (type == 'free');
       final isRaid =
           (map['isRepeatRaid'] as bool?) ?? (type == 'repeatraid');
-      result[questId] = CatalogQuest(
+      questsById[questId] = CatalogQuest(
         questId: questId,
         warId: warId,
         eventId: explicitEventId ?? warToEvent[warId],
@@ -519,21 +869,37 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
         openedAtUtc: _epochToUtc(map['openedAt'] as int?),
         closedAtUtc: _epochToUtc(map['closedAt'] as int?),
       );
+      return questId;
     }
 
     for (final warMap in _iterEntityMaps(warsRaw)) {
       final warId = warMap['id'] != null
           ? DecimalId(warMap['id'].toString())
           : DecimalId('0');
+      final warQuestIds = <DecimalId>[];
       final quests = warMap['quests'];
       for (final qMap in _iterEntityMaps(quests)) {
-        addQuestMap(qMap, fallbackWarId: warId);
+        final qId = addQuestMap(qMap, fallbackWarId: warId);
+        if (qId != null) {
+          warQuestIds.add(qId);
+        }
       }
+      final explicitEventId = warMap['eventId'] != null
+          ? DecimalId(warMap['eventId'].toString())
+          : null;
+      warsById[warId] = CatalogWar(
+        warId: warId,
+        name: (warMap['name'] as String?) ??
+            (warMap['longName'] as String?) ??
+            warId.value,
+        eventId: explicitEventId ?? warToEvent[warId],
+        questIds: warQuestIds,
+      );
     }
     for (final qMap in _iterEntityMaps(questsRaw)) {
       addQuestMap(qMap);
     }
-    return result;
+    return _WarsAndQuests(warsById: warsById, questsById: questsById);
   }
 
   Map<DecimalId, CatalogQuestDropStat> _parseDropData({
@@ -667,4 +1033,14 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
       isUtc: true,
     );
   }
+}
+
+final class _WarsAndQuests {
+  const _WarsAndQuests({
+    required this.warsById,
+    required this.questsById,
+  });
+
+  final Map<DecimalId, CatalogWar> warsById;
+  final Map<DecimalId, CatalogQuest> questsById;
 }

@@ -5,6 +5,7 @@ import 'package:sheba_contracts/sheba_contracts.dart';
 /// Top-level sections currently implemented in the desktop shell.
 enum ShellRoute {
   workspace,
+  roster,
   accounts,
 }
 

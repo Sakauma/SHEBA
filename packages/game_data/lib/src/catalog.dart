@@ -11,6 +11,43 @@ enum TimeEvidenceKind {
   unknown,
 }
 
+/// Pure presentation labels keyed by numeric FGO `classId` (never used as join
+/// keys).
+abstract final class CatalogClassLabels {
+  static const Map<int, String> byClassId = <int, String>{
+    1: 'Saber',
+    2: 'Archer',
+    3: 'Lancer',
+    4: 'Rider',
+    5: 'Caster',
+    6: 'Assassin',
+    7: 'Berserker',
+    8: 'Shielder',
+    9: 'Ruler',
+    10: 'Alterego',
+    11: 'Avenger',
+    23: 'MoonCancer',
+    25: 'Foreigner',
+    28: 'Pretender',
+    29: 'Beast',
+    30: 'UnBeast',
+  };
+
+  static String labelFor(int classId) =>
+      byClassId[classId] ?? (classId > 0 ? '职阶 #$classId' : '未知职阶');
+}
+
+/// Upgrade cost stage (ascension / skill / append skill / costume).
+final class CatalogUpgradeStage {
+  CatalogUpgradeStage({
+    required Map<DecimalId, int> items,
+    this.qp = 0,
+  }) : items = Map<DecimalId, int>.unmodifiable(items);
+
+  final Map<DecimalId, int> items;
+  final int qp;
+}
+
 /// Read-only servant metadata indexed by stable [svtId] (never display name).
 final class CatalogServant {
   CatalogServant({
@@ -20,19 +57,149 @@ final class CatalogServant {
     required this.rarity,
     required this.cost,
     required Set<Region> releasedRegions,
+    this.classId = 0,
+    this.maxLevel = 0,
+    List<int> traits = const [],
     List<int> bondThresholds = const [],
+    Map<int, CatalogUpgradeStage> ascensionMaterials = const {},
+    Map<int, CatalogUpgradeStage> skillMaterials = const {},
+    Map<int, CatalogUpgradeStage> appendSkillMaterials = const {},
+    Map<DecimalId, CatalogUpgradeStage> costumeMaterials = const {},
+    this.coinItemId,
+    this.iconUrl,
   })  : releasedRegions = Set<Region>.unmodifiable(releasedRegions),
-        bondThresholds = List<int>.unmodifiable(bondThresholds);
+        traits = List<int>.unmodifiable(traits),
+        bondThresholds = List<int>.unmodifiable(bondThresholds),
+        ascensionMaterials = Map<int, CatalogUpgradeStage>.unmodifiable(
+          ascensionMaterials,
+        ),
+        skillMaterials = Map<int, CatalogUpgradeStage>.unmodifiable(
+          skillMaterials,
+        ),
+        appendSkillMaterials = Map<int, CatalogUpgradeStage>.unmodifiable(
+          appendSkillMaterials,
+        ),
+        costumeMaterials = Map<DecimalId, CatalogUpgradeStage>.unmodifiable(
+          costumeMaterials,
+        );
 
   final DecimalId svtId;
   final int collectionNo;
   final String name;
+  final int classId;
   final int rarity;
   final int cost;
+  final int maxLevel;
   final Set<Region> releasedRegions;
+  final List<int> traits;
   final List<int> bondThresholds;
+  final Map<int, CatalogUpgradeStage> ascensionMaterials;
+  final Map<int, CatalogUpgradeStage> skillMaterials;
+  final Map<int, CatalogUpgradeStage> appendSkillMaterials;
+  final Map<DecimalId, CatalogUpgradeStage> costumeMaterials;
+  final DecimalId? coinItemId;
+  final String? iconUrl;
 
   bool isReleasedIn(Region region) => releasedRegions.contains(region);
+}
+
+/// Read-only craft essence metadata indexed by stable [ceId].
+final class CatalogCraftEssence {
+  CatalogCraftEssence({
+    required this.ceId,
+    required this.collectionNo,
+    required this.name,
+    required this.rarity,
+    required this.cost,
+    required Set<Region> releasedRegions,
+    this.maxLevel = 100,
+    this.iconUrl,
+  }) : releasedRegions = Set<Region>.unmodifiable(releasedRegions);
+
+  final DecimalId ceId;
+  final int collectionNo;
+  final String name;
+  final int rarity;
+  final int cost;
+  final int maxLevel;
+  final Set<Region> releasedRegions;
+  final String? iconUrl;
+
+  bool isReleasedIn(Region region) => releasedRegions.contains(region);
+}
+
+/// Read-only command code metadata indexed by stable [ccId].
+final class CatalogCommandCode {
+  CatalogCommandCode({
+    required this.ccId,
+    required this.collectionNo,
+    required this.name,
+    required this.rarity,
+    required Set<Region> releasedRegions,
+    this.iconUrl,
+  }) : releasedRegions = Set<Region>.unmodifiable(releasedRegions);
+
+  final DecimalId ccId;
+  final int collectionNo;
+  final String name;
+  final int rarity;
+  final Set<Region> releasedRegions;
+  final String? iconUrl;
+
+  bool isReleasedIn(Region region) => releasedRegions.contains(region);
+}
+
+/// Read-only mystic code metadata indexed by stable [mcId].
+final class CatalogMysticCode {
+  CatalogMysticCode({
+    required this.mcId,
+    required this.name,
+    required this.maxLevel,
+    required Set<Region> releasedRegions,
+    this.iconUrl,
+  }) : releasedRegions = Set<Region>.unmodifiable(releasedRegions);
+
+  final DecimalId mcId;
+  final String name;
+  final int maxLevel;
+  final Set<Region> releasedRegions;
+  final String? iconUrl;
+
+  bool isReleasedIn(Region region) => releasedRegions.contains(region);
+}
+
+/// Single unlock/enhance square inside a [CatalogClassBoard].
+final class CatalogClassBoardSquare {
+  CatalogClassBoardSquare({
+    required this.squareId,
+    Map<DecimalId, int> lockItems = const {},
+    Map<DecimalId, int> enhanceItems = const {},
+    this.priority = 0,
+  })  : lockItems = Map<DecimalId, int>.unmodifiable(lockItems),
+        enhanceItems = Map<DecimalId, int>.unmodifiable(enhanceItems);
+
+  final int squareId;
+  final Map<DecimalId, int> lockItems;
+  final Map<DecimalId, int> enhanceItems;
+  final int priority;
+}
+
+/// Read-only class score board indexed by stable [boardId].
+final class CatalogClassBoard {
+  CatalogClassBoard({
+    required this.boardId,
+    required this.name,
+    List<int> classIds = const [],
+    List<CatalogClassBoardSquare> squares = const [],
+    this.isGrand = false,
+  })  : classIds = List<int>.unmodifiable(classIds),
+        squares = List<CatalogClassBoardSquare>.unmodifiable(squares);
+
+  final DecimalId boardId;
+  final String name;
+  final List<int> classIds;
+  final List<CatalogClassBoardSquare> squares;
+  final bool isGrand;
 }
 
 /// Read-only item / material / currency catalog entry.
@@ -41,11 +208,30 @@ final class CatalogItem {
     required this.itemId,
     required this.name,
     required this.category,
+    this.priority = 0,
+    this.iconUrl,
   });
 
   final DecimalId itemId;
   final String name;
   final String category;
+  final int priority;
+  final String? iconUrl;
+}
+
+/// Read-only war / chapter record indexed by stable [warId].
+final class CatalogWar {
+  CatalogWar({
+    required this.warId,
+    required this.name,
+    this.eventId,
+    List<DecimalId> questIds = const [],
+  }) : questIds = List<DecimalId>.unmodifiable(questIds);
+
+  final DecimalId warId;
+  final String name;
+  final DecimalId? eventId;
+  final List<DecimalId> questIds;
 }
 
 /// Regional farming window vs post-event shop exchange window.
@@ -179,7 +365,8 @@ final class CatalogQuestDropStat {
   }
 }
 
-/// Versioned, immutable read-only game data catalog (`DataCatalog`).
+/// Versioned, immutable read-only game data catalog (`DataCatalog`) indexed
+/// exclusively by stable [DecimalId] / collection numbers (never display names).
 final class DataCatalog {
   DataCatalog({
     required this.metadata,
@@ -188,29 +375,151 @@ final class DataCatalog {
     required Map<DecimalId, CatalogEvent> eventsById,
     required Map<DecimalId, CatalogQuest> questsById,
     required Map<DecimalId, CatalogQuestDropStat> eventFreeDropsByQuestId,
+    Map<DecimalId, CatalogCraftEssence> craftEssencesById = const {},
+    Map<DecimalId, CatalogCommandCode> commandCodesById = const {},
+    Map<DecimalId, CatalogMysticCode> mysticCodesById = const {},
+    Map<DecimalId, CatalogClassBoard> classBoardsById = const {},
+    Map<DecimalId, CatalogWar> warsById = const {},
   })  : servantsById = Map<DecimalId, CatalogServant>.unmodifiable(servantsById),
+        craftEssencesById = Map<DecimalId, CatalogCraftEssence>.unmodifiable(
+          craftEssencesById,
+        ),
+        commandCodesById = Map<DecimalId, CatalogCommandCode>.unmodifiable(
+          commandCodesById,
+        ),
+        mysticCodesById = Map<DecimalId, CatalogMysticCode>.unmodifiable(
+          mysticCodesById,
+        ),
+        classBoardsById = Map<DecimalId, CatalogClassBoard>.unmodifiable(
+          classBoardsById,
+        ),
         itemsById = Map<DecimalId, CatalogItem>.unmodifiable(itemsById),
+        warsById = Map<DecimalId, CatalogWar>.unmodifiable(warsById),
         eventsById = Map<DecimalId, CatalogEvent>.unmodifiable(eventsById),
         questsById = Map<DecimalId, CatalogQuest>.unmodifiable(questsById),
         eventFreeDropsByQuestId =
             Map<DecimalId, CatalogQuestDropStat>.unmodifiable(
           eventFreeDropsByQuestId,
-        );
+        ),
+        svtIdByCollectionNo = Map<int, DecimalId>.unmodifiable({
+          for (final svt in servantsById.values)
+            if (svt.collectionNo > 0) svt.collectionNo: svt.svtId,
+        }),
+        ceIdByCollectionNo = Map<int, DecimalId>.unmodifiable({
+          for (final ce in craftEssencesById.values)
+            if (ce.collectionNo > 0) ce.collectionNo: ce.ceId,
+        }),
+        ccIdByCollectionNo = Map<int, DecimalId>.unmodifiable({
+          for (final cc in commandCodesById.values)
+            if (cc.collectionNo > 0) cc.collectionNo: cc.ccId,
+        }),
+        questIdsByEventId = _buildQuestIdsByEvent(questsById),
+        questIdsByWarId = _buildQuestIdsByWar(questsById);
 
   final DataCatalogMetadata metadata;
   final Map<DecimalId, CatalogServant> servantsById;
+  final Map<DecimalId, CatalogCraftEssence> craftEssencesById;
+  final Map<DecimalId, CatalogCommandCode> commandCodesById;
+  final Map<DecimalId, CatalogMysticCode> mysticCodesById;
+  final Map<DecimalId, CatalogClassBoard> classBoardsById;
   final Map<DecimalId, CatalogItem> itemsById;
+  final Map<DecimalId, CatalogWar> warsById;
   final Map<DecimalId, CatalogEvent> eventsById;
   final Map<DecimalId, CatalogQuest> questsById;
   final Map<DecimalId, CatalogQuestDropStat> eventFreeDropsByQuestId;
+
+  final Map<int, DecimalId> svtIdByCollectionNo;
+  final Map<int, DecimalId> ceIdByCollectionNo;
+  final Map<int, DecimalId> ccIdByCollectionNo;
+  final Map<DecimalId, List<DecimalId>> questIdsByEventId;
+  final Map<DecimalId, List<DecimalId>> questIdsByWarId;
 
   Region get region => metadata.region;
   String get dataVersion => metadata.dataVersion;
 
   CatalogServant? findServant(DecimalId svtId) => servantsById[svtId];
+
+  CatalogServant? findServantByCollectionNo(int collectionNo) {
+    final id = svtIdByCollectionNo[collectionNo];
+    return id == null ? null : servantsById[id];
+  }
+
+  CatalogCraftEssence? findCraftEssence(DecimalId ceId) =>
+      craftEssencesById[ceId];
+
+  CatalogCraftEssence? findCraftEssenceByCollectionNo(int collectionNo) {
+    final id = ceIdByCollectionNo[collectionNo];
+    return id == null ? null : craftEssencesById[id];
+  }
+
+  CatalogCommandCode? findCommandCode(DecimalId ccId) => commandCodesById[ccId];
+
+  CatalogMysticCode? findMysticCode(DecimalId mcId) => mysticCodesById[mcId];
+
+  CatalogClassBoard? findClassBoard(DecimalId boardId) =>
+      classBoardsById[boardId];
+
+  CatalogClassBoard? findClassBoardForClassId(
+    int classId, {
+    bool grand = false,
+  }) {
+    for (final board in classBoardsById.values) {
+      if (board.isGrand == grand && board.classIds.contains(classId)) {
+        return board;
+      }
+    }
+    return null;
+  }
+
   CatalogItem? findItem(DecimalId itemId) => itemsById[itemId];
+  CatalogWar? findWar(DecimalId warId) => warsById[warId];
   CatalogEvent? findEvent(DecimalId eventId) => eventsById[eventId];
   CatalogQuest? findQuest(DecimalId questId) => questsById[questId];
+
+  List<CatalogQuest> questsForEvent(DecimalId eventId) {
+    final ids = questIdsByEventId[eventId];
+    if (ids == null || ids.isEmpty) {
+      return const [];
+    }
+    return [for (final id in ids) ?questsById[id]];
+  }
+
+  List<CatalogQuest> questsForWar(DecimalId warId) {
+    final ids = questIdsByWarId[warId];
+    if (ids == null || ids.isEmpty) {
+      return const [];
+    }
+    return [for (final id in ids) ?questsById[id]];
+  }
+
+  static Map<DecimalId, List<DecimalId>> _buildQuestIdsByEvent(
+    Map<DecimalId, CatalogQuest> questsById,
+  ) {
+    final grouped = <DecimalId, List<DecimalId>>{};
+    for (final quest in questsById.values) {
+      final eventId = quest.eventId;
+      if (eventId != null) {
+        grouped.putIfAbsent(eventId, () => []).add(quest.questId);
+      }
+    }
+    return Map<DecimalId, List<DecimalId>>.unmodifiable({
+      for (final entry in grouped.entries)
+        entry.key: List<DecimalId>.unmodifiable(entry.value),
+    });
+  }
+
+  static Map<DecimalId, List<DecimalId>> _buildQuestIdsByWar(
+    Map<DecimalId, CatalogQuest> questsById,
+  ) {
+    final grouped = <DecimalId, List<DecimalId>>{};
+    for (final quest in questsById.values) {
+      grouped.putIfAbsent(quest.warId, () => []).add(quest.questId);
+    }
+    return Map<DecimalId, List<DecimalId>>.unmodifiable({
+      for (final entry in grouped.entries)
+        entry.key: List<DecimalId>.unmodifiable(entry.value),
+    });
+  }
 
   /// Validates required tables, referential integrity, non-negative drop stats,
   /// and executes a minimal-sample smoke lookup before any pointer swap.

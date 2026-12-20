@@ -195,6 +195,231 @@ void main() {
       );
     });
 
+    test('parses extended P2.01 catalog shards: servant upgrade costs, CEs, CCs, MCs, classBoards, wars, and reverse indices', () async {
+      final tempDir = Directory.systemTemp.createTempSync('sheba_chaldea_p201_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final shardContents = <String, String>{
+        'servants.json': jsonEncode([
+          {
+            'id': 100100,
+            'collectionNo': 2,
+            'name': '阿尔托莉雅',
+            'classId': 1,
+            'rarity': 5,
+            'cost': 16,
+            'lvMax': 90,
+            'regions': ['JP', 'CN'],
+            'traits': [
+              1000,
+              {'id': 2001},
+            ],
+            'bondGrowth': [0, 1000, 3000, 6000],
+            'ascensionMaterials': {
+              '0': {
+                'items': [
+                  {
+                    'item': {'id': 7001},
+                    'amount': 5,
+                  },
+                ],
+                'qp': 100000,
+              },
+            },
+            'skillMaterials': {
+              '1': {
+                'items': [
+                  {'itemId': 6501, 'amount': 12},
+                ],
+                'qp': 200000,
+              },
+            },
+            'appendSkillMaterials': {
+              '1': {
+                'items': [
+                  {'itemId': 6501, 'amount': 6},
+                ],
+                'qp': 200000,
+              },
+            },
+            'costumeMaterials': {
+              '100101': {
+                'items': [
+                  {'itemId': 6501, 'amount': 5},
+                ],
+                'qp': 3000000,
+              },
+            },
+            'coin': {
+              'item': {'id': 90100100},
+            },
+            'extraAssets': {
+              'faces': {
+                'ascension': {
+                  '1': 'https://example.invalid/faces/100100.png',
+                },
+              },
+            },
+          },
+        ]),
+        'craft_essences.json': jsonEncode([
+          {
+            'id': 940001,
+            'collectionNo': 34,
+            'name': '宝石翁',
+            'rarity': 5,
+            'cost': 12,
+            'lvMax': 100,
+            'regions': ['JP', 'CN'],
+            'icon': 'https://example.invalid/ce/940001.png',
+          },
+        ]),
+        'command_codes.json': jsonEncode([
+          {
+            'id': 3001,
+            'collectionNo': 1,
+            'name': '幸运之兽',
+            'rarity': 5,
+            'regions': ['JP', 'CN'],
+          },
+        ]),
+        'mystic_codes.json': jsonEncode({
+          '200': {
+            'id': 200,
+            'name': '决战用迦勒底制服',
+            'expRequired': [100, 200, 300, 400, 500, 600, 700, 800, 900],
+            'regions': ['JP', 'CN'],
+          },
+        }),
+        'class_boards.json': jsonEncode({
+          '1': {
+            'id': 1,
+            'name': 'Saber 星盘',
+            'classes': [
+              {'classId': 1},
+            ],
+            'squares': [
+              {
+                'id': 101,
+                'priority': 1,
+                'items': [
+                  {
+                    'item': {'id': 6501},
+                    'amount': 10,
+                  },
+                ],
+                'lock': {
+                  'items': [
+                    {
+                      'item': {'id': 7001},
+                      'amount': 2,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+        'items.json': jsonEncode({
+          '6501': {
+            'id': 6501,
+            'name': '英雄之证',
+            'category': 'material',
+            'priority': 25,
+            'icon': 'https://example.invalid/item/6501.png',
+          },
+          '7001': {
+            'id': 7001,
+            'name': '剑阶银棋',
+            'category': 'ascension',
+            'priority': 10,
+          },
+        }),
+        'wars.json': jsonEncode({
+          '100': {
+            'id': 100,
+            'name': '冬木',
+            'quests': [
+              {'id': 100001, 'warId': 100, 'name': 'X-F', 'type': 'free', 'consume': 6},
+            ],
+          },
+        }),
+      };
+
+      final shardBytes = <String, Uint8List>{};
+      final filesMap = <String, Object?>{};
+      void register(String key, String filename) {
+        final bytes = Uint8List.fromList(utf8.encode(shardContents[filename]!));
+        shardBytes[filename] = bytes;
+        filesMap[filename] = {
+          'key': key,
+          'filename': filename,
+          'size': bytes.length,
+          'timestamp': 1796000100,
+          'hash': crypto.md5.convert(bytes).toString(),
+        };
+      }
+
+      register('servants', 'servants.json');
+      register('craftEssences', 'craft_essences.json');
+      register('commandCodes', 'command_codes.json');
+      register('mysticCodes', 'mystic_codes.json');
+      register('classBoards', 'class_boards.json');
+      register('items', 'items.json');
+      register('wars', 'wars.json');
+
+      final manifestBytes = Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({
+            'timestamp': 1796000100,
+            'dataVersion': '2026.12.p201',
+            'regions': ['CN', 'JP'],
+            'files': filesMap,
+          }),
+        ),
+      );
+
+      final store = GameDataCatalogStore(
+        rootDirectory: '${tempDir.path}${Platform.pathSeparator}gamedata',
+      )..open();
+      addTearDown(store.close);
+
+      const parser = ChaldeaCatalogParser();
+      await store.updateCatalog(
+        region: Region.cn,
+        transport: _MapTransport(manifestBytes, shardBytes),
+        parser: parser,
+      );
+
+      final catalog = store.loadActiveCatalog(region: Region.cn, parser: parser)!;
+      final svt = catalog.findServantByCollectionNo(2)!;
+      expect(svt.svtId, equals(DecimalId('100100')));
+      expect(svt.classId, equals(1));
+      expect(svt.maxLevel, equals(90));
+      expect(svt.traits, equals([1000, 2001]));
+      expect(svt.bondThresholds, equals([0, 1000, 3000, 6000]));
+      expect(svt.ascensionMaterials[0]!.items[DecimalId('7001')], equals(5));
+      expect(svt.ascensionMaterials[0]!.qp, equals(100000));
+      expect(svt.skillMaterials[1]!.items[DecimalId('6501')], equals(12));
+      expect(svt.appendSkillMaterials[1]!.items[DecimalId('6501')], equals(6));
+      expect(svt.costumeMaterials[DecimalId('100101')]!.items[DecimalId('6501')], equals(5));
+      expect(svt.coinItemId, equals(DecimalId('90100100')));
+      expect(svt.iconUrl, equals('https://example.invalid/faces/100100.png'));
+
+      expect(catalog.findCraftEssenceByCollectionNo(34)!.ceId, equals(DecimalId('940001')));
+      expect(catalog.findCommandCode(DecimalId('3001'))!.name, equals('幸运之兽'));
+      expect(catalog.findMysticCode(DecimalId('200'))!.maxLevel, equals(10));
+
+      final saberBoard = catalog.findClassBoardForClassId(1)!;
+      expect(saberBoard.boardId, equals(DecimalId('1')));
+      expect(saberBoard.squares.single.enhanceItems[DecimalId('6501')], equals(10));
+      expect(saberBoard.squares.single.lockItems[DecimalId('7001')], equals(2));
+
+      expect(catalog.findItem(DecimalId('6501'))!.priority, equals(25));
+      expect(catalog.findWar(DecimalId('100'))!.questIds, equals([DecimalId('100001')]));
+      expect(catalog.questsForWar(DecimalId('100')), hasLength(1));
+    });
+
     test('rejects mismatched region and unsupported schemaVersion in manifest', () {
       const parser = ChaldeaCatalogParser();
       final jpOnlyManifest = Uint8List.fromList(
