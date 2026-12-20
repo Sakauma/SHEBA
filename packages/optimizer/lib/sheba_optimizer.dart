@@ -3,5 +3,8 @@ library;
 
 export 'src/input_builder.dart';
 export 'src/models.dart';
+export 'src/replay_verifier.dart';
+export 'src/reward_compiler.dart';
 export 'src/validator.dart';
+export 'src/window_compiler.dart';
 export 'src/worker.dart';
