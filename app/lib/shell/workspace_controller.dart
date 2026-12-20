@@ -86,6 +86,12 @@ final class WorkspaceController extends ChangeNotifier {
   ImportValidationReport? _pendingImportPreview;
   ShebaError? _importError;
   SnapshotCommitResult? _lastImportCommit;
+  SnapshotDiff? _conflictPreviewDiff;
+  List<AccountSnapshotRecord> _activeAccountSnapshots = const [];
+  AccountReport? _activeAccountReport;
+  String? _diffOlderSnapshotId;
+  String? _diffNewerSnapshotId;
+  SnapshotDiff? _selectedSnapshotDiff;
   AccountKey? _activeAccountKey;
   int _snapshotSerial = 0;
 
@@ -107,6 +113,13 @@ final class WorkspaceController extends ChangeNotifier {
   ImportValidationReport? get pendingImportPreview => _pendingImportPreview;
   ShebaError? get importError => _importError;
   SnapshotCommitResult? get lastImportCommit => _lastImportCommit;
+  SnapshotDiff? get conflictPreviewDiff => _conflictPreviewDiff;
+  List<AccountSnapshotRecord> get activeAccountSnapshots =>
+      _activeAccountSnapshots;
+  AccountReport? get activeAccountReport => _activeAccountReport;
+  String? get diffOlderSnapshotId => _diffOlderSnapshotId;
+  String? get diffNewerSnapshotId => _diffNewerSnapshotId;
+  SnapshotDiff? get selectedSnapshotDiff => _selectedSnapshotDiff;
   AccountKey? get activeAccountKey => _activeAccountKey;
   ShebaError? get startupError => _startupError;
 
@@ -208,6 +221,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (_activeAccountKey != null) {
       _ensureBucketLoaded(_activeAccountKey!);
     }
+    _reloadActiveAccountReport();
   }
 
   void _reloadCatalogMetadataOffline() {
@@ -391,9 +405,13 @@ final class WorkspaceController extends ChangeNotifier {
     // is invalidated on arrival.
     _requestSeq++;
     _activeAccountKey = accountKey;
+    _conflictPreviewDiff = null;
+    _diffOlderSnapshotId = null;
+    _diffNewerSnapshotId = null;
     if (accountKey != null) {
       _ensureBucketLoaded(accountKey);
     }
+    _reloadActiveAccountReport();
     if (_startupError == null) {
       _accountSummaries.saveActiveAccountKey(accountKey);
     }
@@ -414,10 +432,13 @@ final class WorkspaceController extends ChangeNotifier {
         !_accounts.any((a) => a.accountKey == _activeAccountKey)) {
       _requestSeq++;
       _activeAccountKey = _accounts.isEmpty ? null : _accounts.first.accountKey;
+      _diffOlderSnapshotId = null;
+      _diffNewerSnapshotId = null;
     }
     if (_activeAccountKey != null) {
       _ensureBucketLoaded(_activeAccountKey!);
     }
+    _reloadActiveAccountReport();
     notifyListeners();
   }
 
@@ -462,9 +483,12 @@ final class WorkspaceController extends ChangeNotifier {
       if (_activeAccountKey != profile.accountKey) {
         _requestSeq++;
         _activeAccountKey = profile.accountKey;
+        _diffOlderSnapshotId = null;
+        _diffNewerSnapshotId = null;
         _ensureBucketLoaded(profile.accountKey);
         _accountSummaries.saveActiveAccountKey(profile.accountKey);
       }
+      _reloadActiveAccountReport();
       notifyListeners();
       return profile;
     } on ShebaError catch (error) {
@@ -503,11 +527,13 @@ final class WorkspaceController extends ChangeNotifier {
       );
       _pendingImportPreview = report;
       _importError = null;
+      _conflictPreviewDiff = null;
       notifyListeners();
       return report;
     } on ShebaError catch (error) {
       _pendingImportPreview = null;
       _importError = error;
+      _conflictPreviewDiff = null;
       notifyListeners();
       return null;
     }
@@ -535,11 +561,13 @@ final class WorkspaceController extends ChangeNotifier {
       );
       _pendingImportPreview = report;
       _importError = null;
+      _conflictPreviewDiff = null;
       notifyListeners();
       return report;
     } on ShebaError catch (error) {
       _pendingImportPreview = null;
       _importError = error;
+      _conflictPreviewDiff = null;
       notifyListeners();
       return null;
     }
@@ -567,12 +595,14 @@ final class WorkspaceController extends ChangeNotifier {
       return null;
     }
 
+    AccountProfile? profile;
+    AccountSnapshotRecord? candidateSnapshot;
     try {
       final draft = preview.draft;
       final effectiveAlias = (alias != null && alias.trim().isNotEmpty)
           ? alias.trim()
           : (draft.masterName ?? 'ID ${draft.gameUserId.value}');
-      final profile = store.registerAccount(
+      profile = store.registerAccount(
         region: region,
         channel: channel,
         gameUserId: draft.gameUserId,
@@ -582,13 +612,13 @@ final class WorkspaceController extends ChangeNotifier {
       _snapshotSerial++;
       final snapshotId =
           'snap_${DateTime.now().toUtc().microsecondsSinceEpoch}_$_snapshotSerial';
-      final snapshot = draft.toSnapshotRecord(
+      candidateSnapshot = draft.toSnapshotRecord(
         accountKey: profile.accountKey,
         snapshotId: snapshotId,
       );
       _requestSeq++;
       final commitResult = store.commitSnapshot(
-        snapshot: snapshot,
+        snapshot: candidateSnapshot,
         requestContext: RequestContext(
           accountKey: profile.accountKey,
           requestId: _requestSeq,
@@ -598,6 +628,7 @@ final class WorkspaceController extends ChangeNotifier {
       _lastImportCommit = commitResult;
       _pendingImportPreview = null;
       _importError = null;
+      _conflictPreviewDiff = null;
       _accounts = List<AccountSummary>.unmodifiable(
         _accountSummaries.listAccounts(),
       );
@@ -609,10 +640,31 @@ final class WorkspaceController extends ChangeNotifier {
         _ensureBucketLoaded(profile.accountKey);
         _accountSummaries.saveActiveAccountKey(profile.accountKey);
       }
+      _diffOlderSnapshotId = null;
+      _diffNewerSnapshotId = null;
+      _reloadActiveAccountReport();
       notifyListeners();
       return commitResult;
     } on ShebaError catch (error) {
       _importError = error;
+      if (error.causeCode == 'snapshot.same_timestamp_conflict' &&
+          profile != null &&
+          candidateSnapshot != null &&
+          candidateSnapshot.serverAtUtc != null) {
+        final existing = store.findSameTimestampSnapshot(
+          accountKey: profile.accountKey,
+          serverAtUtc: candidateSnapshot.serverAtUtc!,
+        );
+        _conflictPreviewDiff = existing == null
+            ? null
+            : SnapshotDiffEngine.compare(
+                older: existing,
+                newer: candidateSnapshot,
+              );
+        _reloadActiveAccountReport();
+      } else {
+        _conflictPreviewDiff = null;
+      }
       notifyListeners();
       return null;
     }
@@ -621,13 +673,149 @@ final class WorkspaceController extends ChangeNotifier {
   void clearImportPreview() {
     if (_pendingImportPreview == null &&
         _importError == null &&
-        _lastImportCommit == null) {
+        _lastImportCommit == null &&
+        _conflictPreviewDiff == null) {
       return;
     }
     _pendingImportPreview = null;
     _importError = null;
     _lastImportCommit = null;
+    _conflictPreviewDiff = null;
     notifyListeners();
+  }
+
+  /// Selects two snapshots owned by the active account to compare in the diff
+  /// view. Rejects cross-account or unknown IDs without mutating state.
+  void selectDiffPair({
+    required String olderSnapshotId,
+    required String newerSnapshotId,
+  }) {
+    AccountSnapshotRecord? older;
+    AccountSnapshotRecord? newer;
+    for (final s in _activeAccountSnapshots) {
+      if (s.snapshotId == olderSnapshotId) {
+        older = s;
+      }
+      if (s.snapshotId == newerSnapshotId) {
+        newer = s;
+      }
+    }
+    if (older == null || newer == null) {
+      return;
+    }
+    _diffOlderSnapshotId = olderSnapshotId;
+    _diffNewerSnapshotId = newerSnapshotId;
+    _selectedSnapshotDiff = SnapshotDiffEngine.compare(
+      older: older,
+      newer: newer,
+    );
+    notifyListeners();
+  }
+
+  /// Reverts the active account's `activeSnapshotId` to an existing historical
+  /// snapshot, refreshing the report and diff view cleanly.
+  bool revertActiveSnapshot(String targetSnapshotId) {
+    final store = _accountStore;
+    final accountKey = _activeAccountKey;
+    if (store == null || accountKey == null || _startupError != null) {
+      return false;
+    }
+    try {
+      _requestSeq++;
+      store.revertActiveSnapshot(
+        accountKey: accountKey,
+        targetSnapshotId: targetSnapshotId,
+        requestContext: RequestContext(
+          accountKey: accountKey,
+          requestId: _requestSeq,
+        ),
+      );
+      _accountError = null;
+      _accounts = List<AccountSummary>.unmodifiable(
+        _accountSummaries.listAccounts(),
+      );
+      _accountProfiles = List<AccountProfile>.unmodifiable(
+        store.listProfiles(),
+      );
+      _diffOlderSnapshotId = null;
+      _diffNewerSnapshotId = null;
+      _reloadActiveAccountReport();
+      notifyListeners();
+      return true;
+    } on ShebaError catch (error) {
+      _accountError = error;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Confirms pending Layer-3 execution progress events against a newer
+  /// snapshot owned by the active account.
+  int confirmPlanExecutions({
+    required String planId,
+    required String snapshotId,
+    required List<String> eventIds,
+  }) {
+    final store = _accountStore;
+    final accountKey = _activeAccountKey;
+    if (store == null || accountKey == null || _startupError != null) {
+      return 0;
+    }
+    _requestSeq++;
+    final updated = store.confirmExecutionsCoveredBySnapshot(
+      accountKey: accountKey,
+      planId: planId,
+      snapshotId: snapshotId,
+      eventIds: eventIds,
+      requestContext: RequestContext(
+        accountKey: accountKey,
+        requestId: _requestSeq,
+      ),
+    );
+    _reloadActiveAccountReport();
+    notifyListeners();
+    return updated;
+  }
+
+  void _reloadActiveAccountReport() {
+    final store = _accountStore;
+    final key = _activeAccountKey;
+    if (store == null || key == null || _startupError != null) {
+      _activeAccountSnapshots = const [];
+      _activeAccountReport = null;
+      _diffOlderSnapshotId = null;
+      _diffNewerSnapshotId = null;
+      _selectedSnapshotDiff = null;
+      return;
+    }
+
+    final snapshots = store.listSnapshots(key);
+    _activeAccountSnapshots = List<AccountSnapshotRecord>.unmodifiable(
+      snapshots,
+    );
+
+    final validIds = {for (final s in snapshots) s.snapshotId};
+    if (_diffOlderSnapshotId != null &&
+        !validIds.contains(_diffOlderSnapshotId)) {
+      _diffOlderSnapshotId = null;
+    }
+    if (_diffNewerSnapshotId != null &&
+        !validIds.contains(_diffNewerSnapshotId)) {
+      _diffNewerSnapshotId = null;
+    }
+
+    final report = AccountReportBuilder.buildFromStore(
+      store: store,
+      accountKey: key,
+      compareFromSnapshotId: _diffOlderSnapshotId,
+      compareToSnapshotId: _diffNewerSnapshotId,
+    );
+    _activeAccountReport = report;
+    _selectedSnapshotDiff = report?.latestDiff;
+    if (_selectedSnapshotDiff != null) {
+      _diffOlderSnapshotId = _selectedSnapshotDiff!.olderSnapshotId;
+      _diffNewerSnapshotId = _selectedSnapshotDiff!.newerSnapshotId;
+    }
   }
 
   /// Opens [tab] under its [WorkspaceTabKey.accountKey] or focuses the

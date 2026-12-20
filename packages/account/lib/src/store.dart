@@ -726,6 +726,28 @@ final class AccountStore implements AccountSummaryPort {
     return _hydrateSnapshot(rows.first);
   }
 
+  /// Looks up a non-deleted snapshot owned by [accountKey] matching an exact
+  /// [serverAtUtc] timestamp (used to produce conflict diff previews).
+  AccountSnapshotRecord? findSameTimestampSnapshot({
+    required AccountKey accountKey,
+    required DateTime serverAtUtc,
+  }) {
+    final rows = _storage.select(
+      '''
+      SELECT *
+      FROM account_snapshots
+      WHERE account_key = ? AND dedup_server_key = ?
+        AND soft_deleted_at_utc IS NULL
+      LIMIT 1;
+      ''',
+      <Object?>[accountKey.value, serverAtUtc.toUtc().toIso8601String()],
+    );
+    if (rows.isEmpty) {
+      return null;
+    }
+    return _hydrateSnapshot(rows.first);
+  }
+
   /// Lists immutable snapshots owned by [accountKey], newest first.
   List<AccountSnapshotRecord> listSnapshots(
     AccountKey accountKey, {
@@ -1064,20 +1086,102 @@ final class AccountStore implements AccountSummaryPort {
       <Object?>[accountKey.value, planId],
     );
     return <PlanExecutionEventRecord>[
-      for (final row in rows)
-        PlanExecutionEventRecord(
-          accountKey: AccountKey(row['account_key']! as String),
-          planId: row['plan_id']! as String,
-          stepId: row['step_id']! as String,
-          eventId: row['event_id']! as String,
-          runsDelta: (row['runs_delta']! as num).toInt(),
-          recordedAtUtc:
-              DateTime.parse(row['recorded_at_utc']! as String).toUtc(),
-          status: ExecutionStatus.fromCode(row['status']! as String),
-          confirmedBySnapshotId: row['confirmed_by_snapshot_id'] as String?,
-          revertedEventId: row['reverted_event_id'] as String?,
-        ),
+      for (final row in rows) _executionFromRow(row),
     ];
+  }
+
+  /// Lists all execution events owned by [accountKey] across all plans.
+  List<PlanExecutionEventRecord> listAllExecutions(AccountKey accountKey) {
+    final rows = _storage.select(
+      '''
+      SELECT *
+      FROM plan_executions
+      WHERE account_key = ?
+      ORDER BY plan_id ASC, step_id ASC, recorded_at_utc ASC, event_id ASC;
+      ''',
+      <Object?>[accountKey.value],
+    );
+    return <PlanExecutionEventRecord>[
+      for (final row in rows) _executionFromRow(row),
+    ];
+  }
+
+  /// Marks specified pending execution events as covered/confirmed by a newer
+  /// snapshot owned by [accountKey], never modifying the snapshot itself.
+  int confirmExecutionsCoveredBySnapshot({
+    required AccountKey accountKey,
+    required String planId,
+    required String snapshotId,
+    required List<String> eventIds,
+    required RequestContext requestContext,
+  }) {
+    _assertMatchingAccount(
+      expected: accountKey,
+      actual: requestContext.accountKey,
+      operation: 'confirmExecutionsCoveredBySnapshot',
+    );
+    if (eventIds.isEmpty) {
+      return 0;
+    }
+    return _storage.runInTransaction<int>((tx) {
+      final snapRows = tx.select(
+        '''
+        SELECT snapshot_id
+        FROM account_snapshots
+        WHERE snapshot_id = ? AND account_key = ? AND soft_deleted_at_utc IS NULL;
+        ''',
+        <Object?>[snapshotId, accountKey.value],
+      );
+      if (snapRows.isEmpty) {
+        throw const ShebaError(
+          kind: ShebaFailureKind.missingData,
+          summary: '用于确认执行进度的快照不存在或不属于当前账号。',
+          causeCode: 'execution.snapshot_not_found',
+        );
+      }
+
+      var updated = 0;
+      for (final eventId in eventIds) {
+        final pending = tx.select(
+          '''
+          SELECT event_id
+          FROM plan_executions
+          WHERE account_key = ? AND plan_id = ? AND event_id = ?
+            AND status = 'pending_sync';
+          ''',
+          <Object?>[accountKey.value, planId, eventId],
+        );
+        if (pending.isEmpty) {
+          continue;
+        }
+        tx.execute(
+          '''
+          UPDATE plan_executions
+          SET status = 'confirmed', confirmed_by_snapshot_id = ?
+          WHERE account_key = ? AND plan_id = ? AND event_id = ?
+            AND status = 'pending_sync';
+          ''',
+          <Object?>[snapshotId, accountKey.value, planId, eventId],
+        );
+        updated += pending.length;
+      }
+      return updated;
+    });
+  }
+
+  PlanExecutionEventRecord _executionFromRow(StorageRow row) {
+    return PlanExecutionEventRecord(
+      accountKey: AccountKey(row['account_key']! as String),
+      planId: row['plan_id']! as String,
+      stepId: row['step_id']! as String,
+      eventId: row['event_id']! as String,
+      runsDelta: (row['runs_delta']! as num).toInt(),
+      recordedAtUtc:
+          DateTime.parse(row['recorded_at_utc']! as String).toUtc(),
+      status: ExecutionStatus.fromCode(row['status']! as String),
+      confirmedBySnapshotId: row['confirmed_by_snapshot_id'] as String?,
+      revertedEventId: row['reverted_event_id'] as String?,
+    );
   }
 
   // ---------------------------------------------------------------------------

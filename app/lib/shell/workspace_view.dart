@@ -1327,7 +1327,7 @@ final class _AccountsArchiveView extends StatelessWidget {
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
+          constraints: const BoxConstraints(maxWidth: 720),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1460,6 +1460,10 @@ final class _AccountsArchiveView extends StatelessWidget {
                   ],
                 ),
               ),
+              if (controller.activeAccountReport != null) ...[
+                const SizedBox(height: 18),
+                _AccountReportAndHistoryPanel(controller: controller),
+              ],
               const SizedBox(height: 18),
               _CatalogStatusPanel(controller: controller),
             ],
@@ -1618,6 +1622,78 @@ final class _ImportExportFileDialogState
                         Text(
                           error.nextAction!,
                           style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                      if (widget.controller.conflictPreviewDiff != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          key: const Key('import_conflict_diff_card'),
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: colors.edge),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '同刻冲突差异预览：',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                              for (final d in widget
+                                  .controller
+                                  .conflictPreviewDiff!
+                                  .changedCurrencyDeltas)
+                                Text(
+                                  '• ${d.label}：${d.formatNetDeltaLabel()}',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              for (final inv in widget
+                                  .controller
+                                  .conflictPreviewDiff!
+                                  .inventoryDeltas
+                                  .take(4))
+                                Text(
+                                  '• 物品 ${inv.itemId.value}：${inv.formatNetDeltaLabel()}',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              for (final card in widget
+                                  .controller
+                                  .conflictPreviewDiff!
+                                  .cardDeltas
+                                  .take(4))
+                                Text(
+                                  '• 卡片 ${card.instanceId.value}（${card.svtId.value}）：'
+                                  '${switch (card.changeKind) {
+                                    CardChangeKind.added => '新增',
+                                    CardChangeKind.removed => '移除',
+                                    CardChangeKind.modified => card.changedFields.entries.map((e) => '${e.key} ${e.value}').join('，'),
+                                  }}',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              for (final b in widget
+                                  .controller
+                                  .conflictPreviewDiff!
+                                  .bondDeltas
+                                  .take(4))
+                                Text(
+                                  '• 羁绊 ${b.svtId.value}：点数 ${b.pointsDelta.formatNetDeltaLabel()} · 等级 ${b.rankDelta.formatNetDeltaLabel()}',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              for (final g in widget
+                                  .controller
+                                  .conflictPreviewDiff!
+                                  .gachaDeltas
+                                  .take(4))
+                                Text(
+                                  '• 卡池 ${g.gachaId.value}：${g.formatNetDeltaLabel()}',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                            ],
+                          ),
                         ),
                       ],
                     ],
@@ -1909,6 +1985,390 @@ final class _RegisterAccountDialogState extends State<_RegisterAccountDialog> {
           child: const Text('确认登记'),
         ),
       ],
+    );
+  }
+}
+
+final class _AccountReportAndHistoryPanel extends StatelessWidget {
+  const _AccountReportAndHistoryPanel({required this.controller});
+
+  final WorkspaceController controller;
+
+  static String _formatUtc(DateTime? dt) {
+    if (dt == null) {
+      return '时间未提供';
+    }
+    final u = dt.toUtc();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${u.year}-${two(u.month)}-${two(u.day)} ${two(u.hour)}:${two(u.minute)} UTC';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    final report = controller.activeAccountReport;
+    if (report == null) {
+      return const SizedBox.shrink();
+    }
+    final active = report.activeSnapshot;
+    final snapshots = controller.activeAccountSnapshots;
+    final diff = controller.selectedSnapshotDiff;
+
+    return ShebaSurfacePanel(
+      key: const Key('account_report_panel'),
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '账号报告与快照历史 · ${report.accountProfile.alias}',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          if (active == null)
+            Text(
+              '当前账号尚未导入任何快照。',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.dim,
+                  ),
+            )
+          else ...[
+            // 1. Confirmed Account Report Summary
+            Container(
+              key: const Key('account_report_summary'),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: colors.edge),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '当前快照：${active.snapshotId}（${_formatUtc(active.serverAtUtc ?? active.importedAtUtc)}）',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.dim,
+                        ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        '总圣晶石：${ShebaFormatters.formatPresence(active.totalStone, ShebaFormatters.formatInt)}',
+                        key: const Key('report_total_stone'),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      Text(
+                        'QP：${ShebaFormatters.formatPresence(active.qp, ShebaFormatters.formatInt)}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      Text(
+                        '累计登录：${ShebaFormatters.formatPresence(active.totalLoginCount, ShebaFormatters.formatInt)}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      Text(
+                        '从者实例：${report.cardDistribution.totalServantInstances}（去重 ${report.cardDistribution.uniqueServantIds}）',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      Text(
+                        '概念礼装：${report.cardDistribution.totalCeInstances}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      Text(
+                        '共享羁绊：${report.bondDistribution.exactBondCount}/${report.bondDistribution.totalTrackedServants}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                  if (report.missingFields.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '待补充字段（${report.missingFields.length}）：${report.missingFields.take(4).map((m) => m.label).join('、')}',
+                      key: const Key('account_report_missing_section'),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colors.warning,
+                          ),
+                    ),
+                  ],
+                  if (report.unknownCatalogEntries.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '待图鉴映射（${report.unknownCatalogEntries.length}）：${report.unknownCatalogEntries.take(4).map((u) => u.externalId.value).join('、')}',
+                      key: const Key('account_report_unknown_section'),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colors.dim,
+                          ),
+                    ),
+                  ],
+                  if (report.gachaRecords.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Column(
+                      key: const Key('account_report_gacha_section'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '卡池实录计数（仅原表支持项）',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        for (final g in report.gachaRecords.take(4))
+                          Text(
+                            '• 卡池 ${g.gachaId.value}：${g.num} 次',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (report.executionProgress.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Column(
+                      key: const Key('account_report_executions_section'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '执行进度对账（独立于快照真实库存）',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        for (final ex in report.executionProgress)
+                          Wrap(
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '• ${ex.planId}：已记 ${ex.totalExecutedRuns}'
+                                '${ex.remainingRuns != null ? ' · 剩余 ${ex.remainingRuns}' : ''}'
+                                '${ex.pendingSyncRuns > 0 ? '（待同步 ${ex.pendingSyncRuns}）' : '（已确认）'}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              if (ex.pendingEventIds.isNotEmpty)
+                                TextButton(
+                                  key: Key('confirm_exec_${ex.planId}'),
+                                  onPressed: () =>
+                                      controller.confirmPlanExecutions(
+                                    planId: ex.planId,
+                                    snapshotId: active.snapshotId,
+                                    eventIds: ex.pendingEventIds,
+                                  ),
+                                  child: const Text('标记已覆盖'),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            // 2. Snapshot History & Revert
+            const SizedBox(height: 14),
+            Column(
+              key: const Key('snapshot_history_panel'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '快照历史（共 ${snapshots.length} 份）',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 6),
+                for (final snap in snapshots) ...[
+                  Container(
+                    key: Key('snapshot_row_${snap.snapshotId}'),
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: snap.snapshotId == active.snapshotId
+                            ? colors.accentText
+                            : colors.edge,
+                      ),
+                    ),
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${snap.snapshotId} · ${_formatUtc(snap.serverAtUtc ?? snap.importedAtUtc)} · 圣晶石 ${ShebaFormatters.formatPresence(snap.totalStone, ShebaFormatters.formatInt)}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        if (snap.snapshotId == active.snapshotId)
+                          Text(
+                            '当前活动',
+                            style:
+                                Theme.of(context).textTheme.labelSmall?.copyWith(
+                                      color: colors.accentText,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                          )
+                        else
+                          OutlinedButton(
+                            key: Key('revert_snapshot_${snap.snapshotId}'),
+                            onPressed: () =>
+                                controller.revertActiveSnapshot(snap.snapshotId),
+                            child: const Text('回切此快照'),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+
+            // 3. Two-Snapshot Diff View
+            if (snapshots.length >= 2 && diff != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                key: const Key('snapshot_diff_panel'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: colors.edge),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '两次快照对比（净变动）',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: KeyedSubtree(
+                            key: ValueKey<String>(
+                              'older_${controller.activeAccountKey?.value}_${controller.diffOlderSnapshotId}',
+                            ),
+                            child: DropdownButtonFormField<String>(
+                              key: const Key('diff_older_selector'),
+                              initialValue: controller.diffOlderSnapshotId,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: '基准快照（旧）',
+                              ),
+                              items: [
+                                for (final s in snapshots)
+                                  DropdownMenuItem<String>(
+                                    value: s.snapshotId,
+                                    child: Text(
+                                      s.snapshotId,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (next) {
+                                if (next != null &&
+                                    controller.diffNewerSnapshotId != null) {
+                                  controller.selectDiffPair(
+                                    olderSnapshotId: next,
+                                    newerSnapshotId:
+                                        controller.diffNewerSnapshotId!,
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: KeyedSubtree(
+                            key: ValueKey<String>(
+                              'newer_${controller.activeAccountKey?.value}_${controller.diffNewerSnapshotId}',
+                            ),
+                            child: DropdownButtonFormField<String>(
+                              key: const Key('diff_newer_selector'),
+                              initialValue: controller.diffNewerSnapshotId,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: '对比快照（新）',
+                              ),
+                              items: [
+                                for (final s in snapshots)
+                                  DropdownMenuItem<String>(
+                                    value: s.snapshotId,
+                                    child: Text(
+                                      s.snapshotId,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (next) {
+                                if (next != null &&
+                                    controller.diffOlderSnapshotId != null) {
+                                  controller.selectDiffPair(
+                                    olderSnapshotId:
+                                        controller.diffOlderSnapshotId!,
+                                    newerSnapshotId: next,
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (diff.isEmpty)
+                      Text(
+                        '两份快照业务数据无变动。',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.dim,
+                            ),
+                      )
+                    else ...[
+                      for (final d in diff.changedCurrencyDeltas)
+                        Text(
+                          '• ${d.label}：${d.formatNetDeltaLabel()}',
+                          key: Key('diff_currency_${d.fieldKey}'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      for (final inv in diff.inventoryDeltas.take(8))
+                        Text(
+                          '• 物品 ${inv.itemId.value}：${inv.formatNetDeltaLabel()}',
+                          key: Key('diff_inventory_${inv.itemId.value}'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      for (final card in diff.cardDeltas.take(6))
+                        Text(
+                          '• 卡片 ${card.instanceId.value}（${card.svtId.value}）：'
+                          '${switch (card.changeKind) {
+                            CardChangeKind.added => '新增',
+                            CardChangeKind.removed => '移除',
+                            CardChangeKind.modified => card.changedFields.entries.map((e) => '${e.key} ${e.value}').join('，'),
+                          }}',
+                          key: Key('diff_card_${card.instanceId.value}'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      for (final b in diff.bondDeltas.take(6))
+                        Text(
+                          '• 羁绊 ${b.svtId.value}：点数 ${b.pointsDelta.formatNetDeltaLabel()} · 等级 ${b.rankDelta.formatNetDeltaLabel()} · 上限 ${b.unlockedMaxRankDelta.formatNetDeltaLabel()}',
+                          key: Key('diff_bond_${b.bondGroupId.value}'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      for (final g in diff.gachaDeltas.take(4))
+                        Text(
+                          '• 卡池 ${g.gachaId.value}：${g.formatNetDeltaLabel()}',
+                          key: Key('diff_gacha_${g.gachaId.value}'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 }
