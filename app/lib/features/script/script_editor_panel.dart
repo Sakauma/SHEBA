@@ -27,10 +27,12 @@ final class ScriptEditorPanel extends StatefulWidget {
 
 final class _ScriptEditorPanelState extends State<ScriptEditorPanel> {
   final TextEditingController _importController = TextEditingController();
+  final TextEditingController _exportPathController = TextEditingController();
 
   @override
   void dispose() {
     _importController.dispose();
+    _exportPathController.dispose();
     super.dispose();
   }
 
@@ -39,6 +41,13 @@ final class _ScriptEditorPanelState extends State<ScriptEditorPanel> {
     final ShebaColors colors = context.shebaColors;
     final ScriptEditorAccountState state =
         widget.controller.activeScriptEditorState;
+    final activeRegion = widget.controller.activeAccount?.region;
+    final BbCompatibilityRecord? compat = activeRegion == null
+        ? null
+        : state.compatibilityLedger.getOrDefault(
+            activeRegion,
+            ScriptEditorAccountState.defaultBbVersion,
+          );
     final BbScriptDocument? doc = state.document;
     final BbTurnStrategyView? r1t0 = doc == null
         ? null
@@ -239,6 +248,111 @@ final class _ScriptEditorPanelState extends State<ScriptEditorPanel> {
                         ),
                       ),
                     ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  '导出 BB 脚本（只导出到用户选定目录，不启动或挂载外部工具）',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        key: const Key('script_export_path_input'),
+                        controller: _exportPathController,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          hintText: '输入导出文件路径（严禁指向 BBChannel 程序或配置目录）',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      key: const Key('script_export_btn'),
+                      onPressed: () => widget.controller.exportActiveBbScript(
+                        targetPath: _exportPathController.text,
+                      ),
+                      icon: const Icon(Icons.save_alt_outlined, size: 16),
+                      label: const Text('原子导出并重读复核'),
+                    ),
+                  ],
+                ),
+                if (state.lastExportResult != null) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(
+                    '已原子导出 ${state.lastExportResult!.bytesWritten} B 至 '
+                    '${state.lastExportResult!.targetPath} · 重读复核：'
+                    '${state.lastExportResult!.rereadVerified ? "100% 通过" : "未通过"}',
+                    key: const Key('script_export_result_badge'),
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelMedium
+                        ?.copyWith(color: colors.success),
+                  ),
+                ],
+                if (compat != null) ...<Widget>[
+                  const SizedBox(height: 12),
+                  Container(
+                    key: const Key('script_compat_panel'),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: colors.canvas,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: colors.edge),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '四轨版本兼容状态（${compat.region.displayName} · BB ${compat.bbVersion}）',
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '自动轨 — 合成解析: ${compat.syntheticParse.label} · '
+                          '2x 无损往返: ${compat.losslessRoundTrip.label}',
+                          key: const Key('script_compat_auto_row'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        Text(
+                          '用户外部轨 — 外部导入确认: ${compat.userImportConfirmation.label} · '
+                          '真实运行反馈: ${compat.realRunFeedback.label}',
+                          key: const Key('script_compat_user_row'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            OutlinedButton(
+                              key: const Key('script_user_import_confirm_btn'),
+                              onPressed: () => widget.controller
+                                  .recordUserBbCompatibilityConfirmation(
+                                importConfirmed: true,
+                                realRunConfirmed: compat.realRunFeedback ==
+                                    BbCompatTrackStatus.passed,
+                              ),
+                              child: const Text('标记我已完成外部导入确认'),
+                            ),
+                            OutlinedButton(
+                              key: const Key('script_user_run_confirm_btn'),
+                              onPressed: () => widget.controller
+                                  .recordUserBbCompatibilityConfirmation(
+                                importConfirmed:
+                                    compat.userImportConfirmation ==
+                                        BbCompatTrackStatus.passed,
+                                realRunConfirmed: true,
+                              ),
+                              child: const Text('标记我已完成真实运行反馈'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ],

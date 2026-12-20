@@ -12,16 +12,21 @@ final class ScriptEditorAccountState {
     this.persistedRevision = 0,
     this.document,
     this.lastRoundTripReport,
+    this.lastExportResult,
     this.lastError,
-  });
+    BbCompatibilityLedger? compatibilityLedger,
+  }) : compatibilityLedger = compatibilityLedger ?? BbCompatibilityLedger();
 
   static const String planId = '__bb_script_docs__';
-  static const String ruleVersion = 'p6.03.v1';
+  static const String ruleVersion = 'p6.04.v1';
+  static const String defaultBbVersion = '3.87';
 
   int persistedRevision;
   BbScriptDocument? document;
   BbRoundTripReport? lastRoundTripReport;
+  BbExportResult? lastExportResult;
   ShebaError? lastError;
+  final BbCompatibilityLedger compatibilityLedger;
 
   static final BbScriptTemplate defaultTurnTemplate = BbScriptTemplate(
     templateId: 'tpl_np_arts_buster',
@@ -38,6 +43,7 @@ final class ScriptEditorAccountState {
         if (document != null) 'scriptJson': document!.toJsonString(),
         if (document != null)
           'compatProfileVersion': document!.compatProfileVersion,
+        'compatibilityLedger': compatibilityLedger.toJson(),
       });
 
   void hydrateFromInputsJson(String rawJson, {required int revision}) {
@@ -52,6 +58,35 @@ final class ScriptEditorAccountState {
           compatProfileVersion: (decoded['compatProfileVersion'] as String?) ??
               BbScriptDocument.kDefaultCompatProfileVersion,
         );
+      }
+      final Object? rawLedger = decoded['compatibilityLedger'];
+      if (rawLedger is Map<Object?, Object?>) {
+        final BbCompatibilityLedger restored = BbCompatibilityLedger.fromJson(
+          Map<String, Object?>.from(rawLedger),
+        );
+        for (final BbCompatibilityRecord r in restored.allRecords) {
+          compatibilityLedger.recordAutomatedCheck(
+            region: r.region,
+            bbVersion: r.bbVersion,
+            syntheticParsePassed:
+                r.syntheticParse == BbCompatTrackStatus.passed,
+            losslessRoundTripPassed:
+                r.losslessRoundTrip == BbCompatTrackStatus.passed,
+          );
+          if (r.userImportConfirmation == BbCompatTrackStatus.passed ||
+              r.realRunFeedback == BbCompatTrackStatus.passed) {
+            compatibilityLedger.recordUserExternalConfirmation(
+              region: r.region,
+              bbVersion: r.bbVersion,
+              importConfirmed:
+                  r.userImportConfirmation == BbCompatTrackStatus.passed,
+              realRunConfirmed:
+                  r.realRunFeedback == BbCompatTrackStatus.passed,
+              confirmedAtUtc: r.userConfirmedAtUtc,
+              note: r.userNote,
+            );
+          }
+        }
       }
     } catch (_) {
       // Ignore corrupt legacy payload gracefully.

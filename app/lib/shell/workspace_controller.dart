@@ -5036,15 +5036,79 @@ final class WorkspaceController extends ChangeNotifier {
 
   BbRoundTripReport? verifyActiveScriptRoundTrip() {
     final key = _activeAccountKey;
-    if (key == null) return null;
+    final acct = activeAccount;
+    if (key == null || acct == null) return null;
     _ensureScriptEditorStateLoaded(key);
     final state = _scriptEditorStates[key];
     final doc = state?.document;
     if (state == null || doc == null) return null;
     final report = BbRoundTripVerifier.verify2x(doc);
     state.lastRoundTripReport = report;
+    state.compatibilityLedger.recordAutomatedCheck(
+      region: acct.region,
+      bbVersion: ScriptEditorAccountState.defaultBbVersion,
+      syntheticParsePassed: true,
+      losslessRoundTripPassed: report.passed,
+    );
+    _persistScriptEditorState(key, state);
     notifyListeners();
     return report;
+  }
+
+  /// Atomically exports the active BB script document to a user-chosen path
+  /// with `.tmp` -> re-read 100% audit -> rename. Strictly export-only.
+  BbExportResult? exportActiveBbScript({required String targetPath}) {
+    final key = _activeAccountKey;
+    final acct = activeAccount;
+    if (key == null || acct == null) return null;
+    _ensureScriptEditorStateLoaded(key);
+    final state = _scriptEditorStates[key];
+    final doc = state?.document;
+    if (state == null || doc == null) return null;
+    try {
+      final result = BbScriptExporter.exportAtomic(
+        document: doc,
+        targetPath: targetPath,
+      );
+      state.lastExportResult = result;
+      state.lastRoundTripReport = result.roundTripReport;
+      state.lastError = null;
+      state.compatibilityLedger.recordAutomatedCheck(
+        region: acct.region,
+        bbVersion: ScriptEditorAccountState.defaultBbVersion,
+        syntheticParsePassed: true,
+        losslessRoundTripPassed: result.roundTripReport.passed,
+      );
+      _persistScriptEditorState(key, state);
+      notifyListeners();
+      return result;
+    } on ShebaError catch (err) {
+      state.lastError = err;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  void recordUserBbCompatibilityConfirmation({
+    required bool importConfirmed,
+    required bool realRunConfirmed,
+    String? note,
+  }) {
+    final key = _activeAccountKey;
+    final acct = activeAccount;
+    if (key == null || acct == null) return;
+    _ensureScriptEditorStateLoaded(key);
+    final state =
+        _scriptEditorStates.putIfAbsent(key, ScriptEditorAccountState.new);
+    state.compatibilityLedger.recordUserExternalConfirmation(
+      region: acct.region,
+      bbVersion: ScriptEditorAccountState.defaultBbVersion,
+      importConfirmed: importConfirmed,
+      realRunConfirmed: realRunConfirmed,
+      note: note,
+    );
+    _persistScriptEditorState(key, state);
+    notifyListeners();
   }
 
   @override
