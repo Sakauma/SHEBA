@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "quickJsBridgePin": {
+    "repo": "ElvynForge/flutter_js",
+    "commit": "94bb036a50ad79aa95b0a7fb67c1ddd560774f40",
+    "license": "MIT",
+    "dllFile": "windows/shared/quickjs_c_bridge.dll",
+    "dllBytes": 677376,
+    "dllSha256": "e2051274a1d7599d131d45b96c7cc53519a9009bf43a802b922f73031d3d3b4b"
+  },
+  "bundles": [
+    {
+      "id": "sheba_optimizer",
+      "fileName": "sheba_optimizer.js",
+      "assetKey": "packages/sheba_adapter_js_host/assets/bundles/sheba_optimizer.js",
+      "license": "AGPL-3.0-only",
+      "source": "packages/optimizer/src/sheba.js",
+      "sourceCommit": "workspace",
+      "sourceSha256": "7533ef7e933481b03fee27c68d8d96f2bdfce486731a5ede85618b84796a62b1",
+      "bundleBytes": 18573,
+      "bundleSha256": "c3ad3b2ee8d711c69ac5adcc1424611a5eccd8628bf5ed6b01c48ec3ebc83f06"
+    },
+    {
+      "id": "bond_engine",
+      "fileName": "bond_engine.js",
+      "assetKey": "packages/sheba_adapter_js_host/assets/bundles/bond_engine.js",
+      "license": "AGPL-3.0",
+      "source": "Gulzar2000/fgo-bond-planner@7be84bf5977e43b0c9098f4ea8078c4a6f413e87:engine.js",
+      "sourceCommit": "7be84bf5977e43b0c9098f4ea8078c4a6f413e87",
+      "sourceSha256": "293cee39bc422f37d928e2f3285c10cf108f6421ce85930a0cc5a28783db2228",
+      "bundleBytes": 150469,
+      "bundleSha256": "dc5c494e7a0c6b5cb8b6d3d2ea8b34088ac2512601c8eb3ffb0ffeace056d8e2"
+    },
+    {
+      "id": "converter_engine",
+      "fileName": "converter_engine.js",
+      "assetKey": "packages/sheba_adapter_js_host/assets/bundles/converter_engine.js",
+      "license": "MIT",
+      "source": "NOBU1999/chaldea2bb@adf46057c70ab4410991b45a135e602aa33c527f:app/resources/js/convert.js",
+      "sourceCommit": "adf46057c70ab4410991b45a135e602aa33c527f",
+      "sourceSha256": "5b36fa2e73b4e36a77a3ed691cb7b6837fb5af49e347b8a236cbb94200dfda98",
+      "bundleBytes": 44827,
+      "bundleSha256": "cafa38440c67b7017ba07598c6fd7ba26a5bde91f393f8e0993f974ab6e985e1"
+    }
+  ]
+}

@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   path: ^1.9.1
+  sheba_adapter_js_host:
+    path: ../adapters/js_host
   sheba_contracts:
     path: ../packages/contracts
   sqlite3: ^3.0.0

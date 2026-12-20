@@ -11,8 +11,19 @@ verification status, rationale, and replacement cost.
 | `material_ui` | `^1.1.0` | `1.14.0` | BSD-3-Clause | Official standalone Flutter Material library (required in Flutter 3.50.0 where `package:flutter/material.dart` is deprecated). | Low (official Flutter UI kit). |
 | `sqlite3` | `^3.0.0` | `3.9.3` | MIT (SQLite C engine: Public Domain) | Desktop SQLite FFI engine with Dart Native Assets (`hook/build.dart` fetches SHA-256-verified Windows x64 `sqlite3.dll` and bundles via `app/windows/CMakeLists.txt`). Supports transactions, ordered migrations, WAL mode, and `VACUUM INTO` backups. | Low (fully encapsulated behind `StoragePort` in `app/lib/data/sqlite_storage.dart`). |
 | `path` | `^1.9.1` | `1.9.1` | BSD-3-Clause | Platform-safe path joining for portable `userdata/` database paths and tests. | Trivial. |
+| `sheba_adapter_js_host` | `path: ../adapters/js_host` | `0.1.0` | AGPL-3.0-only (QuickJS C bridge DLL: MIT) | Embedded Windows x64 QuickJS FFI host (`hook/build.dart` Dart Native Assets bundling SHA-256-verified `quickjs_c_bridge.dll` from pinned `ElvynForge/flutter_js@94bb036a50ad79aa95b0a7fb67c1ddd560774f40` without Flutter plugin symlinks) + verified built-in JS assets (`sheba_optimizer.js`, `bond_engine.js`, `converter_engine.js`). | Low (encapsulated behind `JsHostPort` in `adapters/js_host/`). |
 | `sheba_contracts` | `path: ../packages/contracts` | `0.1.0` | AGPL-3.0-only | Internal pure-Dart domain contract package (IDs, units, errors, request contexts, repository ports). | Internal contract layer. |
 | `flutter_lints` *(dev)* | `^6.0.0` | `6.0.0` | BSD-3-Clause | Static lint baseline paired with `implementation_imports` and strict analyzer modes. | Dev-only. |
+
+## `adapters/js_host/` (`sheba_adapter_js_host`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `ffi` | `^2.2.0` | `2.2.0` | BSD-3-Clause | Native UTF-8 & C heap allocation helpers for QuickJS FFI calls inside worker isolate. | Low. |
+| `hooks` | `^2.2.0` | `2.2.0` | BSD-3-Clause | Official Dart 3.14 build hooks framework for bundling `quickjs_c_bridge.dll` without Windows plugin symlinks. | Low (SDK standard). |
+| `code_assets` | `^2.2.0` | `2.2.0` | BSD-3-Clause | Declares bundled Windows x64 `CodeAsset` for `@Native` QuickJS bindings (`app/windows/CMakeLists.txt` copies `native_assets/windows/` beside `SHEBA.exe`). | Low (SDK standard). |
+| `crypto` | `^3.0.6` | `3.0.8` | BSD-3-Clause | SHA-256 verification of `quickjs_c_bridge.dll` at build time and built-in JS bundles at load time. | Low. |
+| `quickjs_c_bridge.dll` *(Native Asset, not in Git)* | pinned `ElvynForge/flutter_js@94bb036a50ad79aa95b0a7fb67c1ddd560774f40` | `677,376` B, SHA-256 `e2051274a1d7599d131d45b96c7cc53519a9009bf43a802b922f73031d3d3b4b` | MIT | Windows x64 QuickJS runtime binary (same binary used by locked Chaldea `980ee5c` via `flutter_js` v0.8.7); loaded via Dart Native Assets instead of Flutter plugin symlinks. | Low (encapsulated behind `quickjs_bindings.dart` + `QuickJsHost`). |
 
 ## `packages/contracts/` (`sheba_contracts`)
 
