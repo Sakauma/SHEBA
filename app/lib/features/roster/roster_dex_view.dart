@@ -868,7 +868,7 @@ final class _RosterDexViewState extends State<RosterDexView> {
                 imageCache: _controller.imageCache,
                 imageFetcher: _controller.imageFetcher,
                 onCreatePlan: (instance) =>
-                    _controller.createPlanDraftFromServant(
+                    _controller.createDevelopmentTargetFromRoster(
                   entry,
                   instance: instance,
                 ),

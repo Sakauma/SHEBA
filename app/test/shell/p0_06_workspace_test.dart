@@ -340,7 +340,6 @@ void main() {
           expect(find.textContaining(forbidden), findsNothing);
         }
         // Unimplemented modules must not appear as clickable nav buttons.
-        expect(find.text('养成'), findsNothing);
         expect(find.text('召唤'), findsNothing);
         expect(find.text('战斗'), findsNothing);
 

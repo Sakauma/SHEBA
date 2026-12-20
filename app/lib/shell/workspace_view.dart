@@ -12,6 +12,7 @@ import '../design/sheba_components.dart';
 import '../design/sheba_formatters.dart';
 import '../design/sheba_split_pane.dart';
 import '../design/sheba_theme.dart';
+import '../features/material/material_development_view.dart';
 import '../features/roster/roster_dex_view.dart';
 import 'sheba_lens_mark.dart';
 import 'workspace_controller.dart';
@@ -205,6 +206,13 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
         subtitle: '浏览游戏资料目录、账号持有实例与共享羁绊',
         icon: Icons.menu_book_outlined,
         onExecute: () => _controller.selectRoute(ShellRoute.roster),
+      ),
+      ShebaCommandEntry(
+        id: 'route_development',
+        title: '切换到养成',
+        subtitle: '管理从者养成目标、消耗拆解与本轮素材需求',
+        icon: Icons.upgrade_outlined,
+        onExecute: () => _controller.selectRoute(ShellRoute.development),
       ),
       ShebaCommandEntry(
         id: 'route_accounts',
@@ -524,6 +532,20 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
       );
     }
 
+    if (_controller.route == ShellRoute.development) {
+      return FocusScope(
+        node: _mainScope,
+        autofocus: true,
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: MaterialDevelopmentView(
+            controller: _controller,
+            availableWidth: availableWidth,
+          ),
+        ),
+      );
+    }
+
     if (_controller.route == ShellRoute.accounts) {
       return FocusScope(
         node: _mainScope,
@@ -714,6 +736,18 @@ final class _NavigationRailContent extends StatelessWidget {
             compact: compactIconsOnly,
             onPressed: () {
               controller.selectRoute(ShellRoute.roster);
+              onSelectComplete?.call();
+            },
+          ),
+          const SizedBox(height: 4),
+          _RailNavItem(
+            key: const Key('nav_development'),
+            icon: Icons.upgrade_outlined,
+            label: '养成',
+            selected: controller.route == ShellRoute.development,
+            compact: compactIconsOnly,
+            onPressed: () {
+              controller.selectRoute(ShellRoute.development);
               onSelectComplete?.call();
             },
           ),

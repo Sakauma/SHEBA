@@ -6,6 +6,7 @@ import 'package:sheba_contracts/sheba_contracts.dart';
 enum ShellRoute {
   workspace,
   roster,
+  development,
   accounts,
 }
 

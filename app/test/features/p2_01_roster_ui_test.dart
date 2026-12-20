@@ -263,12 +263,18 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('新增实装从者'), findsAtLeastNWidgets(1));
 
-        // Create explicit plan draft from servant instance -> switches to workspace with real tab.
+        // Create explicit development target from servant instance -> persists Layer-3 target and switches to 养成.
         await tester.tap(find.byKey(const Key('roster_create_plan_303')));
         await tester.pumpAndSettle();
-        expect(deps.workspaceController.route, equals(ShellRoute.workspace));
-        expect(deps.workspaceController.activeTab, isNotNull);
-        expect(deps.workspaceController.activeTab!.title, contains('新增实装从者'));
+        expect(deps.workspaceController.route, equals(ShellRoute.development));
+        expect(
+          deps.workspaceController.activeMaterialState.servantTargets,
+          hasLength(1),
+        );
+        expect(
+          deps.workspaceController.activeMaterialState.servantTargets.single.svtId,
+          equals(DecimalId('999500')),
+        );
       },
     );
 
@@ -330,7 +336,6 @@ void main() {
         ]) {
           expect(find.textContaining(forbidden), findsNothing);
         }
-        expect(find.text('养成'), findsNothing);
         expect(find.text('召唤'), findsNothing);
         expect(find.text('战斗'), findsNothing);
 

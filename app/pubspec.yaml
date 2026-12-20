@@ -23,6 +23,8 @@ dependencies:
     path: ../packages/contracts
   sheba_game_data:
     path: ../packages/game_data
+  sheba_material:
+    path: ../packages/material
   sqlite3: ^3.0.0
 
 dev_dependencies:

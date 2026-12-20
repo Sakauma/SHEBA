@@ -10,8 +10,10 @@ import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
+import 'package:sheba_material/sheba_material.dart';
 
 import '../design/sheba_theme.dart';
+import '../features/material/material_state.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
 import 'workspace_models.dart';
 
@@ -127,6 +129,12 @@ final class WorkspaceController extends ChangeNotifier {
   final ShebaError? _startupError;
 
   final Map<AccountKey, _AccountWorkspaceBucket> _buckets = {};
+  final Map<AccountKey, MaterialDevelopmentState> _materialStates = {};
+  final Set<AccountKey> _materialStatesLoaded = {};
+  ShebaError? _materialError;
+  UpgradeCostBreakdown _activeUpgradeCostBreakdown =
+      UpgradeCostBreakdown.empty();
+  List<DemandProgressProjection> _activeDemandProjections = const [];
 
   ShellRoute _route = ShellRoute.workspace;
   ThemePreference _themePreference = ThemePreference.system;
@@ -183,6 +191,21 @@ final class WorkspaceController extends ChangeNotifier {
           : null);
   AccountSnapshotRecord? get activeAccountSnapshot => _activeAccountSnapshot;
   RosterDataset get activeRosterDataset => _activeRosterDataset;
+  MaterialDevelopmentState get activeMaterialState {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return MaterialDevelopmentState();
+    }
+    return _materialStates[key] ?? MaterialDevelopmentState();
+  }
+
+  UpgradeCostBreakdown get activeUpgradeCostBreakdown =>
+      _activeUpgradeCostBreakdown;
+  List<DemandProgressProjection> get activeDemandProjections =>
+      _activeDemandProjections;
+  ShebaError? get materialError => _materialError;
+  Map<DecimalId, DataPresence<int>> get activeMaterialStockByItemId =>
+      _buildCurrentStockMap();
   LazyImageCache? get imageCache => _imageCache;
   ImageFetchPort get imageFetcher => _imageFetcher;
   bool get canRollbackCatalog => _canRollbackCatalog;
@@ -524,6 +547,7 @@ final class WorkspaceController extends ChangeNotifier {
     // is invalidated on arrival.
     _requestSeq++;
     _activeAccountKey = accountKey;
+    _materialError = null;
     _conflictPreviewDiff = null;
     _diffOlderSnapshotId = null;
     _diffNewerSnapshotId = null;
@@ -1268,6 +1292,480 @@ final class WorkspaceController extends ChangeNotifier {
           ? null
           : mapSnapshotToRosterInput(snapshot: activeSnapshot, region: region),
     );
+    _recomputeMaterialViews();
+  }
+
+  void clearMaterialError() {
+    if (_materialError == null) {
+      return;
+    }
+    _materialError = null;
+    notifyListeners();
+  }
+
+  void _ensureMaterialStateLoaded(AccountKey key) {
+    if (_materialStatesLoaded.contains(key)) {
+      return;
+    }
+    _materialStatesLoaded.add(key);
+    final store = _accountStore;
+    if (store == null || _startupError != null) {
+      _materialStates.putIfAbsent(key, MaterialDevelopmentState.new);
+      return;
+    }
+    final revisions = store.listPlanRevisions(
+      accountKey: key,
+      planId: MaterialDevelopmentState.planId,
+    );
+    if (revisions.isNotEmpty) {
+      final latest = revisions.last;
+      _materialStates[key] = MaterialDevelopmentState.fromInputsJson(
+        latest.inputsJson,
+        revision: latest.revision,
+      );
+    } else {
+      _materialStates.putIfAbsent(key, MaterialDevelopmentState.new);
+    }
+  }
+
+  void _persistMaterialState(
+    AccountKey key,
+    MaterialDevelopmentState nextState,
+  ) {
+    final nextRev = nextState.revision + 1;
+    final persisted = nextState.copyWith(revision: nextRev);
+    _materialStates[key] = persisted;
+    _materialStatesLoaded.add(key);
+
+    final store = _accountStore;
+    if (store != null && _startupError == null) {
+      _requestSeq++;
+      store.savePlanRevision(
+        revision: AccountPlanRevisionRecord(
+          accountKey: key,
+          planId: MaterialDevelopmentState.planId,
+          revision: nextRev,
+          baseSnapshotId: activeAccount?.activeSnapshotId,
+          ruleVersion: MaterialDevelopmentState.ruleVersion,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+          inputsJson: persisted.toInputsJson(),
+          locksJson: '{}',
+          createdAtUtc: DateTime.now().toUtc(),
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: _requestSeq,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+        ),
+      );
+    }
+  }
+
+  Map<DecimalId, DataPresence<int>> _buildCurrentStockMap() {
+    final stock = <DecimalId, DataPresence<int>>{
+      for (final item in _activeRosterDataset.items) item.itemId: item.quantity,
+    };
+    final snap = _activeAccountSnapshot;
+    if (snap != null && !snap.qp.isMissing) {
+      stock[MaterialItemIds.qp] = snap.qp;
+    }
+    return stock;
+  }
+
+  void _recomputeMaterialViews() {
+    final key = _activeAccountKey;
+    if (key == null) {
+      _activeUpgradeCostBreakdown = UpgradeCostBreakdown.empty();
+      _activeDemandProjections = const [];
+      return;
+    }
+    _ensureMaterialStateLoaded(key);
+    final state = _materialStates[key] ?? MaterialDevelopmentState();
+    final catalog = activeRosterCatalog;
+    final region = activeRosterRegion;
+
+    if (catalog == null) {
+      final activeTargets = [
+        for (final t in state.servantTargets)
+          if (t.enabled) t,
+      ];
+      if (activeTargets.isEmpty) {
+        _activeUpgradeCostBreakdown = UpgradeCostBreakdown.empty();
+      } else {
+        _activeUpgradeCostBreakdown = UpgradeCostBreakdown(
+          generalMaterials: const {},
+          servantCoins: const {},
+          qp: const DataPresence<int>.missing(reason: 'catalog_not_loaded'),
+          knownQp: 0,
+          provenance: const [],
+          missingCosts: [
+            for (final t in activeTargets)
+              MissingCostEntry(
+                sourceKind: UpgradeSourceKind.ascension,
+                entityId: t.svtId,
+                targetId: t.targetId,
+                stageKey: 'catalog_missing:${t.svtId.value}',
+                reason: 'catalog_not_loaded',
+              ),
+          ],
+        );
+      }
+    } else {
+      try {
+        _activeUpgradeCostBreakdown = UpgradeCostCalculator.aggregateAll(
+          catalog: catalog,
+          region: region,
+          servantTargets: state.servantTargets,
+          classBoardTargets: state.classBoardTargets,
+        );
+      } on ShebaError catch (error) {
+        _materialError = error;
+      }
+    }
+
+    _activeDemandProjections = InventoryReconciler.reconcileAll(
+      lines: state.demandLines,
+      currentStockByItemId: _buildCurrentStockMap(),
+      currentSnapshotId: _activeAccountSnapshot?.snapshotId,
+    );
+  }
+
+  /// Creates or updates a Layer-3 [ServantDevelopmentTarget] for the active
+  /// account after validating `target >= current`.
+  bool upsertServantDevelopmentTarget(ServantDevelopmentTarget target) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return false;
+    }
+    _ensureMaterialStateLoaded(key);
+    try {
+      final catalog = activeRosterCatalog;
+      if (catalog != null) {
+        UpgradeCostCalculator.calculateServant(
+          catalog: catalog,
+          region: activeRosterRegion,
+          target: target,
+        );
+      } else {
+        // Still enforce target >= cur validation even before catalog loads.
+        final emptyCat = DataCatalog(
+          metadata: DataCatalogMetadata(
+            catalogId: 'validation_only',
+            region: activeRosterRegion,
+            dataVersion: 'unlinked',
+            schemaVersion: 1,
+            source: 'local',
+            fetchedAtUtc: DateTime.utc(2026),
+            digest: 'none',
+            status: CatalogVersionStatus.active,
+            byteSize: 0,
+            fileDigests: const <String, String>{},
+          ),
+          servantsById: const {},
+          itemsById: const {},
+          eventsById: const {},
+          questsById: const {},
+          eventFreeDropsByQuestId: const {},
+        );
+        UpgradeCostCalculator.calculateServant(
+          catalog: emptyCat,
+          region: activeRosterRegion,
+          target: target,
+        );
+      }
+      final current = _materialStates[key] ?? MaterialDevelopmentState();
+      final updated = List<ServantDevelopmentTarget>.of(current.servantTargets);
+      final idx = updated.indexWhere((t) => t.targetId == target.targetId);
+      if (idx >= 0) {
+        updated[idx] = target;
+      } else {
+        updated.add(target);
+      }
+      _materialError = null;
+      _persistMaterialState(key, current.copyWith(servantTargets: updated));
+      _recomputeMaterialViews();
+      notifyListeners();
+      return true;
+    } on ShebaError catch (error) {
+      _materialError = error;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Creates a Layer-3 servant development target from a selected Roster Dex
+  /// entry/instance, persists it, and navigates to `养成` (`ShellRoute.development`).
+  bool createDevelopmentTargetFromRoster(
+    RosterServantEntry entry, {
+    RosterOwnedCardInput? instance,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return false;
+    }
+    final curAsc = (instance?.ascension ?? 0).clamp(0, 4);
+    final rawSkills = instance?.skillLevels ?? const [1, 1, 1];
+    final curSkills = [
+      for (var i = 0; i < 3; i++)
+        (i < rawSkills.length && rawSkills[i] > 0 ? rawSkills[i] : 1)
+            .clamp(1, 10),
+    ];
+    final rawAppends = instance?.appendLevels ?? const <int>[];
+    final curAppends = [
+      for (var i = 0; i < 5; i++)
+        (i < rawAppends.length ? rawAppends[i] : 0).clamp(0, 10),
+    ];
+    final curGrail = (instance?.grailExceedCount ?? 0).clamp(0, 20);
+    final isSecondaryCopy = instance != null &&
+        entry.allInstances.length > 1 &&
+        entry.allInstances.first.instanceId != instance.instanceId;
+
+    final curState = ServantUpgradeState(
+      ascension: curAsc,
+      activeSkills: curSkills,
+      appendSkills: curAppends,
+      grailCount: curGrail,
+      isDuplicateInstance: isSecondaryCopy,
+    );
+    // Default upward target: raise ascension to 4 (or keep 4) and advance
+    // skills by +1 (or keep 10) so the user lands on a valid, editable target.
+    final goalAsc = math.max<int>(curAsc, 4);
+    final goalSkills = [
+      for (final lv in curSkills) lv < 10 ? lv + 1 : 10,
+    ];
+    final targetId = instance == null
+        ? 'svt_${entry.svtId.value}'
+        : 'svt_${entry.svtId.value}_inst_${instance.instanceId.value}';
+    final label = instance == null
+        ? entry.displayName
+        : '${entry.displayName} (实例 #${instance.instanceId.value})';
+
+    final ok = upsertServantDevelopmentTarget(
+      ServantDevelopmentTarget(
+        targetId: targetId,
+        svtId: entry.svtId,
+        instanceId: instance?.instanceId,
+        current: curState,
+        target: curState.copyWith(
+          ascension: goalAsc,
+          activeSkills: goalSkills,
+        ),
+        label: label,
+      ),
+    );
+    if (ok) {
+      _route = ShellRoute.development;
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  void setServantTargetEnabled(String targetId, bool enabled) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return;
+    }
+    _ensureMaterialStateLoaded(key);
+    final current = _materialStates[key] ?? MaterialDevelopmentState();
+    final updated = [
+      for (final t in current.servantTargets)
+        t.targetId == targetId ? t.copyWith(enabled: enabled) : t,
+    ];
+    _materialError = null;
+    _persistMaterialState(key, current.copyWith(servantTargets: updated));
+    _recomputeMaterialViews();
+    notifyListeners();
+  }
+
+  void removeServantTarget(String targetId) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return;
+    }
+    _ensureMaterialStateLoaded(key);
+    final current = _materialStates[key] ?? MaterialDevelopmentState();
+    final updated = [
+      for (final t in current.servantTargets)
+        if (t.targetId != targetId) t,
+    ];
+    _materialError = null;
+    _persistMaterialState(key, current.copyWith(servantTargets: updated));
+    _recomputeMaterialViews();
+    notifyListeners();
+  }
+
+  List<DemandPrefillDiff> previewDevelopmentPrefill({
+    List<PreDeductedIncomeEntry> confirmedExternalIncomes = const [],
+  }) {
+    final state = activeMaterialState;
+    return DemandBuilder.computePrefillDiff(
+      breakdown: _activeUpgradeCostBreakdown,
+      currentStockByItemId: _buildCurrentStockMap(),
+      existingLines: state.demandLines,
+      confirmedExternalIncomes: confirmedExternalIncomes,
+    );
+  }
+
+  /// Applies development prefill (`sum across enabled targets -> subtract stock
+  /// once`) into unified [DemandLine]s and persists a new Layer-3 revision.
+  bool applyDevelopmentPrefill({
+    List<PreDeductedIncomeEntry> confirmedExternalIncomes = const [],
+  }) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return false;
+    }
+    _ensureMaterialStateLoaded(key);
+    try {
+      final current = _materialStates[key] ?? MaterialDevelopmentState();
+      final prefilled = DemandBuilder.buildFromDevelopment(
+        breakdown: _activeUpgradeCostBreakdown,
+        currentStockByItemId: _buildCurrentStockMap(),
+        snapshotId: _activeAccountSnapshot?.snapshotId,
+        confirmedExternalIncomes: confirmedExternalIncomes,
+        revision: current.revision + 1,
+      );
+      final prefilledIds = {for (final l in prefilled) l.itemId};
+      // Keep manual lines that do not collide with explicitly re-prefilled items.
+      final retainedManual = [
+        for (final line in current.demandLines)
+          if (line.source == DemandSource.manual &&
+              !prefilledIds.contains(line.itemId))
+            line,
+      ];
+      final merged = [...prefilled, ...retainedManual];
+      _materialError = null;
+      _persistMaterialState(key, current.copyWith(demandLines: merged));
+      _recomputeMaterialViews();
+      notifyListeners();
+      return true;
+    } on ShebaError catch (error) {
+      _materialError = error;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Adds or replaces a manual demand line (`requested = Q` literally, NEVER
+  /// subtracting current stock!) anchored to the current snapshot baseline.
+  bool upsertManualDemandLine({
+    required DecimalId itemId,
+    required int requested,
+    int priority = 1,
+    bool hard = false,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return false;
+    }
+    _ensureMaterialStateLoaded(key);
+    try {
+      final current = _materialStates[key] ?? MaterialDevelopmentState();
+      final stockMap = _buildCurrentStockMap();
+      final stock = stockMap[itemId] ?? const DataPresence<int>.missing();
+      final newLine = DemandBuilder.createManual(
+        itemId: itemId,
+        requested: requested,
+        currentStock: stock,
+        snapshotId: _activeAccountSnapshot?.snapshotId,
+        priority: priority,
+        hard: hard,
+        revision: current.revision + 1,
+      );
+      final updated = [
+        for (final line in current.demandLines)
+          if (line.itemId != itemId) line,
+        newLine,
+      ];
+      _materialError = null;
+      _persistMaterialState(key, current.copyWith(demandLines: updated));
+      _recomputeMaterialViews();
+      notifyListeners();
+      return true;
+    } on ShebaError catch (error) {
+      _materialError = error;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Edits an existing demand line (e.g., prefill `40` -> `15`) creating a new
+  /// revision anchored to current stock without resurrecting deleted lines.
+  bool editDemandLine({
+    required DecimalId itemId,
+    required int requested,
+    int? priority,
+    bool? hard,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return false;
+    }
+    _ensureMaterialStateLoaded(key);
+    try {
+      final current = _materialStates[key] ?? MaterialDevelopmentState();
+      final stockMap = _buildCurrentStockMap();
+      final stock = stockMap[itemId] ?? const DataPresence<int>.missing();
+      final updated = <DemandLine>[];
+      var found = false;
+      for (final line in current.demandLines) {
+        if (line.itemId == itemId) {
+          found = true;
+          updated.add(
+            requested == line.requested
+                ? line.copyWith(
+                    priority: priority ?? line.priority,
+                    hard: hard ?? line.hard,
+                    revision: line.revision + 1,
+                  )
+                : DemandBuilder.editRequested(
+                    previous: line,
+                    newRequested: requested,
+                    currentStock: stock,
+                    snapshotId: _activeAccountSnapshot?.snapshotId,
+                    priority: priority,
+                    hard: hard,
+                  ),
+          );
+        } else {
+          updated.add(line);
+        }
+      }
+      if (!found) {
+        return upsertManualDemandLine(
+          itemId: itemId,
+          requested: requested,
+          priority: priority ?? 1,
+          hard: hard ?? false,
+        );
+      }
+      _materialError = null;
+      _persistMaterialState(key, current.copyWith(demandLines: updated));
+      _recomputeMaterialViews();
+      notifyListeners();
+      return true;
+    } on ShebaError catch (error) {
+      _materialError = error;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void removeDemandLine(DecimalId itemId) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return;
+    }
+    _ensureMaterialStateLoaded(key);
+    final current = _materialStates[key] ?? MaterialDevelopmentState();
+    final updated = [
+      for (final line in current.demandLines)
+        if (line.itemId != itemId) line,
+    ];
+    _materialError = null;
+    _persistMaterialState(key, current.copyWith(demandLines: updated));
+    _recomputeMaterialViews();
+    notifyListeners();
   }
 
   /// Creates an explicit plan draft tab for a selected servant instance from

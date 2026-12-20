@@ -17,6 +17,7 @@ verification status, rationale, and replacement cost.
 | `sheba_adapter_js_host` | `path: ../adapters/js_host` | `0.1.0` | AGPL-3.0-only (QuickJS C bridge DLL: MIT) | Embedded Windows x64 QuickJS FFI host (`hook/build.dart` Dart Native Assets bundling SHA-256-verified `quickjs_c_bridge.dll` from pinned `ElvynForge/flutter_js@94bb036a50ad79aa95b0a7fb67c1ddd560774f40` without Flutter plugin symlinks) + verified built-in JS assets (`sheba_optimizer.js`, `bond_engine.js`, `converter_engine.js`). | Low (encapsulated behind `JsHostPort` in `adapters/js_host/`). |
 | `sheba_contracts` | `path: ../packages/contracts` | `0.1.0` | AGPL-3.0-only | Internal pure-Dart domain contract package (IDs, units, errors, request contexts, repository ports). | Internal contract layer. |
 | `sheba_game_data` | `path: ../packages/game_data` | `0.1.0` | AGPL-3.0-only | Versioned read-only game data catalog, atomic staging/pointer-swap updater, rollback/pin retention, event stats gate, and lazy image cache. | Internal domain package. |
+| `sheba_material` | `path: ../packages/material` | `0.1.0` | AGPL-3.0-only | Pure-Dart servant/class-score upgrade cost calculator, unified material demand lines (`development_prefill` + `manual`), and S02 snapshot inventory reconciliation (zero external runtime pub deps). | Internal domain package. |
 | `crypto` *(dev)* | `^3.0.6` | `3.0.8` | BSD-3-Clause | MD5/SHA-256 fixture generation in P0.07 catalog shell integration tests. | Dev-only. |
 | `flutter_lints` *(dev)* | `^6.0.0` | `6.0.0` | BSD-3-Clause | Static lint baseline paired with `implementation_imports` and strict analyzer modes. | Dev-only. |
 
@@ -61,6 +62,14 @@ verification status, rationale, and replacement cost.
 |---|---|---|---|---|---|
 | `sheba_contracts` | `path: ../../packages/contracts` | `0.1.0` | AGPL-3.0-only | Shared structured error and contract primitives (zero external runtime pub deps). | Internal contract layer. |
 | `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P1.04 FakeRunner 6-case bridge test suite. | Dev-only. |
+
+## `packages/material/` (`sheba_material`)
+
+| Package | Constraint | Locked Version | License | Purpose | Replacement Cost |
+|---|---|---|---|---|---|
+| `sheba_contracts` | `path: ../contracts` | `0.1.0` | AGPL-3.0-only | Shared IDs, `DataPresence<T>`, and structured `ShebaError` primitives (zero external runtime pub deps). | Internal contract layer. |
+| `sheba_game_data` | `path: ../game_data` | `0.1.0` | AGPL-3.0-only | Read-only indexed `DataCatalog` (`CatalogServant` upgrade tables & `CatalogClassBoard` squares). | Internal domain package. |
+| `lints` / `test` *(dev)* | `^6.0.0` / `^1.26.0` | `6.1.0` / `1.34.0` | BSD-3-Clause | Pure-Dart linting and P2.02 upgrade-cost / demand / reconciliation unit test suite. | Dev-only. |
 
 ## Deliberately Omitted Dependencies (P0.02)
 
