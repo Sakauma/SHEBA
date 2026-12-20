@@ -12,6 +12,7 @@ import '../design/sheba_components.dart';
 import '../design/sheba_formatters.dart';
 import '../design/sheba_split_pane.dart';
 import '../design/sheba_theme.dart';
+import '../features/events/event_drops_view.dart';
 import '../features/material/material_development_view.dart';
 import '../features/roster/roster_dex_view.dart';
 import 'sheba_lens_mark.dart';
@@ -213,6 +214,13 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
         subtitle: '管理从者养成目标、消耗拆解与本轮素材需求',
         icon: Icons.upgrade_outlined,
         onExecute: () => _controller.selectRoute(ShellRoute.development),
+      ),
+      ShebaCommandEntry(
+        id: 'route_events',
+        title: '切换到活动',
+        subtitle: '筛选参与活动、配置礼装加成与查看直接掉落统计',
+        icon: Icons.event_available_outlined,
+        onExecute: () => _controller.selectRoute(ShellRoute.events),
       ),
       ShebaCommandEntry(
         id: 'route_accounts',
@@ -546,6 +554,20 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
       );
     }
 
+    if (_controller.route == ShellRoute.events) {
+      return FocusScope(
+        node: _mainScope,
+        autofocus: true,
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: EventDropsView(
+            controller: _controller,
+            availableWidth: availableWidth,
+          ),
+        ),
+      );
+    }
+
     if (_controller.route == ShellRoute.accounts) {
       return FocusScope(
         node: _mainScope,
@@ -748,6 +770,18 @@ final class _NavigationRailContent extends StatelessWidget {
             compact: compactIconsOnly,
             onPressed: () {
               controller.selectRoute(ShellRoute.development);
+              onSelectComplete?.call();
+            },
+          ),
+          const SizedBox(height: 4),
+          _RailNavItem(
+            key: const Key('nav_events'),
+            icon: Icons.event_available_outlined,
+            label: '活动',
+            selected: controller.route == ShellRoute.events,
+            compact: compactIconsOnly,
+            onPressed: () {
+              controller.selectRoute(ShellRoute.events);
               onSelectComplete?.call();
             },
           ),

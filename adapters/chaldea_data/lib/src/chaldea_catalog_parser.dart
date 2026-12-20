@@ -868,6 +868,12 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
         hasSharedRunCap: (map['hasSharedRunCap'] as bool?) ?? false,
         openedAtUtc: _epochToUtc(map['openedAt'] as int?),
         closedAtUtc: _epochToUtc(map['closedAt'] as int?),
+        phase: (map['phase'] as num?)?.toInt() ?? 1,
+        enemyVersion: (map['enemyVersion'] as String?) ?? 'default',
+        baseBond: (map['bond'] as num?)?.toInt() ??
+            (map['baseBond'] as num?)?.toInt() ??
+            0,
+        runLimit: (map['runLimit'] as num?)?.toInt(),
       );
       return questId;
     }

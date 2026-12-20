@@ -125,6 +125,26 @@ final class RationalQuantity implements Comparable<RationalQuantity> {
   final int numerator;
   final int denominator;
 
+  RationalQuantity operator +(RationalQuantity other) {
+    final n = BigInt.from(numerator) * BigInt.from(other.denominator) +
+        BigInt.from(other.numerator) * BigInt.from(denominator);
+    final d = BigInt.from(denominator) * BigInt.from(other.denominator);
+    final g = n.abs().gcd(d);
+    final divisor = g == BigInt.zero ? BigInt.one : g;
+    return RationalQuantity._((n ~/ divisor).toInt(), (d ~/ divisor).toInt());
+  }
+
+  RationalQuantity operator *(RationalQuantity other) {
+    final n = BigInt.from(numerator) * BigInt.from(other.numerator);
+    final d = BigInt.from(denominator) * BigInt.from(other.denominator);
+    final g = n.abs().gcd(d);
+    final divisor = g == BigInt.zero ? BigInt.one : g;
+    return RationalQuantity._((n ~/ divisor).toInt(), (d ~/ divisor).toInt());
+  }
+
+  RationalQuantity multiplyInt(int factor) =>
+      this * RationalQuantity(factor, 1);
+
   double toDisplayDouble() => numerator / denominator;
 
   FixedQuantity toFixed(int scale) {

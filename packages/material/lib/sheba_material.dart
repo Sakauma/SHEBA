@@ -2,5 +2,6 @@
 library;
 
 export 'src/demand.dart';
+export 'src/event_drops.dart';
 export 'src/inventory_projection.dart';
 export 'src/upgrade_cost.dart';

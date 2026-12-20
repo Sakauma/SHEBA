@@ -260,6 +260,17 @@ final class CatalogEventWindow {
     }
     return !instantUtc.isBefore(start) && instantUtc.isBefore(end);
   }
+
+  /// True during the post-event shop exchange period after farming has closed
+  /// (`[farmingEndUtc, shopCloseUtc)`), when zero farming runs are allowed.
+  bool isExchangeOnlyAt(DateTime instantUtc) {
+    final end = farmingEndUtc;
+    final shopClose = shopCloseUtc;
+    if (end == null || shopClose == null) {
+      return false;
+    }
+    return !instantUtc.isBefore(end) && instantUtc.isBefore(shopClose);
+  }
 }
 
 /// Read-only event record separating CN and JP regional schedules.
@@ -295,6 +306,10 @@ final class CatalogQuest {
     this.hasSharedRunCap = false,
     this.openedAtUtc,
     this.closedAtUtc,
+    this.phase = 1,
+    this.enemyVersion = 'default',
+    this.baseBond = 0,
+    this.runLimit,
   });
 
   final DecimalId questId;
@@ -308,6 +323,10 @@ final class CatalogQuest {
   final bool hasSharedRunCap;
   final DateTime? openedAtUtc;
   final DateTime? closedAtUtc;
+  final int phase;
+  final String enemyVersion;
+  final int baseBond;
+  final int? runLimit;
 
   bool get isRepeatable => isRepeatableFree || isRepeatRaid;
 }

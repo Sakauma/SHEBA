@@ -7,6 +7,7 @@ enum ShellRoute {
   workspace,
   roster,
   development,
+  events,
   accounts,
 }
 

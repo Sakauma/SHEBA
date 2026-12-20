@@ -13,6 +13,7 @@ import 'package:sheba_game_data/sheba_game_data.dart';
 import 'package:sheba_material/sheba_material.dart';
 
 import '../design/sheba_theme.dart';
+import '../features/events/event_scope_state.dart';
 import '../features/material/material_state.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
 import 'workspace_models.dart';
@@ -136,6 +137,13 @@ final class WorkspaceController extends ChangeNotifier {
       UpgradeCostBreakdown.empty();
   List<DemandProgressProjection> _activeDemandProjections = const [];
 
+  final Map<AccountKey, EventScopeState> _eventScopeStates = {};
+  final Set<AccountKey> _eventScopeStatesLoaded = {};
+  ShebaError? _eventScopeError;
+  DateTime? _eventEvaluationTimeUtc;
+  EventDropResolution _activeEventDropResolution =
+      EventDropResolution.empty(region: Region.cn);
+
   ShellRoute _route = ShellRoute.workspace;
   ThemePreference _themePreference = ThemePreference.system;
   Region _selectedCatalogRegion = Region.cn;
@@ -206,6 +214,18 @@ final class WorkspaceController extends ChangeNotifier {
   ShebaError? get materialError => _materialError;
   Map<DecimalId, DataPresence<int>> get activeMaterialStockByItemId =>
       _buildCurrentStockMap();
+  EventScopeState get activeEventScopeState {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return EventScopeState();
+    }
+    return _eventScopeStates[key] ?? EventScopeState();
+  }
+
+  EventDropResolution get activeEventDropResolution =>
+      _activeEventDropResolution;
+  ShebaError? get eventScopeError => _eventScopeError;
+  DateTime? get eventEvaluationTimeUtc => _eventEvaluationTimeUtc;
   LazyImageCache? get imageCache => _imageCache;
   ImageFetchPort get imageFetcher => _imageFetcher;
   bool get canRollbackCatalog => _canRollbackCatalog;
@@ -548,6 +568,7 @@ final class WorkspaceController extends ChangeNotifier {
     _requestSeq++;
     _activeAccountKey = accountKey;
     _materialError = null;
+    _eventScopeError = null;
     _conflictPreviewDiff = null;
     _diffOlderSnapshotId = null;
     _diffNewerSnapshotId = null;
@@ -1428,6 +1449,289 @@ final class WorkspaceController extends ChangeNotifier {
       currentStockByItemId: _buildCurrentStockMap(),
       currentSnapshotId: _activeAccountSnapshot?.snapshotId,
     );
+    _recomputeEventDrops();
+  }
+
+  void clearEventScopeError() {
+    if (_eventScopeError == null) {
+      return;
+    }
+    _eventScopeError = null;
+    notifyListeners();
+  }
+
+  void _ensureEventScopeStateLoaded(AccountKey key) {
+    if (_eventScopeStatesLoaded.contains(key)) {
+      return;
+    }
+    _eventScopeStatesLoaded.add(key);
+    final store = _accountStore;
+    if (store == null || _startupError != null) {
+      _eventScopeStates.putIfAbsent(key, EventScopeState.new);
+      return;
+    }
+    final revisions = store.listPlanRevisions(
+      accountKey: key,
+      planId: EventScopeState.planId,
+    );
+    if (revisions.isNotEmpty) {
+      final latest = revisions.last;
+      _eventScopeStates[key] = EventScopeState.fromInputsJson(
+        latest.inputsJson,
+        revision: latest.revision,
+      );
+    } else {
+      _eventScopeStates.putIfAbsent(key, EventScopeState.new);
+    }
+  }
+
+  void _persistEventScopeState(AccountKey key, EventScopeState nextState) {
+    final nextRev = nextState.revision + 1;
+    final persisted = nextState.copyWith(revision: nextRev);
+    _eventScopeStates[key] = persisted;
+    _eventScopeStatesLoaded.add(key);
+
+    final store = _accountStore;
+    if (store != null && _startupError == null) {
+      _requestSeq++;
+      store.savePlanRevision(
+        revision: AccountPlanRevisionRecord(
+          accountKey: key,
+          planId: EventScopeState.planId,
+          revision: nextRev,
+          baseSnapshotId: activeAccount?.activeSnapshotId,
+          ruleVersion: EventScopeState.ruleVersion,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+          inputsJson: persisted.toInputsJson(),
+          locksJson: '{}',
+          createdAtUtc: DateTime.now().toUtc(),
+        ),
+        requestContext: RequestContext(
+          accountKey: key,
+          requestId: _requestSeq,
+          dataVersion: activeRosterCatalog?.dataVersion ?? 'unlinked',
+        ),
+      );
+    }
+  }
+
+  void _recomputeEventDrops() {
+    final region = activeRosterRegion;
+    final catalog = activeRosterCatalog;
+    final key = _activeAccountKey;
+    if (key != null) {
+      _ensureEventScopeStateLoaded(key);
+    }
+    if (catalog == null) {
+      _activeEventDropResolution = EventDropResolution.empty(region: region);
+      return;
+    }
+    final scopeState = key == null
+        ? EventScopeState()
+        : (_eventScopeStates[key] ?? EventScopeState());
+    _activeEventDropResolution = EventDropEngine.resolve(
+      catalog: catalog,
+      region: region,
+      selectedEventIds: scopeState.selectedEventIds,
+      checkFarmingWindowAtUtc: _eventEvaluationTimeUtc,
+      bonusesByEventId: scopeState.bonusesByEventId,
+      bonusesByQuestId: scopeState.bonusesByQuestId,
+      overridesByQuestId: scopeState.overridesByQuestId,
+      approvedTemplatesByQuestId: scopeState.approvedTemplatesByQuestId,
+    );
+  }
+
+  /// Sets an optional UTC evaluation instant used to distinguish active farming
+  /// windows from post-event exchange-only shop windows.
+  void setEventEvaluationTimeUtc(DateTime? instantUtc) {
+    final next = instantUtc?.toUtc();
+    if (_eventEvaluationTimeUtc == next) {
+      return;
+    }
+    _eventEvaluationTimeUtc = next;
+    _recomputeEventDrops();
+    notifyListeners();
+  }
+
+  /// Explicitly toggles whether [eventId] is included in the active account's
+  /// event scope. Events lacking valid Chaldea drop stats cannot be selected.
+  bool setEventSelected(DecimalId eventId, bool selected) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return false;
+    }
+    _ensureEventScopeStateLoaded(key);
+    if (selected) {
+      final matchingView = _activeEventDropResolution.eventViews
+          .cast<EventCatalogView?>()
+          .firstWhere(
+            (v) => v != null && v.event.eventId == eventId,
+            orElse: () => null,
+          );
+      if (matchingView == null || !matchingView.canSelectForSolver) {
+        _eventScopeError = const ShebaError(
+          kind: ShebaFailureKind.invalidInput,
+          summary: '该活动缺少有效 Chaldea 掉落统计，无法纳入规划候选。',
+          causeCode: 'event_drops.event_without_stats',
+        );
+        notifyListeners();
+        return false;
+      }
+    }
+    final current = _eventScopeStates[key] ?? EventScopeState();
+    final updatedIds = Set<DecimalId>.of(current.selectedEventIds);
+    if (selected) {
+      updatedIds.add(eventId);
+    } else {
+      updatedIds.remove(eventId);
+    }
+    _eventScopeError = null;
+    _persistEventScopeState(key, current.copyWith(selectedEventIds: updatedIds));
+    _recomputeEventDrops();
+    notifyListeners();
+    return true;
+  }
+
+  /// Sets or replaces a CE drop bonus for `(eventId, bonus.itemId, bonus.mode)`
+  /// and persists it in Layer 3.
+  bool upsertEventDropBonus({
+    required DecimalId eventId,
+    required ItemDropBonus bonus,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return false;
+    }
+    _ensureEventScopeStateLoaded(key);
+    final current = _eventScopeStates[key] ?? EventScopeState();
+    final nextMap = <DecimalId, List<ItemDropBonus>>{
+      for (final e in current.bonusesByEventId.entries)
+        e.key: List<ItemDropBonus>.of(e.value),
+    };
+    final list = nextMap.putIfAbsent(eventId, () => []);
+    list.removeWhere(
+      (b) => b.itemId == bonus.itemId && b.mode == bonus.mode,
+    );
+    if (bonus.amount > 0) {
+      list.add(bonus);
+    }
+    if (list.isEmpty) {
+      nextMap.remove(eventId);
+    }
+    _eventScopeError = null;
+    _persistEventScopeState(key, current.copyWith(bonusesByEventId: nextMap));
+    _recomputeEventDrops();
+    notifyListeners();
+    return true;
+  }
+
+  void removeEventDropBonus({
+    required DecimalId eventId,
+    required DecimalId itemId,
+    required DropBonusMode mode,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return;
+    }
+    _ensureEventScopeStateLoaded(key);
+    final current = _eventScopeStates[key] ?? EventScopeState();
+    final nextMap = <DecimalId, List<ItemDropBonus>>{
+      for (final e in current.bonusesByEventId.entries)
+        e.key: List<ItemDropBonus>.of(e.value),
+    };
+    final list = nextMap[eventId];
+    if (list == null) {
+      return;
+    }
+    list.removeWhere((b) => b.itemId == itemId && b.mode == mode);
+    if (list.isEmpty) {
+      nextMap.remove(eventId);
+    }
+    _eventScopeError = null;
+    _persistEventScopeState(key, current.copyWith(bonusesByEventId: nextMap));
+    _recomputeEventDrops();
+    notifyListeners();
+  }
+
+  /// Applies a reversible personal drop override strictly to an existing
+  /// Chaldea-recorded quest in the active catalog.
+  bool applyDropStatOverride({
+    required DecimalId questId,
+    required DecimalId itemId,
+    required int editedTotalItems,
+    required int editedRuns,
+    DataPresence<int>? editedTotalGroups,
+  }) {
+    final key = _activeAccountKey;
+    final catalog = activeRosterCatalog;
+    if (key == null || catalog == null || _startupError != null) {
+      return false;
+    }
+    _ensureEventScopeStateLoaded(key);
+    try {
+      final override = EventDropEngine.createOverride(
+        catalog: catalog,
+        questId: questId,
+        itemId: itemId,
+        editedTotalItems: editedTotalItems,
+        editedRuns: editedRuns,
+        editedTotalGroups: editedTotalGroups,
+      );
+      final current = _eventScopeStates[key] ?? EventScopeState();
+      final nextOverrides = <DecimalId, List<DropStatOverride>>{
+        for (final e in current.overridesByQuestId.entries)
+          e.key: List<DropStatOverride>.of(e.value),
+      };
+      final list = nextOverrides.putIfAbsent(questId, () => []);
+      list.removeWhere((o) => o.itemId == itemId);
+      list.add(override);
+      _eventScopeError = null;
+      _persistEventScopeState(
+        key,
+        current.copyWith(overridesByQuestId: nextOverrides),
+      );
+      _recomputeEventDrops();
+      notifyListeners();
+      return true;
+    } on ShebaError catch (error) {
+      _eventScopeError = error;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Reverts a personal drop override for `(questId, itemId)` back to the exact
+  /// unmodified Chaldea statistic.
+  void revertDropStatOverride({
+    required DecimalId questId,
+    required DecimalId itemId,
+  }) {
+    final key = _activeAccountKey;
+    if (key == null || _startupError != null) {
+      return;
+    }
+    _ensureEventScopeStateLoaded(key);
+    final current = _eventScopeStates[key] ?? EventScopeState();
+    final nextOverrides = <DecimalId, List<DropStatOverride>>{
+      for (final e in current.overridesByQuestId.entries)
+        e.key: List<DropStatOverride>.of(e.value),
+    };
+    final list = nextOverrides[questId];
+    if (list == null) {
+      return;
+    }
+    list.removeWhere((o) => o.itemId == itemId);
+    if (list.isEmpty) {
+      nextOverrides.remove(questId);
+    }
+    _eventScopeError = null;
+    _persistEventScopeState(
+      key,
+      current.copyWith(overridesByQuestId: nextOverrides),
+    );
+    _recomputeEventDrops();
+    notifyListeners();
   }
 
   /// Creates or updates a Layer-3 [ServantDevelopmentTarget] for the active

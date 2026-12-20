@@ -62,6 +62,7 @@ abstract final class EventScopeFilter {
     required DataCatalog catalog,
     required Region region,
     required Set<DecimalId> selectedEventIds,
+    Set<DecimalId>? selectedQuestIds,
     DateTime? checkFarmingWindowAtUtc,
   }) {
     final eligible = <EligibleQuestProfile>[];
@@ -94,8 +95,28 @@ abstract final class EventScopeFilter {
 
       var eventHasAnyEligible = false;
       var sawFutureSightNoStats = false;
+      var sawMissingStats = false;
+      var sawQuestOutsideWindow = false;
+      var sawDeselectedQuest = false;
 
       for (final quest in eventQuests) {
+        if (selectedQuestIds != null &&
+            !selectedQuestIds.contains(quest.questId)) {
+          sawDeselectedQuest = true;
+          excludedQuests[quest.questId] = EventExclusionReason.notSelected;
+          continue;
+        }
+        if (checkFarmingWindowAtUtc != null) {
+          if ((quest.openedAtUtc != null &&
+                  checkFarmingWindowAtUtc.isBefore(quest.openedAtUtc!)) ||
+              (quest.closedAtUtc != null &&
+                  !checkFarmingWindowAtUtc.isBefore(quest.closedAtUtc!))) {
+            sawQuestOutsideWindow = true;
+            excludedQuests[quest.questId] =
+                EventExclusionReason.outsideFarmingWindow;
+            continue;
+          }
+        }
         if (!quest.isRepeatable) {
           excludedQuests[quest.questId] =
               EventExclusionReason.notRepeatableQuest;
@@ -114,6 +135,7 @@ abstract final class EventScopeFilter {
             excludedQuests[quest.questId] =
                 EventExclusionReason.futureSightWithoutStats;
           } else {
+            sawMissingStats = true;
             excludedQuests[quest.questId] =
                 EventExclusionReason.noValidChaldeaStats;
           }
@@ -134,9 +156,21 @@ abstract final class EventScopeFilter {
       }
 
       if (!eventHasAnyEligible) {
-        excludedEvents[event.eventId] = sawFutureSightNoStats
-            ? EventExclusionReason.futureSightWithoutStats
-            : EventExclusionReason.noValidChaldeaStats;
+        if (sawFutureSightNoStats) {
+          excludedEvents[event.eventId] =
+              EventExclusionReason.futureSightWithoutStats;
+        } else if (sawMissingStats) {
+          excludedEvents[event.eventId] =
+              EventExclusionReason.noValidChaldeaStats;
+        } else if (sawQuestOutsideWindow) {
+          excludedEvents[event.eventId] =
+              EventExclusionReason.outsideFarmingWindow;
+        } else if (sawDeselectedQuest) {
+          excludedEvents[event.eventId] = EventExclusionReason.notSelected;
+        } else {
+          excludedEvents[event.eventId] =
+              EventExclusionReason.noValidChaldeaStats;
+        }
       }
     }
 
