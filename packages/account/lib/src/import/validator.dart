@@ -92,7 +92,16 @@ final class CaptureImportPipeline {
       limits: context.limits,
       sourceFileName: context.sourceFileName,
     );
-    final draft = CaptureNormalizer.normalize(doc, context: context);
+    var effectiveContext = context;
+    final classifiers = context.catalogClassifiersByRegion;
+    if (classifiers != null && classifiers.isNotEmpty) {
+      final region = context.confirmedRegion ?? doc.inferredRegion;
+      final classifier = region == null ? null : classifiers[region];
+      if (classifier != null) {
+        effectiveContext = context.withCatalogClassifier(classifier);
+      }
+    }
+    final draft = CaptureNormalizer.normalize(doc, context: effectiveContext);
     return CaptureValidator.validate(draft);
   }
 
@@ -146,6 +155,7 @@ final class CaptureImportPipeline {
       sourceKind: context.sourceKind,
       sourceVersion: context.sourceVersion,
       catalogClassifier: context.catalogClassifier,
+      catalogClassifiersByRegion: context.catalogClassifiersByRegion,
       limits: context.limits,
       importedAtUtc: context.importedAtUtc,
       sourceFileName: fileName,

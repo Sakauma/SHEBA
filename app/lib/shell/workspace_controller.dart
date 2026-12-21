@@ -23,6 +23,7 @@ import '../features/battle/battle_editor_state.dart';
 import '../features/bond/bond_snapshot_mapper.dart';
 import '../features/bond/bond_template_state.dart';
 import '../features/events/event_scope_state.dart';
+import '../features/import/catalog_import_classifier.dart';
 import '../features/material/material_state.dart';
 import '../features/planner/optimizer_workspace_evaluator.dart';
 import '../features/planner/planner_models.dart';
@@ -1010,6 +1011,40 @@ final class WorkspaceController extends ChangeNotifier {
         store.getPreviousCatalogId(_selectedCatalogRegion) != null;
   }
 
+  DataCatalog? _catalogForRegion(Region region) {
+    if (_loadedCatalogsByRegion.containsKey(region)) {
+      return _loadedCatalogsByRegion[region];
+    }
+    final store = _catalogStore;
+    final parser = _catalogParser;
+    if (store == null || !store.isOpen || parser == null) {
+      return null;
+    }
+    try {
+      final loaded = store.loadActiveCatalog(region: region, parser: parser);
+      _loadedCatalogsByRegion[region] = loaded;
+      return loaded;
+    } catch (_) {
+      _loadedCatalogsByRegion[region] = null;
+      return null;
+    }
+  }
+
+  Map<Region, ImportCatalogClassifier> _catalogClassifiersForPreviews() {
+    return <Region, ImportCatalogClassifier>{
+      for (final region in Region.values)
+        if (_catalogForRegion(region) case final DataCatalog catalog)
+          region: CatalogImportClassifier(catalog),
+    };
+  }
+
+  ImportCatalogClassifier _classifierForRegion(Region region) {
+    final catalog = _catalogForRegion(region);
+    return catalog == null
+        ? const CatalogIdSetClassifier()
+        : CatalogImportClassifier(catalog);
+  }
+
   /// Switches the active catalog region (`国服`/`日服`), persists the choice,
   /// and loads cached metadata offline without blocking local panels.
   void selectCatalogRegion(Region region) {
@@ -1022,7 +1057,7 @@ final class WorkspaceController extends ChangeNotifier {
       _catalogRegionPreferences?.saveCatalogRegion(region);
     }
     _reloadCatalogMetadataOffline();
-    _reloadRosterOffline();
+    _reloadActiveAccountReport();
     notifyListeners();
   }
 
@@ -1068,7 +1103,7 @@ final class WorkspaceController extends ChangeNotifier {
         return false;
       }
       _reloadCatalogMetadataOffline();
-      _reloadRosterOffline(invalidateRegion: targetRegion);
+      _reloadActiveAccountReport(invalidateCatalogRegion: targetRegion);
       return true;
     } catch (error) {
       if (_disposed) {
@@ -1084,7 +1119,7 @@ final class WorkspaceController extends ChangeNotifier {
               causeCode: 'catalog_refresh_failed',
             );
       _reloadCatalogMetadataOffline();
-      _reloadRosterOffline();
+      _reloadActiveAccountReport();
       return false;
     } finally {
       if (!_disposed) {
@@ -1105,7 +1140,7 @@ final class WorkspaceController extends ChangeNotifier {
       store.rollback(_selectedCatalogRegion);
       _catalogError = null;
       _reloadCatalogMetadataOffline();
-      _reloadRosterOffline(invalidateRegion: _selectedCatalogRegion);
+      _reloadActiveAccountReport(invalidateCatalogRegion: _selectedCatalogRegion);
       notifyListeners();
       return true;
     } catch (error) {
@@ -1319,12 +1354,17 @@ final class WorkspaceController extends ChangeNotifier {
       return null;
     }
     try {
+      final effectiveRegion =
+          confirmedRegion ?? activeAccount?.region ?? _selectedCatalogRegion;
+      final catalog = _catalogForRegion(effectiveRegion);
       final report = CaptureImportPipeline.parseFile(
         filePath,
         context: ImportParseContext(
           confirmedRegion: confirmedRegion,
           confirmedChannel: confirmedChannel,
-          dataVersion: _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+          dataVersion:
+              catalog?.dataVersion ?? _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+          catalogClassifiersByRegion: _catalogClassifiersForPreviews(),
         ),
       );
       _pendingImportPreview = report;
@@ -1352,12 +1392,17 @@ final class WorkspaceController extends ChangeNotifier {
       return null;
     }
     try {
+      final effectiveRegion =
+          confirmedRegion ?? activeAccount?.region ?? _selectedCatalogRegion;
+      final catalog = _catalogForRegion(effectiveRegion);
       final report = CaptureImportPipeline.parseBytes(
         bytes,
         context: ImportParseContext(
           confirmedRegion: confirmedRegion,
           confirmedChannel: confirmedChannel,
-          dataVersion: _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+          dataVersion:
+              catalog?.dataVersion ?? _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+          catalogClassifiersByRegion: _catalogClassifiersForPreviews(),
           sourceFileName: sourceFileName,
         ),
       );
@@ -1414,9 +1459,12 @@ final class WorkspaceController extends ChangeNotifier {
       _snapshotSerial++;
       final snapshotId =
           'snap_${DateTime.now().toUtc().microsecondsSinceEpoch}_$_snapshotSerial';
-      candidateSnapshot = draft.toSnapshotRecord(
-        accountKey: profile.accountKey,
-        snapshotId: snapshotId,
+      candidateSnapshot = projectSnapshotClassification(
+        draft.toSnapshotRecord(
+          accountKey: profile.accountKey,
+          snapshotId: snapshotId,
+        ),
+        catalogClassifier: const CatalogIdSetClassifier(),
       );
       _requestSeq++;
       final commitResult = store.commitSnapshot(
@@ -1561,15 +1609,20 @@ final class WorkspaceController extends ChangeNotifier {
         ImportValidationReport, ImportValidationReport>(
       runner: _captureRunner!,
       locator: _captureLocator!,
-      parseFile: (file) => CaptureImportPipeline.parseFile(
-        file.filePath,
-        context: ImportParseContext(
-          dataVersion: _activeCatalogMetadata?.dataVersion ?? 'unlinked',
-          sourceKind: SnapshotSourceKind.fgocaptureBridge,
-          sourceVersion: 'p1.04',
-          sourceFileName: file.fileName,
-        ),
-      ),
+      parseFile: (file) {
+        final classifiers = _catalogClassifiersForPreviews();
+        return CaptureImportPipeline.parseFile(
+          file.filePath,
+          context: ImportParseContext(
+            dataVersion:
+                _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+            sourceKind: SnapshotSourceKind.fgocaptureBridge,
+            sourceVersion: 'p1.04',
+            catalogClassifiersByRegion: classifiers,
+            sourceFileName: file.fileName,
+          ),
+        );
+      },
       validateParsed: (_, report) {
         if (!report.isValid) {
           throw ShebaError(
@@ -1693,9 +1746,12 @@ final class WorkspaceController extends ChangeNotifier {
           _snapshotSerial++;
           final snapshotId =
               'snap_${DateTime.now().toUtc().microsecondsSinceEpoch}_$_snapshotSerial';
-          final record = draft.toSnapshotRecord(
-            accountKey: profile.accountKey,
-            snapshotId: snapshotId,
+          final record = projectSnapshotClassification(
+            draft.toSnapshotRecord(
+              accountKey: profile.accountKey,
+              snapshotId: snapshotId,
+            ),
+            catalogClassifier: const CatalogIdSetClassifier(),
           );
           _requestSeq++;
           final commitResult = store.commitSnapshot(
@@ -1857,7 +1913,7 @@ final class WorkspaceController extends ChangeNotifier {
     return updated;
   }
 
-  void _reloadActiveAccountReport() {
+  void _reloadActiveAccountReport({Region? invalidateCatalogRegion}) {
     final store = _accountStore;
     final key = _activeAccountKey;
     if (store == null || key == null || _startupError != null) {
@@ -1866,7 +1922,7 @@ final class WorkspaceController extends ChangeNotifier {
       _diffOlderSnapshotId = null;
       _diffNewerSnapshotId = null;
       _selectedSnapshotDiff = null;
-      _reloadRosterOffline();
+      _reloadRosterOffline(invalidateRegion: invalidateCatalogRegion);
       return;
     }
 
@@ -1885,11 +1941,13 @@ final class WorkspaceController extends ChangeNotifier {
       _diffNewerSnapshotId = null;
     }
 
+    _reloadRosterOffline(invalidateRegion: invalidateCatalogRegion);
     final report = AccountReportBuilder.buildFromStore(
       store: store,
       accountKey: key,
       compareFromSnapshotId: _diffOlderSnapshotId,
       compareToSnapshotId: _diffNewerSnapshotId,
+      catalogClassifier: _classifierForRegion(activeRosterRegion),
     );
     _activeAccountReport = report;
     _selectedSnapshotDiff = report?.latestDiff;
@@ -1897,7 +1955,6 @@ final class WorkspaceController extends ChangeNotifier {
       _diffOlderSnapshotId = _selectedSnapshotDiff!.olderSnapshotId;
       _diffNewerSnapshotId = _selectedSnapshotDiff!.newerSnapshotId;
     }
-    _reloadRosterOffline();
   }
 
   void _reloadRosterOffline({Region? invalidateRegion}) {
@@ -1942,14 +1999,26 @@ final class WorkspaceController extends ChangeNotifier {
         snapshotId: acctSummary.activeSnapshotId!,
       );
     }
-    _activeAccountSnapshot = activeSnapshot;
+    final DataCatalog? catalog = _loadedCatalogsByRegion[region];
+    final classifier = catalog == null
+        ? const CatalogIdSetClassifier()
+        : CatalogImportClassifier(catalog);
+    _activeAccountSnapshot = activeSnapshot == null
+        ? null
+        : projectSnapshotClassification(
+            activeSnapshot,
+            catalogClassifier: classifier,
+          );
 
     _activeRosterDataset = RosterViewBuilder.build(
       region: region,
-      catalog: _loadedCatalogsByRegion[region],
-      account: activeSnapshot == null
+      catalog: catalog,
+      account: _activeAccountSnapshot == null
           ? null
-          : mapSnapshotToRosterInput(snapshot: activeSnapshot, region: region),
+          : mapSnapshotToRosterInput(
+              snapshot: _activeAccountSnapshot!,
+              region: region,
+            ),
     );
     _recomputeMaterialViews();
     _recomputeBondOverview();

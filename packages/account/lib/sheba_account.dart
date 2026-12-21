@@ -5,6 +5,7 @@
 /// verification (`P1.01`).
 library;
 
+export 'src/classification_projection.dart';
 export 'src/diff/snapshot_diff.dart';
 export 'src/identity.dart';
 export 'src/import/decoder.dart';

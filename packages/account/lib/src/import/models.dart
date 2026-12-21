@@ -144,6 +144,7 @@ final class ImportParseContext {
     this.sourceKind = SnapshotSourceKind.manualFile,
     this.sourceVersion = 'p1.02',
     this.catalogClassifier = const CatalogIdSetClassifier(),
+    this.catalogClassifiersByRegion,
     this.limits = const ImportLimits(),
     this.importedAtUtc,
     this.sourceFileName,
@@ -155,12 +156,30 @@ final class ImportParseContext {
   final SnapshotSourceKind sourceKind;
   final String sourceVersion;
   final ImportCatalogClassifier catalogClassifier;
+  final Map<Region, ImportCatalogClassifier>? catalogClassifiersByRegion;
   final ImportLimits limits;
   final DateTime? importedAtUtc;
 
   /// Optional basename checked only against forbidden credential filenames
   /// (`auth.json`, `auth_full.json`); never used to guess region or wire format.
   final String? sourceFileName;
+
+  ImportParseContext withCatalogClassifier(
+    ImportCatalogClassifier classifier,
+  ) {
+    return ImportParseContext(
+      confirmedRegion: confirmedRegion,
+      confirmedChannel: confirmedChannel,
+      dataVersion: dataVersion,
+      sourceKind: sourceKind,
+      sourceVersion: sourceVersion,
+      catalogClassifier: classifier,
+      catalogClassifiersByRegion: catalogClassifiersByRegion,
+      limits: limits,
+      importedAtUtc: importedAtUtc,
+      sourceFileName: sourceFileName,
+    );
+  }
 }
 
 /// Decoded, unwrapped, limit-checked source payload produced by [CaptureDecoder].

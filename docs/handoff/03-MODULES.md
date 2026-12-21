@@ -93,6 +93,10 @@
 
 **落点**：`packages/account/lib/src/import/decoder.dart`、`packages/quartz/lib/src/ledger.dart`、`app/lib/features/quartz/quartz_snapshot_mapper.dart`、`app/lib/shell/workspace_controller.dart`。大输入 Base64 字母表与尾部填充改为有界线性检查，保留大小、深度、条数限制和畸形输入拒绝；仅当 `cache.replaced` 缺少 `userLogin`、未被删除且 `cache.updated.userLogin` 存在唯一有效同账号行时，按白名单补入登录身份、累计天数、连续天数与最后登录时间，异账号拒绝，歧义/身份不明保持未知，纯增量仍拒绝，已有主表与其他 updated 表不得覆盖。`QuartzSnapshotBaseline` 与 `RecurringScheduleConfig` 保留 `DataPresence`/可空语义：登录计数缺失时不生成依赖该计数的日常登录与累计里程碑收益，但保留已知余额、周常/月常与已知来源；显式 0 仍从零展开，显式非零按实际值展开。
 
+### P1.103 真实导入入口的统一分类投影（存量修复）
+
+**落点**：`packages/account/lib/src/classification_projection.dart`、`packages/account/lib/src/import/{models,validator}.dart`、`packages/account/lib/src/report/account_report.dart`、`app/lib/features/import/catalog_import_classifier.dart`、`app/lib/shell/workspace_controller.dart`。`ImportCatalogClassifier` 由生效区服的已验证 `DataCatalog` 适配得到，按核对过的从者/礼装/物品目录分类，不按 ID 区间猜测；预览入口（文件、字节、FGOCapture 文件桥）按已确认区服或内容推断区服选择目录分类器，无法确定区服时不跨区猜测。Layer-2 快照统一保存与目录状态无关的原始业务 ID/结构类别，界面、账号报告、图鉴、羁绊及分享差异读取由当前有效目录动态投影出的不可变副本；目录缺失时保留原始 ID 和未知状态，刷新、区服切换、回滚与账号报告重算后同步更新，原快照及内容指纹不被改写，重复导入仍按原始内容幂等去重。
+
 ## P2｜图鉴、养成、活动直接与间接收益
 
 ### P2.01 游戏数据版本与账号图鉴

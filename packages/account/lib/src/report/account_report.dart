@@ -5,8 +5,10 @@ import 'dart:math' as math;
 
 import 'package:sheba_contracts/sheba_contracts.dart';
 
+import '../classification_projection.dart';
 import '../diff/snapshot_diff.dart';
 import '../identity.dart';
+import '../import/models.dart';
 import '../snapshot.dart';
 import '../store.dart';
 
@@ -173,6 +175,7 @@ final class AccountReportBuilder {
     String? compareToSnapshotId,
     DateTime? filterFromUtc,
     DateTime? filterToUtc,
+    ImportCatalogClassifier? catalogClassifier,
   }) {
     final profile = store.getAccount(accountKey);
     if (profile == null) {
@@ -188,6 +191,7 @@ final class AccountReportBuilder {
       compareToSnapshotId: compareToSnapshotId,
       filterFromUtc: filterFromUtc,
       filterToUtc: filterToUtc,
+      catalogClassifier: catalogClassifier,
     );
   }
 
@@ -203,6 +207,7 @@ final class AccountReportBuilder {
     String? compareToSnapshotId,
     DateTime? filterFromUtc,
     DateTime? filterToUtc,
+    ImportCatalogClassifier? catalogClassifier,
   }) {
     final ownedSnapshots = snapshots
         .where(
@@ -232,6 +237,12 @@ final class AccountReportBuilder {
       }
     }
     active ??= ownedSnapshots.isEmpty ? null : ownedSnapshots.first;
+    if (active != null && catalogClassifier != null) {
+      active = projectSnapshotClassification(
+        active,
+        catalogClassifier: catalogClassifier,
+      );
+    }
 
     final missingFields = <AccountReportMissingField>[];
     final unknownEntries = <AccountReportUnknownEntry>[];
