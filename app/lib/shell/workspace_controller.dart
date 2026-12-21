@@ -27,6 +27,7 @@ import '../features/import/catalog_import_classifier.dart';
 import '../features/material/material_state.dart';
 import '../features/planner/optimizer_workspace_evaluator.dart';
 import '../features/planner/planner_models.dart';
+import '../features/planner/planner_problem_assembler.dart';
 import '../features/quartz/quartz_plan_state.dart';
 import '../features/quartz/quartz_snapshot_mapper.dart';
 import '../features/roster/roster_snapshot_mapper.dart';
@@ -233,6 +234,7 @@ final class WorkspaceController extends ChangeNotifier {
   static const BondQuartzLinker _bondQuartzLinker = BondQuartzLinker();
   static const SummonSimulator _summonSimulator = SummonSimulator();
   BondAccountOverview? _activeBondOverview;
+  BondAccountInput? _activeBondAccountInput;
   BondDreamfireRecommendation? _activeBondAdvisory;
   final Map<AccountKey, BondTemplateState> _bondTemplateStates = {};
   final Set<AccountKey> _bondTemplateStatesLoaded = {};
@@ -271,6 +273,9 @@ final class WorkspaceController extends ChangeNotifier {
   bool _disposed = false;
 
   final Map<AccountKey, PlannerProblemContext> _plannerProblems = {};
+  final Set<AccountKey> _manualPlannerAccounts = <AccountKey>{};
+  final Map<AccountKey, PlannerAssemblyResult> _plannerAssemblies = {};
+  final Set<AccountKey> _dirtyAutoPlannerAccounts = <AccountKey>{};
   final Set<WorkspaceTabKey> _adoptedPlanTabs = {};
   final Map<WorkspaceTabKey, Set<int>> _adoptedStepsByTab = {};
   bool _comparisonVisible = false;
@@ -607,8 +612,189 @@ final class WorkspaceController extends ChangeNotifier {
   Set<int> adoptedStepsForTab(WorkspaceTabKey key) =>
       Set<int>.unmodifiable(_adoptedStepsByTab[key] ?? const <int>{});
 
-  PlannerProblemContext? plannerProblemForAccount(AccountKey accountKey) =>
-      _plannerProblems[accountKey];
+  PlannerProblemContext? plannerProblemForAccount(AccountKey accountKey) {
+    if (_manualPlannerAccounts.contains(accountKey)) {
+      return _plannerProblems[accountKey];
+    }
+    if (accountKey == _activeAccountKey) {
+      _ensureAutoPlannerAssembly(accountKey);
+    }
+    return _plannerProblems[accountKey];
+  }
+
+  /// Latest production assembly trace (including actionable missing-data or
+  /// excluded-candidate reasons) for [accountKey].
+  PlannerAssemblyResult? plannerAssemblyForAccount(AccountKey accountKey) {
+    if (_manualPlannerAccounts.contains(accountKey)) {
+      return _plannerAssemblies[accountKey];
+    }
+    if (accountKey == _activeAccountKey) {
+      _ensureAutoPlannerAssembly(accountKey);
+    }
+    return _plannerAssemblies[accountKey];
+  }
+
+  void _markAutoPlannerDirty(AccountKey key) {
+    if (_manualPlannerAccounts.contains(key)) {
+      return;
+    }
+    _dirtyAutoPlannerAccounts.add(key);
+    if (key != _activeAccountKey || _disposed) {
+      return;
+    }
+    final tab = activeTab;
+    if (tab != null && tab.planDraft != null) {
+      unawaited(_evaluateTab(tab.key));
+    }
+  }
+
+  PlannerAssemblyResult _ensureAutoPlannerAssembly(AccountKey key) {
+    final cached = _plannerAssemblies[key];
+    if (cached != null && !_dirtyAutoPlannerAccounts.contains(key)) {
+      return cached;
+    }
+    if (key != _activeAccountKey) {
+      return cached ??
+          PlannerAssemblyResult(
+            problem: _plannerProblems[key],
+            issues: const <PlannerAssemblyIssue>[],
+            eligibleQuestCount: 0,
+            generatedSegmentCount: 0,
+            choiceCount: 0,
+            targetCount: 0,
+            selectedEventCount: 0,
+          );
+    }
+    _ensureMaterialStateLoaded(key);
+    _ensureEventScopeStateLoaded(key);
+    _ensureBondTemplateStateLoaded(key);
+    final existing = cached?.problem;
+    final catalog = activeRosterCatalog;
+    final scopeState = _eventScopeStates[key] ?? EventScopeState();
+    final materialState = _materialStates[key] ?? MaterialDevelopmentState();
+    final bondState = _bondTemplateStates[key] ?? BondTemplateState();
+    final rewardBaselines = <DecimalId, RewardState>{};
+    if (catalog != null) {
+      final selectedIds = scopeState.selectedEventIds.toList()
+        ..sort((a, b) => a.value.compareTo(b.value));
+      for (final eventId in selectedIds) {
+        final preview = buildEventRewardPreview(eventId);
+        if (preview != null) {
+          rewardBaselines[eventId] = preview.baselineState;
+        }
+      }
+    }
+    final result = PlannerProblemAssembler.assemble(
+      accountKey: key,
+      region: activeRosterRegion,
+      planRevision: existing?.planRevision ?? 1,
+      baseSnapshotId: _activeAccountSnapshot?.snapshotId,
+      catalog: catalog,
+      bondState: bondState,
+      eventResolution: _activeEventDropResolution,
+      eventScopeState: scopeState,
+      materialState: materialState,
+      demandProjections: _activeDemandProjections,
+      currentStockByItemId: _buildCurrentStockMap(),
+      actMax: _activeAccountSnapshot?.actMax.valueOrNull,
+      bondAccount: _activeBondAccountInput,
+      bondOverview: _activeBondOverview,
+      ceRules: _activeBondCeRules,
+      ceStockById: _activeBondCeStockById,
+      rewardBaselines: rewardBaselines,
+      preservedLocks: existing?.request.locks ?? const <SolverLock>[],
+      preservedUserLocks: existing?.userLocks ?? const <RunLockSpec>[],
+      preservedScriptAttachments:
+          existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
+      runAtUtc: _eventEvaluationTimeUtc,
+    );
+    _plannerAssemblies[key] = result;
+    if (result.problem == null) {
+      _plannerProblems.remove(key);
+    } else {
+      _plannerProblems[key] = result.problem!;
+    }
+    _dirtyAutoPlannerAccounts.remove(key);
+    return result;
+  }
+
+  List<PlanEventToggle> _planEventsFromScope() {
+    final selected = _activeAccountKey == null
+        ? const <DecimalId>{}
+        : (_eventScopeStates[_activeAccountKey] ?? EventScopeState())
+            .selectedEventIds;
+    final events = <PlanEventToggle>[
+      for (final view in _activeEventDropResolution.eventViews)
+        PlanEventToggle(
+          eventId: view.event.eventId.value,
+          name: view.event.name,
+          selected: selected.contains(view.event.eventId),
+          hasStats: view.hasAnyValidStats,
+        ),
+    ]..sort((a, b) => a.eventId.compareTo(b.eventId));
+    return events;
+  }
+
+  List<PlanTargetLine> _planTargetsFromDemand() {
+    final stockMap = _buildCurrentStockMap();
+    final targets = <PlanTargetLine>[];
+    for (final projection in _activeDemandProjections) {
+      final line = projection.line;
+      if (!line.enabled || line.requested <= 0) {
+        continue;
+      }
+      final itemId = line.itemId;
+      final name = activeRosterCatalog?.findItem(itemId)?.name ??
+          _activeRosterDataset.itemsById[itemId]?.displayName ??
+          '素材 #${itemId.value}';
+      targets.add(
+        PlanTargetLine(
+          itemId: itemId.value,
+          name: name,
+          stock: stockMap[itemId] ?? const DataPresence<int>.missing(),
+          requested: projection.remaining,
+          projectedGain: 0,
+          colorSlot: targets.length,
+        ),
+      );
+    }
+    return targets;
+  }
+
+  void _syncAutoDraftScope(AccountKey key) {
+    if (_manualPlannerAccounts.contains(key) || key != _activeAccountKey) {
+      return;
+    }
+    if (activeRosterCatalog == null || _activeAccountSnapshot == null) {
+      return;
+    }
+    final bucket = _buckets[key];
+    if (bucket == null) {
+      return;
+    }
+    final events = _planEventsFromScope();
+    final targets = _planTargetsFromDemand();
+    for (var i = 0; i < bucket.tabs.length; i++) {
+      final tab = bucket.tabs[i];
+      final draft = tab.planDraft;
+      if (draft == null) {
+        continue;
+      }
+      final next = draft.copyWith(events: events, targets: targets);
+      if (next != draft) {
+        bucket.tabs[i] = tab.copyWith(planDraft: next);
+      }
+    }
+  }
+
+  int _totalAppleStock() {
+    final stock = _buildCurrentStockMap();
+    var total = 0;
+    for (final kind in AppleKind.values) {
+      total += math.max(0, stock[kind.itemId]?.valueOrNull ?? 0);
+    }
+    return total;
+  }
 
   /// Binds or clears a compiled [PlannerProblemContext] for [accountKey]
   /// (strictly per-account isolated) and re-evaluates the active tab if it
@@ -618,9 +804,15 @@ final class WorkspaceController extends ChangeNotifier {
     PlannerProblemContext? problem,
   ) async {
     if (problem == null) {
+      _manualPlannerAccounts.remove(accountKey);
       _plannerProblems.remove(accountKey);
+      _plannerAssemblies.remove(accountKey);
+      _dirtyAutoPlannerAccounts.add(accountKey);
     } else {
+      _manualPlannerAccounts.add(accountKey);
       _plannerProblems[accountKey] = problem;
+      _plannerAssemblies.remove(accountKey);
+      _dirtyAutoPlannerAccounts.remove(accountKey);
     }
     if (_activeAccountKey == accountKey) {
       final current = activeTab;
@@ -2088,11 +2280,15 @@ final class WorkspaceController extends ChangeNotifier {
     }
     if (snapshot == null || catalog == null || acct == null) {
       _activeBondOverview = null;
+      _activeBondAccountInput = null;
       _activeBondAdvisory = null;
       _activeBondCandidateResult = null;
       _activeBondCeRules = const {};
       _activeBondCeStockById = const {};
       _recomputeQuartzLedger();
+      if (acct != null) {
+        _markAutoPlannerDirty(acct.accountKey);
+      }
       return;
     }
     final bondCatalog = mapCatalogToBondCatalog(catalog);
@@ -2100,6 +2296,7 @@ final class WorkspaceController extends ChangeNotifier {
       snapshot: snapshot,
       region: acct.region,
     );
+    _activeBondAccountInput = bondAccount;
     final overview = _bondService.resolveAccountBonds(
       account: bondAccount,
       catalog: bondCatalog,
@@ -2130,6 +2327,7 @@ final class WorkspaceController extends ChangeNotifier {
       runAtUtc: DateTime.now().toUtc(),
     );
     _recomputeQuartzLedger();
+    _markAutoPlannerDirty(acct.accountKey);
   }
 
   void _ensureQuartzPlanStateLoaded(AccountKey key) {
@@ -2709,6 +2907,25 @@ final class WorkspaceController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Explicitly marks the active team template as user-approved or withdrawn.
+  /// Approval is never inferred from editing; only approved templates may enter
+  /// production planning candidates.
+  void setBondTemplateApproved(bool approved) {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return;
+    }
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final nextTemplate = current.template.copyWith(
+      revision: current.template.revision + 1,
+      approved: approved,
+    );
+    _persistBondTemplateState(key, current.copyWith(template: nextTemplate));
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
   /// Toggles membership in `policy.requiredServants` WITHOUT silently removing
   /// from `excludedServants` so conflicts surface explicitly.
   void toggleBondServantRequired(DecimalId svtId) {
@@ -3044,6 +3261,9 @@ final class WorkspaceController extends ChangeNotifier {
     }
     if (catalog == null) {
       _activeEventDropResolution = EventDropResolution.empty(region: region);
+      if (key != null) {
+        _markAutoPlannerDirty(key);
+      }
       return;
     }
     final scopeState = key == null
@@ -3059,6 +3279,9 @@ final class WorkspaceController extends ChangeNotifier {
       overridesByQuestId: scopeState.overridesByQuestId,
       approvedTemplatesByQuestId: scopeState.approvedTemplatesByQuestId,
     );
+    if (key != null) {
+      _markAutoPlannerDirty(key);
+    }
   }
 
   /// Sets an optional UTC evaluation instant used to distinguish active farming
@@ -4008,7 +4231,13 @@ final class WorkspaceController extends ChangeNotifier {
         revisionOrDraftId: draftId,
       ),
       title: title ?? '未命名计划 $_draftSerial',
-      planDraft: PlanDraftConfig(baseSnapshotId: account.activeSnapshotId),
+      planDraft: PlanDraftConfig(
+        baseSnapshotId: account.activeSnapshotId,
+        events: _planEventsFromScope(),
+        targets: _planTargetsFromDemand(),
+        maxBudgetUnits: _totalAppleStock(),
+        budgetUnitLabel: '枚',
+      ),
       isDirty: true,
       jobStatus: WorkspaceJobStatus.waitingData,
     );
@@ -4197,6 +4426,10 @@ final class WorkspaceController extends ChangeNotifier {
     final idx = bucket.tabs.indexWhere((t) => t.key == tabKey);
     if (idx < 0) {
       return;
+    }
+    if (!_manualPlannerAccounts.contains(tabKey.accountKey)) {
+      _syncAutoDraftScope(tabKey.accountKey);
+      _ensureAutoPlannerAssembly(tabKey.accountKey);
     }
     final tab = bucket.tabs[idx];
     final draft = tab.planDraft;

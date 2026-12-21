@@ -237,6 +237,17 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 
 **验收**：使用 100% 命中和 0% 命中的合成池验证支付与停抽；再测整批首抽命中、单次不足、保证触发前后、池间不共享计数及相同种子回放。通过后接 P4，先用可枚举的小样本验证预算没有重复计算。
 
+### P4.101 首次请求必须从用户状态产生（存量修复）
+
+**落点**：`app/lib/features/planner/planner_problem_assembler.dart`、`app/lib/shell/workspace_controller.dart`、`app/lib/shell/workspace_view.dart`、`app/lib/features/bond/bond_overview_view.dart`、`packages/bond/lib/src/candidate_segment.dart`。
+
+1. 新增唯一生产组装器 `PlannerProblemAssembler.assemble`：从当前账号 P1 快照/目录事实、`MaterialDevelopmentState`（原始需求 + 对账剩余量 + 基线）、`EventScopeState` / `EventDropResolution`（已选活动、可刷关卡与真实掉率）、已加载羁绊概览与四类苹果、已保存 `BondTemplateState` 的模板/策略修订、真实活动时间窗，汇编成经 `OptimizerInputBuilder.compile` 严格校验的 `PlannerProblemContext`；不生成合成关卡、默认模板、演示预算或其他区服数据。
+2. 控制器按账号保存生产组装结果与可解释诊断（`plannerAssemblyForAccount`），新建草稿带入当前已选活动与有效素材目标；已有草稿跟随正式活动/目标范围，保留自身预算/模式。活动、目标、快照、资料、羁绊模板变化标记失效并重算；用户显式锁由既有问题保留，不静默改写。活动页/素材页/羁绊页分别提供选择、需求与模板认可入口，请求因真实状态变化而改变，不只更新展示列表。
+3. 手填目标保持 `requested = Q`（新增量），不按当前库存改写成补到；养成预填沿用 P2.02 的「先合并、再扣库存一次」，用户修改后的需求修订进入对账和请求。四类苹果库存按真实快照库存传入；AP 上限用于单枚恢复值，快照缺当前可用 AP 时记 0 自然 AP 并显式报缺项。模板必须 `approved=true`；缺目录、快照、统计、苹果、羁绊数据或合法编队均给明原因，不从其他服或演示数据补齐。
+4. `CandidateSegmentGenerator` 不再把可选从者池/枚举组合先硬截为 12 个或前 24 个再验 Cost：默认枚举全部开放后排组合，在每个完整候选段上由 `FormationValidator` 校验固定从者、礼装实例、换人锚点、助战、Cost、共享羁绊与保管室约束；补充「前 24 个组合全部超 Cost、后续低费组合有解」反例。求解器本身不改。
+
+**验收实测**：A10 探针从 `draftEvents=[] targets=0 problem=null status=waitingData` 修为 `draftEvents=[8001] targets=1 problem=Instance of 'PlannerProblemContext'`；新增生产控制器组装测试记录首次真实编译 `quest=910101 team=tpl_primary@3 templateApproved=true legalSegments=6 choices=6 issues=[current_ap_missing]`，并验证手填 100/改为 15、活动切换、模板撤回认可后候选清空与原因。`app` 新增 1/1 且 P4.05/P4.07/P3.02/P2.02 受影响 UI 回归 9/9，analyze 0；`bond` 新增 1/1 且全量 15/15，analyze 0。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

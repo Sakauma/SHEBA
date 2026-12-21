@@ -3385,6 +3385,9 @@ final class _PlanDraftWorkspaceBody extends StatelessWidget {
         : ShebaBreakpoints.canvasHorizontalPadding(availableWidth);
     final vPad = shortViewport ? 16.0 : 24.0;
     final closedNotice = controller.lastClosedNotice;
+    final assemblyIssues =
+        controller.plannerAssemblyForAccount(account.accountKey)?.issues ??
+            const [];
 
     final primaryColumn = FocusScope(
       node: mainScope,
@@ -3469,6 +3472,34 @@ final class _PlanDraftWorkspaceBody extends StatelessWidget {
                     ),
                   ),
                   diagnosticDetail: evaluation.conflict!.diagnosticDetail,
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (assemblyIssues.isNotEmpty) ...[
+                ShebaSurfacePanel(
+                  key: const Key('planner_assembly_issues_panel'),
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '规划输入待补齐',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 6),
+                      for (var i = 0; i < assemblyIssues.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            '• ${assemblyIssues[i].summary}',
+                            key: Key(
+                              'planner_assembly_issue_${assemblyIssues[i].code}_$i',
+                            ),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
               ],

@@ -50,6 +50,8 @@
 
 | P2.101 | 真实地图结构与统计准入（存量修复） | 03 | VERIFIED | `ChaldeaCatalogParser` 同时解析 `war.spots[].quests`、`war.quests` 与单独 `quests`，按 `(questId, phase, enemyVersion)` 稳定身份去重并保留全部变体；冲突按 `quests > war.quests > war.spots.quests` 确定性取舍并写入 `questResolutionNotes`。`freeDrops` 阶段键按任务阶段归属，缺失阶段不借用其他阶段/区服统计；`EventScopeFilter`/`EventDropEngine` 按变体执行用户勾选、可刷窗口、有效 Chaldea 统计三重准入并给出逐项排除原因，个人修正按阶段/版本限定，未改求解器。A05 探针由 nested=0 修为 `flat=1 nested=1` 通过；新增 parser 2/2（全量 7/7）、game_data 2/2（全量 15/15）、material 2/2（全量 18/18）、生产控制器 1/1 且事件 UI/控制器受影响回归 7/7，各包 analyze 0。 |
 
+| P4.101 | 首次请求必须从用户状态产生（存量修复） | 03 | VERIFIED | 新增单一 `PlannerProblemAssembler` 并从 `WorkspaceController` 活动/素材/模板/快照/目录状态生产组装 `PlannerProblemContext`；新建草稿带入已选范围与目标、既有草稿跟随正式范围并保留预算，状态变化失效重算且保留用户锁；模板需显式认可，缺项目显式诊断并在规划页展示。真实 P1/P2/P3 合成夹具首次编译记录 `quest=910101 team=tpl_primary@3 approved=true legalSegments=6 choices=6 issues=[current_ap_missing]`，手填 100/改 15、活动切换与撤回模板认可均改变实际请求；`CandidateSegmentGenerator` 移除前 24 组合及默认 12 从者池的任意截断，新增前 24 全超 Cost 后续低费有解反例。A10 探针通过（草稿事件 `[8001]`、目标 1、problem 非空）；app 新增 1/1 且受影响 UI 回归 9/9、analyze 0；bond 新增 1/1 且全量 15/15、analyze 0；check.cjs 通过。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

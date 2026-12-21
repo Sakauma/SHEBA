@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:math' as math;
+
+import 'package:sheba_bond/sheba_bond.dart';
+import 'package:sheba_contracts/sheba_contracts.dart';
+import 'package:sheba_game_data/sheba_game_data.dart';
+import 'package:sheba_material/sheba_material.dart';
+import 'package:sheba_optimizer/sheba_optimizer.dart';
+
+import '../bond/bond_snapshot_mapper.dart';
+import '../bond/bond_template_state.dart';
+import '../events/event_scope_state.dart';
+import '../material/material_state.dart';
+import 'planner_models.dart';
+
+/// One actionable reason why the production planner input is incomplete or a
+/// candidate could not be admitted. Never silently repaired with fake data.
+final class PlannerAssemblyIssue {
+  const PlannerAssemblyIssue({
+    required this.code,
+    required this.summary,
+    this.entityId,
+  });
+
+  final String code;
+  final String summary;
+  final String? entityId;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'code': code,
+    'summary': summary,
+    if (entityId != null) 'entityId': entityId,
+  };
+}
+
+/// Traceable output of the single production planner assembly path.
+final class PlannerAssemblyResult {
+  PlannerAssemblyResult({
+    required this.problem,
+    required List<PlannerAssemblyIssue> issues,
+    required this.eligibleQuestCount,
+    required this.generatedSegmentCount,
+    required this.choiceCount,
+    required this.targetCount,
+    required this.selectedEventCount,
+    this.templateId,
+    this.templateRevision,
+    this.templateApproved = false,
+    this.windowCount = 0,
+  }) : issues = List<PlannerAssemblyIssue>.unmodifiable(issues),
+       assert(generatedSegmentCount >= choiceCount),
+       assert(choiceCount >= 0);
+
+  final PlannerProblemContext? problem;
+  final List<PlannerAssemblyIssue> issues;
+  final int eligibleQuestCount;
+  final int generatedSegmentCount;
+  final int choiceCount;
+  final int targetCount;
+  final int selectedEventCount;
+  final String? templateId;
+  final int? templateRevision;
+  final bool templateApproved;
+  final int windowCount;
+
+  bool get hasProblem => problem != null;
+}
+
+final class _WindowGroup {
+  _WindowGroup({
+    required this.id,
+    required this.startUtc,
+    required this.endUtc,
+  });
+
+  final String id;
+  final DateTime startUtc;
+  final DateTime endUtc;
+}
+
+/// Single production assembly path from P1 account facts, P2 demand/event data
+/// and P3 approved template candidates to a schema-validated P4 request.
+///
+/// It never invents stages, templates, AP, apple stock, bond caps or reward
+/// baselines. Missing prerequisites are returned as [PlannerAssemblyIssue]s.
+abstract final class PlannerProblemAssembler {
+  static PlannerAssemblyResult assemble({
+    required AccountKey accountKey,
+    required Region region,
+    required int planRevision,
+    required String? baseSnapshotId,
+    required DataCatalog? catalog,
+    required BondTemplateState bondState,
+    required EventDropResolution eventResolution,
+    required EventScopeState eventScopeState,
+    required MaterialDevelopmentState materialState,
+    required List<DemandProgressProjection> demandProjections,
+    required Map<DecimalId, DataPresence<int>> currentStockByItemId,
+    required int? actMax,
+    required BondAccountInput? bondAccount,
+    required BondAccountOverview? bondOverview,
+    required Map<DecimalId, CeRuleSpec> ceRules,
+    required Map<DecimalId, BondCraftEssenceStockInput> ceStockById,
+    required Map<DecimalId, RewardState> rewardBaselines,
+    List<SolverLock> preservedLocks = const <SolverLock>[],
+    List<RunLockSpec> preservedUserLocks = const <RunLockSpec>[],
+    List<PlanScriptAttachment> preservedScriptAttachments =
+        const <PlanScriptAttachment>[],
+    DateTime? runAtUtc,
+  }) {
+    final issues = <PlannerAssemblyIssue>[];
+    void addIssue(String code, String summary, {String? entityId}) {
+      if (issues.any(
+        (issue) => issue.code == code && issue.entityId == entityId,
+      )) {
+        return;
+      }
+      issues.add(
+        PlannerAssemblyIssue(code: code, summary: summary, entityId: entityId),
+      );
+    }
+
+    final template = bondState.template;
+    final selectedIds = eventScopeState.selectedEventIds.toList()
+      ..sort((a, b) => a.value.compareTo(b.value));
+    final targetLines = <DemandLine>[
+      for (final line in materialState.demandLines)
+        if (line.enabled) line,
+    ];
+    final projectionsByItem = <DecimalId, DemandProgressProjection>{
+      for (final projection in demandProjections)
+        projection.line.itemId: projection,
+    };
+    final remainingNeedByItemId = <DecimalId, int>{};
+    for (final line in targetLines) {
+      final projection = projectionsByItem[line.itemId];
+      remainingNeedByItemId[line.itemId] =
+          projection?.remaining ?? line.requested;
+    }
+    final positiveTargetIds = <DecimalId>{
+      for (final line in targetLines)
+        if ((remainingNeedByItemId[line.itemId] ?? 0) > 0) line.itemId,
+    };
+
+    PlannerAssemblyResult result({
+      PlannerProblemContext? problem,
+      int eligibleQuestCount = 0,
+      int generatedSegmentCount = 0,
+      int choiceCount = 0,
+      int windowCount = 0,
+    }) => PlannerAssemblyResult(
+      problem: problem,
+      issues: issues,
+      eligibleQuestCount: eligibleQuestCount,
+      generatedSegmentCount: generatedSegmentCount,
+      choiceCount: choiceCount,
+      targetCount: positiveTargetIds.length,
+      selectedEventCount: selectedIds.length,
+      templateId: template.templateId,
+      templateRevision: template.revision,
+      templateApproved: template.approved,
+      windowCount: windowCount,
+    );
+
+    if (catalog == null) {
+      addIssue('catalog_missing', '当前区服尚未加载游戏资料，请先在资料页刷新目录。');
+      return result();
+    }
+    if (baseSnapshotId == null || bondAccount == null) {
+      addIssue('snapshot_missing', '当前账号尚无可用快照，请先导入账号数据。');
+      return result();
+    }
+    if (selectedIds.isEmpty) {
+      addIssue('events_not_selected', '尚未在活动页勾选参与活动。');
+    }
+    if (positiveTargetIds.isEmpty) {
+      addIssue('targets_missing', '尚未在素材页设置本轮需要新增的素材目标。');
+    }
+
+    final viewsById = <DecimalId, EventCatalogView>{
+      for (final view in eventResolution.eventViews) view.event.eventId: view,
+    };
+    final selectedProfiles =
+        <QuestProfile>[
+          for (final profile in eventResolution.eligibleQuestProfiles)
+            if (selectedIds.contains(profile.eventId)) profile,
+        ]..sort((a, b) {
+          final byEvent = a.eventId.value.compareTo(b.eventId.value);
+          if (byEvent != 0) return byEvent;
+          final byQuest = a.questId.value.compareTo(b.questId.value);
+          if (byQuest != 0) return byQuest;
+          final byPhase = a.phase.compareTo(b.phase);
+          if (byPhase != 0) return byPhase;
+          return a.enemyVersion.compareTo(b.enemyVersion);
+        });
+
+    // Chronological windows from the selected region's real event windows.
+    // Overlapping events share one window and one natural-AP budget.
+    final windowGroups = <String, _WindowGroup>{};
+    final windowByEventId = <DecimalId, _WindowGroup>{};
+    for (final eventId in selectedIds) {
+      final view = viewsById[eventId];
+      final window =
+          view?.window ?? catalog.findEvent(eventId)?.windowFor(region);
+      if (window == null ||
+          window.farmingStartUtc == null ||
+          window.farmingEndUtc == null) {
+        addIssue(
+          'event_window_missing',
+          '活动 ${eventId.value} 缺少当前区服可排期的起止时间窗。',
+          entityId: eventId.value,
+        );
+        continue;
+      }
+      final start = window.farmingStartUtc!;
+      final end = window.farmingEndUtc!;
+      if (!end.isAfter(start)) {
+        addIssue(
+          'event_window_invalid',
+          '活动 ${eventId.value} 的可刷时间窗起止无效。',
+          entityId: eventId.value,
+        );
+        continue;
+      }
+      final key =
+          '${start.millisecondsSinceEpoch}_${end.millisecondsSinceEpoch}';
+      final group = windowGroups.putIfAbsent(
+        key,
+        () => _WindowGroup(
+          id: 'w_${region.code.toLowerCase()}_${windowGroups.length + 1}',
+          startUtc: start,
+          endUtc: end,
+        ),
+      );
+      windowByEventId[eventId] = group;
+    }
+    final orderedWindows = windowGroups.values.toList()
+      ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
+
+    // Every selected event must explain why it contributed zero candidates.
+    for (final eventId in selectedIds) {
+      if (selectedProfiles.any((p) => p.eventId == eventId)) {
+        continue;
+      }
+      final view = viewsById[eventId];
+      final reason = view?.exclusionReason;
+      addIssue(
+        'event_has_no_eligible_quest',
+        '活动 ${eventId.value} 没有可进入候选的关卡（${reason?.name ?? 'unknown'}）。',
+        entityId: eventId.value,
+      );
+    }
+
+    // P1 facts: four apples and exact AP-per-apple from the account max AP.
+    final int effectiveMaxAp;
+    if (actMax == null || actMax <= 0) {
+      effectiveMaxAp = 140;
+      addIssue('missing_act_max', '快照缺少有效的 AP 上限，请同步完整账号数据后再核算苹果回复值。');
+    } else {
+      effectiveMaxAp = actMax;
+    }
+    final appleApValues = AppleApValues(maxAp: effectiveMaxAp);
+    final appleBudgets = <AppleKind, AppleBudgetSpec>{};
+    var totalAppleAp = 0;
+    for (final kind in AppleKind.values) {
+      final presence = currentStockByItemId[kind.itemId];
+      final value = presence?.valueOrNull;
+      if (value == null) {
+        addIssue(
+          'missing_apple_stock',
+          '快照缺少${kind.label}库存事实，不能假定有库存。',
+          entityId: kind.code,
+        );
+      }
+      final stock = math.max(0, value ?? 0);
+      appleBudgets[kind] = AppleBudgetSpec(stock: stock);
+      totalAppleAp += stock * appleApValues.apFor(kind);
+    }
+    if (effectiveMaxAp != 140 || actMax == null) {
+      // Keep the fact diagnostic even when the standard fallback equals 140.
+      if (actMax == null) {
+        addIssue('missing_act_max', '快照缺少有效的 AP 上限，请同步完整账号数据后再核算苹果回复值。');
+      }
+    }
+    // Snapshot has actMax (cap) but no current AP fact. Never invent demo AP.
+    addIssue(
+      'current_ap_missing',
+      '快照只提供 AP 上限，不包含当前可用 AP；首窗自然 AP 记为 0，仅使用真实苹果库存。',
+    );
+    final minApCost = selectedProfiles.fold<int?>(
+      null,
+      (min, profile) =>
+          profile.apCost > 0 && (min == null || profile.apCost < min)
+          ? profile.apCost
+          : min,
+    );
+    final maxRunsUpperBound = minApCost == null ? 0 : totalAppleAp ~/ minApCost;
+
+    // P3 approved template + open backline / CE search.
+    if (!template.approved) {
+      addIssue(
+        'template_not_approved',
+        '编队模板「${template.name}」尚未在羁绊页确认认可，不能自动纳入候选。',
+        entityId: template.templateId,
+      );
+    }
+    final bondCatalog = mapCatalogToBondCatalog(catalog);
+    if (bondOverview == null) {
+      addIssue('bond_overview_missing', '当前账号羁绊概览尚未解析，请先同步有效快照与羁绊曲线。');
+    } else if (bondOverview.eligibleServants.isEmpty) {
+      addIssue(
+        'bond_no_eligible_servant',
+        '当前账号没有可正式参与规划的羁绊从者（缺少羁绊点数/等级/成长曲线或已满羁绊）。',
+      );
+    }
+    final bondServants = <BondAccountServantInput>[
+      for (final servant in bondAccount.servants)
+        BondAccountServantInput(
+          bondGroupId: servant.bondGroupId,
+          svtId: servant.svtId,
+          points: servant.points,
+          rank: servant.rank,
+          exceedCount: servant.exceedCount,
+          unlockedMaxRank: servant.unlockedMaxRank,
+          unlockedRankSource: servant.unlockedRankSource,
+          inStorage: servant.inStorage,
+          isGrand: servant.isGrand,
+          ascension: servant.ascension,
+          personalTargetRank:
+              bondState.policy.personalTargetRanks[servant.svtId] ??
+              bondState.policy.personalTargetRanks[servant.bondGroupId],
+          instanceCount: servant.instanceCount,
+          costumeIds: servant.costumeIds,
+        ),
+    ];
+
+    // P2.04 reward branches: compile only from confirmed baseline state and
+    // retain only the conservative first exclusive branch; never mix currencies.
+    final tracksById = <String, SolverTrack>{};
+    final rewards = <SolverReward>[];
+    final trackMapByEventId = <DecimalId, Map<DecimalId, String>>{};
+    for (final eventId in selectedIds) {
+      final event = catalog.findEvent(eventId);
+      final baseline = rewardBaselines[eventId];
+      if (event == null || baseline == null) {
+        if (event?.hasRewardsCatalog ?? false) {
+          addIssue(
+            'reward_baseline_missing',
+            '活动 ${eventId.value} 缺少已确认的奖励基线，不能推算商店/抽箱/点数奖励。',
+            entityId: eventId.value,
+          );
+        }
+        continue;
+      }
+      final config = eventScopeState.rewardConfigFor(eventId);
+      final enabledShopIds = <DecimalId>{
+        for (final entry in event.shopEntries)
+          if (!config.disabledShopIds.contains(entry.shopId)) entry.shopId,
+      };
+      final compilation = RewardCompiler.compileEventBranches(
+        event: event,
+        baselineState: baseline,
+        enabledShopIds: enabledShopIds,
+      );
+      if (compilation.wasTruncated) {
+        addIssue(
+          'reward_branches_truncated',
+          '活动 ${eventId.value} 的商店/抽箱奖励分支超过枚举上限，当前请求只保留已枚举分支。',
+          entityId: eventId.value,
+        );
+      }
+      if (compilation.branches.isEmpty) {
+        continue;
+      }
+      final branch = compilation.branches.first;
+      if (compilation.branches.length > 1) {
+        addIssue(
+          'reward_branch_defaulted',
+          '活动 ${eventId.value} 有 ${compilation.branches.length} 个互斥奖励分支，当前组装采用第一个确定性分支。',
+          entityId: eventId.value,
+        );
+      }
+      for (final track in branch.tracks) {
+        tracksById[track.id] = track;
+      }
+      rewards.addAll(branch.rewards);
+      trackMapByEventId[eventId] = branch.trackIdByItemId;
+    }
+
+    final runAt = (runAtUtc ?? DateTime.now()).toUtc();
+    final candidates = <CompilerQuestCandidate>[];
+    final candidateMeta =
+        <
+          ({
+            CompilerQuestCandidate candidate,
+            CandidateSegment segment,
+            QuestProfile profile,
+            String windowId,
+          })
+        >[];
+    var generatedSegmentCount = 0;
+    for (final profile in selectedProfiles) {
+      final window = windowByEventId[profile.eventId];
+      if (window == null) {
+        continue;
+      }
+      if (!template.approved) {
+        continue;
+      }
+      final approvedList =
+          eventScopeState.approvedTemplatesByQuestId[profile.questId];
+      final templateRevisionKey = '${template.templateId}@${template.revision}';
+      if (approvedList != null &&
+          approvedList.isNotEmpty &&
+          !approvedList.contains(template.templateId) &&
+          !approvedList.contains(templateRevisionKey)) {
+        addIssue(
+          'template_not_approved_for_quest',
+          '关卡 ${profile.questId.value} 已认可模板列表不包含 ${template.name} r${template.revision}。',
+          entityId: profile.questId.value,
+        );
+        continue;
+      }
+      if (bondOverview == null) {
+        continue;
+      }
+      final questContext = BondQuestContext(
+        questId: profile.questId.value,
+        apCost: profile.apCost,
+        baseBond: profile.baseBond,
+        maxCost: template.maxPartyCost,
+      );
+      CandidateGenerationResult generated;
+      try {
+        generated = const CandidateSegmentGenerator().generateCandidates(
+          template: template,
+          policy: bondState.policy,
+          catalog: bondCatalog,
+          overview: bondOverview,
+          quest: questContext,
+          ceRules: ceRules,
+          ceStockById: ceStockById,
+          runAtUtc: runAt,
+          maxRunsInWindow: math.max(1, maxRunsUpperBound),
+          maxCandidateServantsPool: math.max(1, bondOverview.servants.length),
+        );
+      } catch (error) {
+        addIssue(
+          'candidate_generation_failed',
+          '关卡 ${profile.questId.value} 编队候选计算失败：${error.runtimeType}',
+          entityId: profile.questId.value,
+        );
+        continue;
+      }
+      for (final diagnostic in generated.diagnostics) {
+        addIssue(
+          'formation_${diagnostic.code.replaceAll('.', '_')}',
+          diagnostic.summary,
+          entityId: profile.questId.value,
+        );
+      }
+      if (generated.candidates.isEmpty) {
+        addIssue(
+          'no_legal_team_for_quest',
+          '关卡 ${profile.questId.value} 没有满足锁定/Cost/礼装/羁绊硬约束的合法组合。',
+          entityId: profile.questId.value,
+        );
+        continue;
+      }
+      generatedSegmentCount += generated.candidates.length;
+      final trackMap = trackMapByEventId[profile.eventId] ?? const {};
+      for (var i = 0; i < generated.candidates.length; i++) {
+        final segment = generated.candidates[i];
+        final trackIncrements = <String, int>{};
+        for (final entry in trackMap.entries) {
+          final rate = profile.effectiveRatesByItem[entry.key]?.effectivePerRun;
+          if (rate == null || rate.numerator <= 0) {
+            continue;
+          }
+          if (rate.denominator != 1) {
+            addIssue(
+              'fractional_track_increment',
+              '关卡 ${profile.questId.value} 的轨道 ${entry.value} 每场期望 ${rate.numerator}/${rate.denominator} 不是整数，未擅自取整。',
+              entityId: '${profile.questId.value}:${entry.value}',
+            );
+            continue;
+          }
+          trackIncrements[entry.value] = rate.numerator;
+        }
+        final choiceId =
+            'w:${window.id}|e:${profile.eventId.value}|q:${profile.questId.value}|p:${profile.phase}|v:${profile.enemyVersion}|t:${segment.templateId}@r${segment.templateRevision}|s:$i';
+        final candidate = CompilerQuestCandidate(
+          choiceId: choiceId,
+          windowId: window.id,
+          questProfile: profile,
+          segment: segment,
+          approved: true,
+          trackIncrements: trackIncrements,
+        );
+        candidates.add(candidate);
+        candidateMeta.add((
+          candidate: candidate,
+          segment: segment,
+          profile: profile,
+          windowId: window.id,
+        ));
+      }
+    }
+
+    if (orderedWindows.isEmpty) {
+      addIssue('windows_empty', '没有可用于排期的活动时间窗，无法生成求解请求。');
+      return result(
+        eligibleQuestCount: selectedProfiles.length,
+        generatedSegmentCount: generatedSegmentCount,
+      );
+    }
+
+    final compileWindows = <CompilerWindowSpec>[
+      for (final window in orderedWindows)
+        CompilerWindowSpec(
+          windowId: window.id,
+          naturalAp: 0,
+          maxRuns: maxRunsUpperBound,
+        ),
+    ];
+
+    OptimizerCompileInput buildInput() => OptimizerCompileInput(
+      accountKey: accountKey,
+      region: region,
+      planRevision: planRevision,
+      dataVersion: catalog.dataVersion,
+      ruleVersion: 'p4.101-assembly-v1',
+      baseSnapshotId: baseSnapshotId,
+      selectedEventIds: selectedIds.toSet(),
+      demandLines: targetLines,
+      remainingNeedByItemId: remainingNeedByItemId,
+      bondCatalogBySvtId: bondCatalog.servantsById,
+      bondServants: bondServants,
+      appleBudgets: appleBudgets,
+      appleApValues: appleApValues,
+      windows: compileWindows,
+      candidates: candidates,
+      tracks: tracksById.values.toList(),
+      rewards: rewards,
+      locks: preservedLocks,
+    );
+
+    final CompiledSolverBundle bundle;
+    try {
+      bundle = OptimizerInputBuilder.compile(buildInput());
+    } on ShebaError catch (error) {
+      addIssue(
+        'optimizer_input_invalid',
+        '求解请求组装被校验拒绝：${error.summary}',
+        entityId: error.causeCode,
+      );
+      return result(
+        eligibleQuestCount: selectedProfiles.length,
+        generatedSegmentCount: generatedSegmentCount,
+        windowCount: orderedWindows.length,
+      );
+    }
+
+    final itemScaleById = <String, int>{
+      for (final entry in bundle.scaleTable.entriesBySolverId.values)
+        entry.itemId.value: entry.scale,
+    };
+    final itemNames = <String, String>{
+      for (final item in catalog.itemsById.values) item.itemId.value: item.name,
+    };
+    final eventNames = <String, String>{
+      for (final event in catalog.eventsById.values)
+        event.eventId.value: event.name,
+    };
+    final questNames = <String, String>{
+      for (final entry in candidateMeta)
+        entry.profile.questId.value: entry.profile.questName,
+    };
+    final teamNames = <String, String>{
+      for (final entry in candidateMeta)
+        '${entry.segment.templateId}@${entry.segment.templateRevision}':
+            template.name,
+    };
+    final personNames = <String, String>{
+      for (final servant
+          in bondOverview?.servants ?? const <ResolvedServantBond>[])
+        servant.bondGroupId.value: servant.name,
+    };
+    final windowDateUtcById = <String, DateTime>{
+      for (final window in orderedWindows) window.id: window.startUtc,
+    };
+    final choiceIdBySignature = <String, String>{
+      for (final entry in candidateMeta)
+        '${entry.windowId}|${entry.segment.formationFingerprint}':
+            entry.candidate.choiceId,
+    };
+    final materialBaselines = <ReplanMaterialBaseline>[
+      for (final line in targetLines)
+        if ((remainingNeedByItemId[line.itemId] ?? 0) > 0)
+          ReplanMaterialBaseline(
+            targetId: line.itemId.value,
+            requestedQuantity: line.requested,
+            baselineStock:
+                line.baseStock.valueOrNull ??
+                projectionsByItem[line.itemId]?.currentStock.valueOrNull ??
+                0,
+            scale: itemScaleById[line.itemId.value] ?? 1,
+            priority: line.priority,
+            hard: line.hard,
+          ),
+    ];
+
+    final problem = PlannerProblemContext(
+      request: bundle.request,
+      appleUnitAp: appleApValues.apFor(AppleKind.golden),
+      beam: 0,
+      maxNodes: 100000,
+      dataVersion: catalog.dataVersion,
+      ruleVersion: 'p4.101-v1',
+      planRevision: planRevision,
+      itemScaleById: itemScaleById,
+      itemNames: itemNames,
+      eventNames: eventNames,
+      questNames: questNames,
+      teamNames: teamNames,
+      personNames: personNames,
+      windowDateUtcById: windowDateUtcById,
+      byproducts: bundle.byproductsByItemId.values.toList(growable: false),
+      choiceIdBySignature: choiceIdBySignature,
+      materialBaselines: materialBaselines,
+      userLocks: preservedUserLocks,
+      scriptAttachments: preservedScriptAttachments,
+    );
+    return result(
+      problem: problem,
+      eligibleQuestCount: selectedProfiles.length,
+      generatedSegmentCount: generatedSegmentCount,
+      choiceCount: bundle.request.choices.length,
+      windowCount: orderedWindows.length,
+    );
+  }
+}

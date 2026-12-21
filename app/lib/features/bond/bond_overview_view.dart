@@ -558,6 +558,16 @@ final class _BondFormationWorkbench extends StatelessWidget {
                                 .updateBondPreviewQuest(baseBond: baseBond),
                           ),
                         const SizedBox(width: 8),
+                        ChoiceChip(
+                          key: const Key('bond_template_approved_chip'),
+                          label: Text(
+                            template.approved ? '模板已认可' : '认可此模板',
+                          ),
+                          selected: template.approved,
+                          onSelected: (approved) =>
+                              controller.setBondTemplateApproved(approved),
+                        ),
+                        const SizedBox(width: 8),
                         Text(
                           '降换队损失容差：',
                           style: Theme.of(context)

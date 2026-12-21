@@ -276,7 +276,7 @@ final class CandidateSegmentGenerator {
     BondSimulationState? currentState,
     List<TeaBatch> teaBatches = const <TeaBatch>[],
     int maxRunsInWindow = 50,
-    int maxCandidateServantsPool = 12,
+    int? maxCandidateServantsPool,
   }) {
     if (!runAtUtc.isUtc) {
       throw const FormatException('runAtUtc must be UTC');
@@ -417,8 +417,9 @@ final class CandidateSegmentGenerator {
       return a.svtId.compareTo(b.svtId);
     });
 
-    final List<DecimalId> boundedOptionalIds = optionalPool
-        .take(maxCandidateServantsPool)
+    final List<DecimalId> boundedOptionalIds = (maxCandidateServantsPool == null
+            ? optionalPool
+            : optionalPool.take(maxCandidateServantsPool))
         .map((ResolvedServantBond s) => s.svtId)
         .toList(growable: false);
 
@@ -437,7 +438,6 @@ final class CandidateSegmentGenerator {
         choose: remainingFillSlots,
         prefix: requiredUnlocked,
         out: adjustableCombos,
-        maxCombos: 24,
       );
       // Also allow partial fill (if fewer eligible servants exist than slots).
       if (adjustableCombos.isEmpty) {
@@ -781,22 +781,18 @@ final class CandidateSegmentGenerator {
     required int choose,
     required List<DecimalId> prefix,
     required List<List<DecimalId?>> out,
-    required int maxCombos,
   }) {
-    if (out.length >= maxCombos) return;
     if (choose == 0) {
       out.add(List<DecimalId?>.from(prefix));
       return;
     }
     for (int i = start; i <= pool.length - choose; i++) {
-      if (out.length >= maxCombos) return;
       _enumerateServantCombos(
         pool: pool,
         start: i + 1,
         choose: choose - 1,
         prefix: <DecimalId>[...prefix, pool[i]],
         out: out,
-        maxCombos: maxCombos,
       );
     }
   }
