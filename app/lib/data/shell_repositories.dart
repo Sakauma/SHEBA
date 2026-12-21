@@ -60,6 +60,7 @@ final List<StorageMigration> shebaShellMigrations =
     ],
   ),
   accountStorageMigrationV3,
+  accountStorageMigrationV4,
 ]);
 
 /// SQLite-backed persistence for shell display preferences.

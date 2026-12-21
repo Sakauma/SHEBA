@@ -545,7 +545,12 @@ final class PlanExecutionEventRecord {
     this.status = ExecutionStatus.pendingSync,
     this.confirmedBySnapshotId,
     this.revertedEventId,
-  }) {
+    this.planRevision = 1,
+    this.actualChoiceId = '',
+    List<String> applicableLockIds = const <String>[],
+  }) : applicableLockIds = List<String>.unmodifiable(
+          <String>{...applicableLockIds}..removeWhere((id) => id.trim().isEmpty),
+        ) {
     if (planId.trim().isEmpty ||
         stepId.trim().isEmpty ||
         eventId.trim().isEmpty) {
@@ -553,6 +558,9 @@ final class PlanExecutionEventRecord {
     }
     if (!recordedAtUtc.isUtc) {
       throw const FormatException('recordedAtUtc must be UTC');
+    }
+    if (planRevision < 1) {
+      throw const FormatException('planRevision must be >= 1');
     }
   }
 
@@ -565,6 +573,9 @@ final class PlanExecutionEventRecord {
   final ExecutionStatus status;
   final String? confirmedBySnapshotId;
   final String? revertedEventId;
+  final int planRevision;
+  final String actualChoiceId;
+  final List<String> applicableLockIds;
 }
 
 /// Audit log row for snapshot ingestion/revert attempts.

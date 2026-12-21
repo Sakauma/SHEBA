@@ -1024,8 +1024,9 @@ final class AccountStore implements AccountSummaryPort {
         '''
         INSERT INTO plan_executions (
           account_key, plan_id, step_id, event_id, runs_delta,
-          recorded_at_utc, status, confirmed_by_snapshot_id, reverted_event_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+          recorded_at_utc, status, confirmed_by_snapshot_id, reverted_event_id,
+          plan_revision, actual_choice_id, applicable_lock_ids_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         ''',
         <Object?>[
           event.accountKey.value,
@@ -1037,6 +1038,9 @@ final class AccountStore implements AccountSummaryPort {
           event.status.code,
           event.confirmedBySnapshotId,
           event.revertedEventId,
+          event.planRevision,
+          event.actualChoiceId,
+          jsonEncode(event.applicableLockIds),
         ],
       );
       return true;
@@ -1181,6 +1185,17 @@ final class AccountStore implements AccountSummaryPort {
       status: ExecutionStatus.fromCode(row['status']! as String),
       confirmedBySnapshotId: row['confirmed_by_snapshot_id'] as String?,
       revertedEventId: row['reverted_event_id'] as String?,
+      planRevision: (row['plan_revision'] as num?)?.toInt() ?? 1,
+      actualChoiceId: row['actual_choice_id'] as String? ?? '',
+      applicableLockIds: switch (row['applicable_lock_ids_json']) {
+        final String raw =>
+          <String>[
+            for (final Object? id
+                in (jsonDecode(raw) as List<Object?>? ?? const <Object?>[]))
+              '$id',
+          ],
+        _ => const <String>[],
+      },
     );
   }
 

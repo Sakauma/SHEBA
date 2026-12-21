@@ -206,7 +206,7 @@ void main() {
         migrations: shebaAccountStandaloneMigrations,
       );
       expect(v1Preview.archiveSchemaVersion, equals(1));
-      expect(v1Preview.migratedSchemaVersion, equals(3));
+      expect(v1Preview.migratedSchemaVersion, equals(4));
       expect(v1Preview.requiresMigration, isTrue);
 
       final String upgradedPath = p.join(root.path, 'upgraded', 'sheba.db');
@@ -220,7 +220,7 @@ void main() {
         databasePath: upgradedPath,
         migrations: shebaAccountStandaloneMigrations,
       )..open();
-      expect(upDb.schemaVersion, equals(3));
+      expect(upDb.schemaVersion, equals(4));
       upDb.close();
     },
   );

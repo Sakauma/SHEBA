@@ -273,6 +273,24 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 
 测试：`app` 全量 87/87（新增联算+隔离/重启 3 项；P4.05 四模式真实 QuickJS/P4.07/P3.02/P2.02 回归全过），analyze 0；`bond` 全量 15/15、analyze 0；`check.cjs` 44 步 ID / optimizer 26 / UI 3968 通过。仍未执行 Windows 原生 Release、干净机、真实账号和外部软件独立复验，不将其打勾。
 
+### P4.103 进度与奖励幂等（A07、A09、S02）
+
+**落点**：`app/lib/shell/workspace_controller.dart`、`packages/optimizer/lib/src/{replan,input_builder,models,validator,worker}.dart`、`packages/account/lib/src/{migrations,snapshot,store}.dart`、`app/lib/data/shell_repositories.dart`、`app/lib/features/planner/{planner_models,optimizer_workspace_evaluator}.dart`。
+
+1. **执行进度台账身份**：`ExecutionProgressEvent` / `PlanExecutionEventRecord` 增加 `planRevision`、`actualChoiceId`、`applicableLockIds`；SQLite 迁移 v4（`accountStorageMigrationV4`）为既有 `plan_executions` 增列且保留旧数据。控制器 `recordActivePlanProgress` 从当前求解步骤解析实际 choice（支持显式 `actualChoiceId/choiceId` 或 `step_N`/步骤 quest/team/choice 匹配），只绑定真实覆盖该 choice 的用户锁；显式 `applicableLockIds` 可覆盖。`replanActiveTabFromLatestSnapshot` 用台账按锁净完成场次生成 `completedRunsByLockId`，重叠锁各获完整覆盖（例如 cAB 2 场同时 belongs lockA/lockB → 两锁各完成 2、剩余各 3），不把总场次分摊。撤销沿原事件的 revision/choice/locks 写负差额；重放同事件 key 幂等。控制器从 SQLite 自动水合台账，重启后进度、剩余锁保持；新规划修订号取持久化最大修订 +1，避免重开后撞 `account_plan_revisions` 唯一键。`ExecutionProgressLedger` 提供按 revision/step/choice/locks 聚合与按锁/choice 查询。
+2. **素材目标 Q/B/S**：沿用 `DemandBuilder`（手填 Q 不扣库存；养成预填先合并后扣库存一次；显式编辑重设基线）与 `InventoryReconciler`（净增 `clamp(S−B,0,Q)`、剩余 `Q−净增`、负向回落不增加需求、缺失基线/当前库存保留 `DataMissing` 原因、预测不写账号）。J2 快照净增仅改剩余目标，Q 保持 2；重复导入相同库存不重复扣减。
+3. **羁绊发石稳定 ID**：`SolverStoneMilestone` 增 `rewardId`，`OptimizerInputBuilder` 写入 `BondRewardRuleTable.rewardIdFor(group, rank)`（`bond/<组>/<等级>`）；schema validator 允许并校验该字段；JS 内核不依赖该附加身份。`ExecutionReplanEngine` 去重优先使用稳定 `rewardId`（旧合成请求无 ID 时保留兼容 fallback），不会按相对剩余点数猜等级，也不误删同组其他等级。控制器 `replanActiveTabFromLatestSnapshot` 默认合并显式 claimed、攒石层已采纳/确认的 `adoptedBondEvents.rewardId` 与快照已实际越过门槛的稳定 ID；储能层 `ProjectedBondRewardEvent.rewardId` 原本即组+等级。连续重排两次后已领等级不再预测，其他等级保留，重启后攒石记录仍生效。
+4. **后台并发顺序**：修复 `SolverJobCoordinator` 并发 submit 时后提交者先 await cancel 导致旧提交覆盖 activeStamp 的竞态；加入提交代次，只有最新代次能启动/接受结果，旧代会话统一 staleDiscarded，使连续事件/模板/草稿变更只落最新结果。另修复无已选活动时 `setEventSelected(..., true)` 无法重新勾选有效统计活动的问题。
+
+**验收实测**：
+
+- `packages/optimizer` 新增台账测试：同事件重放幂等；cA 2 次仅 `lockA+lockOverlap` 各+2；cO 3 次 `lockB+lockOverlap`；按 revision/step/choice/locks 聚合正确；撤销后 `lockA=0、lockOverlap=3`。
+- `app` 桌面/页面生产链：`P4.103 progress locks after-overlap={lockA: 3, lockB: 3} completed={lockA: 2, lockB: 2} aggregates=[r5/cAB/[lockA, lockB]:2]`；此前 A-only 2 次为 `remaining={lockA:3,lockB:5}`，重放仍 3/5，撤销 5/5；关闭并重开同一便携根后仍保留 2/0 完成、重放幂等、剩余 3/5 与目标 Q=100/remaining=100。
+- 发石：`P4.103 reward stableIds=[bond/702/6, bond/702/7] firstDedup=[bond/702/6] remaining=[bond/702/7]`；重启后 `after-restart dedup=[bond/702/6] remaining=[bond/702/7] adopted=[bond/702/6]`。编译测试验证 rank6 差 8 点产 `bond/702/6` 且 rank7 不为误删；两次 replan 后仅 6 被去重、7 保留。
+- **J0→J2**（合成原始分片→真实 QuickJS 联算，J0 详见 P4.102）：导入新库存快照 `snap-j2` 后 `targets={6501:1,6502:1}`、`steps=910101/T2×1,920201/主力周回编队×1`、`grossAppleAp=40`、黄金果实 1、总 AP=80、总有效羁绊=200；再导同库存快照 `snap-j2-repeat` 结果完全相同（不重复扣减，Q=2 保持，基线仍为首次 0）；实际值/预测值/剩余锁/发石记录分别由上述测试核对。
+
+测试：`app` 全量 89/89、analyze 0；`packages/optimizer` Flutter 测试 24/24、analyze 0；`packages/account` 全量 26/26、analyze 0；`bond` 15/15；`check.cjs` 45 步 ID / optimizer 26 / UI 3968 通过。未执行 Windows Release/干净机/真实账号独立复验。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

@@ -19,7 +19,7 @@ void main() {
 
       storage.open();
       expect(storage.isOpen, isTrue);
-      expect(storage.schemaVersion, equals(3));
+      expect(storage.schemaVersion, equals(4));
 
       final prefs = SqliteAppPreferencesRepository(storage);
       expect(prefs.loadThemePreference(), equals(ThemePreference.system));
@@ -87,7 +87,7 @@ void main() {
       );
       addTearDown(reopened.close);
       reopened.open();
-      expect(reopened.schemaVersion, equals(3));
+      expect(reopened.schemaVersion, equals(4));
       final repo2 = SqliteWorkspaceDraftRepository(reopened);
       expect(repo2.loadInspectorWidth(accountKey), equals(320));
       final loaded = repo2.loadDraftsForAccount(accountKey);
@@ -150,7 +150,7 @@ void main() {
         migrations: [
           ...shebaShellMigrations,
           StorageMigration(
-            version: 4,
+            version: 5,
             description: 'Broken migration for rollback test',
             statements: const [
               'CREATE TABLE temp_partial (id INTEGER PRIMARY KEY);',
@@ -168,7 +168,7 @@ void main() {
       );
       addTearDown(reopened.close);
       reopened.open();
-      expect(reopened.schemaVersion, equals(3));
+      expect(reopened.schemaVersion, equals(4));
       expect(
         SqliteAppPreferencesRepository(reopened).loadThemePreference(),
         equals(ThemePreference.dark),

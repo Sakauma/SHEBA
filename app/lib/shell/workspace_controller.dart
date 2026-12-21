@@ -289,6 +289,7 @@ final class WorkspaceController extends ChangeNotifier {
   int _comparisonRequestSeq = 0;
 
   final ExecutionProgressLedger _executionLedger = ExecutionProgressLedger();
+  final Set<AccountKey> _executionLedgerHydrated = <AccountKey>{};
   final Map<AccountKey, ReplanCompilationResult> _lastReplanByAccount = {};
   final Map<AccountKey, TemplateInvalidationNotice> _lastInvalidationByAccount =
       {};
@@ -327,6 +328,69 @@ final class WorkspaceController extends ChangeNotifier {
     return _executionLedger.netCompletedRuns(accountKey: key, planId: planId);
   }
 
+  void _hydrateExecutionLedger(AccountKey key) {
+    if (!_executionLedgerHydrated.add(key)) {
+      return;
+    }
+    final store = _accountStore;
+    if (store == null || _startupError != null) {
+      return;
+    }
+    for (final event in store.listAllExecutions(key)) {
+      _executionLedger.record(
+        ExecutionProgressEvent(
+          accountKey: event.accountKey,
+          planId: event.planId,
+          stepId: event.stepId,
+          eventId: event.eventId,
+          runsDelta: event.runsDelta,
+          recordedAtUtc: event.recordedAtUtc,
+          revertedEventId: event.revertedEventId,
+          planRevision: event.planRevision,
+          actualChoiceId: event.actualChoiceId,
+          applicableLockIds: event.applicableLockIds,
+        ),
+      );
+    }
+  }
+
+  /// Per-lock net completed runs for the active tab, keyed by the lock IDs
+  /// declared on the current problem. An event with multiple applicable
+  /// overlapping locks contributes its full run count to each covering lock.
+  Map<String, int> get activeCompletedRunsByLockId {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null) {
+      return const <String, int>{};
+    }
+    _hydrateExecutionLedger(key);
+    final problem = _plannerProblems[key];
+    final lockIds = <String>[
+      for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
+        lock.lockId,
+    ];
+    return _executionLedger.netCompletedRunsByLockId(
+      accountKey: key,
+      planId: tab.key.instanceUuid,
+      lockIds: lockIds,
+    );
+  }
+
+  /// Auditable idempotent progress groups for the active plan. Useful for UI
+  /// diagnostics and persistence/replay verification.
+  List<ExecutionProgressAggregate> get activeExecutionProgressAggregates {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null) {
+      return const <ExecutionProgressAggregate>[];
+    }
+    _hydrateExecutionLedger(key);
+    return _executionLedger.aggregateByRevisionStepChoiceAndLocks(
+      accountKey: key,
+      planId: tab.key.instanceUuid,
+    );
+  }
+
   bool get canRevertActivePlanProgress => activePlanCompletedRuns > 0;
 
   List<PlanScriptAttachment> get activeScriptAttachments {
@@ -344,15 +408,74 @@ final class WorkspaceController extends ChangeNotifier {
     String stepId = 'step_0',
     int runsDelta = 1,
     String? eventId,
+    String? actualChoiceId,
+    String? choiceId,
+    Iterable<String>? applicableLockIds,
+    int? planRevision,
   }) async {
     final key = _activeAccountKey;
     final tab = activeTab;
     if (key == null || tab == null || runsDelta <= 0) {
       return false;
     }
+    _hydrateExecutionLedger(key);
     final planId = tab.key.instanceUuid;
     final resolvedEventId = eventId ?? 'exec_${++_execEventSerial}';
     final nowUtc = DateTime.now().toUtc();
+    final problem = _plannerProblems[key];
+    final steps =
+        tab.evaluation?.solverPayload?.stepBreakdowns ??
+        const <PlannerStepBreakdown>[];
+    PlannerStepBreakdown? matchedStep;
+    final explicitChoice = actualChoiceId ?? choiceId;
+    if (explicitChoice == null) {
+      final trailing = RegExp(r'(\d+)$').firstMatch(stepId)?.group(1);
+      final parsedIndex = trailing == null ? null : int.tryParse(trailing);
+      if (parsedIndex != null &&
+          parsedIndex >= 0 &&
+          parsedIndex < steps.length) {
+        matchedStep = steps[parsedIndex];
+      }
+      matchedStep ??= steps
+          .where((s) => s.choiceId == stepId || s.questId == stepId)
+          .firstOrNull;
+      if (matchedStep == null) {
+        final normalized = stepId.toLowerCase();
+        for (final step in steps) {
+          if ((step.choiceId.isNotEmpty &&
+                  normalized.contains(step.choiceId.toLowerCase())) ||
+              (step.questId.isNotEmpty &&
+                  normalized.contains(step.questId.toLowerCase())) ||
+              (step.teamId.isNotEmpty &&
+                  normalized.contains(step.teamId.toLowerCase()))) {
+            matchedStep = step;
+            break;
+          }
+        }
+      }
+      matchedStep ??= steps.length == 1 ? steps.first : null;
+    }
+    final resolvedChoiceId =
+        explicitChoice ??
+        matchedStep?.choiceId ??
+        ((problem?.request.choices.length ?? 0) == 1
+            ? problem!.request.choices.first.id
+            : '');
+    final resolvedLocks = applicableLockIds != null
+        ? <String>{
+            for (final id in applicableLockIds)
+              if (id.trim().isNotEmpty) id,
+          }
+        : <String>{
+            for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
+              if (resolvedChoiceId.isNotEmpty &&
+                  lock.choiceIds.contains(resolvedChoiceId))
+                lock.lockId,
+          };
+    final resolvedRevision = planRevision ?? problem?.planRevision ?? 1;
+    if (resolvedRevision < 1) {
+      return false;
+    }
 
     var inserted = false;
     final store = _accountStore;
@@ -365,6 +488,9 @@ final class WorkspaceController extends ChangeNotifier {
           eventId: resolvedEventId,
           runsDelta: runsDelta,
           recordedAtUtc: nowUtc,
+          planRevision: resolvedRevision,
+          actualChoiceId: resolvedChoiceId,
+          applicableLockIds: resolvedLocks.toList()..sort(),
         ),
         requestContext: RequestContext(
           accountKey: key,
@@ -381,6 +507,9 @@ final class WorkspaceController extends ChangeNotifier {
         eventId: resolvedEventId,
         runsDelta: runsDelta,
         recordedAtUtc: nowUtc,
+        planRevision: resolvedRevision,
+        actualChoiceId: resolvedChoiceId,
+        applicableLockIds: resolvedLocks.toList()..sort(),
       ),
     );
     if (!inserted && !memInserted) {
@@ -401,10 +530,14 @@ final class WorkspaceController extends ChangeNotifier {
     final planId = tab.key.instanceUuid;
     final nowUtc = DateTime.now().toUtc();
     final store = _accountStore;
+    _hydrateExecutionLedger(key);
 
     String? targetStepId;
     String? targetEventId;
     int? targetDelta;
+    int targetRevision = 1;
+    String targetChoiceId = '';
+    List<String> targetLocks = const <String>[];
 
     if (store != null) {
       final events = store.listExecutions(accountKey: key, planId: planId);
@@ -420,6 +553,9 @@ final class WorkspaceController extends ChangeNotifier {
           targetStepId = e.stepId;
           targetEventId = e.eventId;
           targetDelta = e.runsDelta;
+          targetRevision = e.planRevision;
+          targetChoiceId = e.actualChoiceId;
+          targetLocks = e.applicableLockIds;
           break;
         }
       }
@@ -438,6 +574,9 @@ final class WorkspaceController extends ChangeNotifier {
           runsDelta: -targetDelta,
           recordedAtUtc: nowUtc,
           revertedEventId: targetEventId,
+          planRevision: targetRevision,
+          actualChoiceId: targetChoiceId,
+          applicableLockIds: targetLocks,
         ),
         requestContext: RequestContext(
           accountKey: key,
@@ -510,8 +649,21 @@ final class WorkspaceController extends ChangeNotifier {
     if (problem == null) {
       return null;
     }
+    _hydrateExecutionLedger(key);
     final planId = tab.key.instanceUuid;
-    final nextRevision = problem.planRevision + 1;
+    final store = _accountStore;
+    var nextRevision = problem.planRevision + 1;
+    if (store != null) {
+      final persistedRevisions = store.listPlanRevisions(
+        accountKey: key,
+        planId: planId,
+      );
+      for (final revision in persistedRevisions) {
+        if (revision.revision >= nextRevision) {
+          nextRevision = revision.revision + 1;
+        }
+      }
+    }
     final latestSnapId =
         snapshotIdOverride ?? _activeAccountSnapshot?.snapshotId;
 
@@ -529,9 +681,16 @@ final class WorkspaceController extends ChangeNotifier {
     }
 
     final completedRuns = activePlanCompletedRuns;
-    final completedByLock = <String, int>{
-      for (final lock in problem.userLocks) lock.lockId: completedRuns,
-    };
+    final completedByLock = _executionLedger.netCompletedRunsByLockId(
+      accountKey: key,
+      planId: planId,
+      lockIds: <String>[for (final lock in problem.userLocks) lock.lockId],
+    );
+    final effectiveClaimedRewardIds = _collectClaimedRewardIds(
+      key,
+      problem,
+      claimedRewardIds,
+    );
 
     final compiled = ExecutionReplanEngine.replan(
       accountKey: key,
@@ -542,7 +701,7 @@ final class WorkspaceController extends ChangeNotifier {
       materialBaselines: problem.materialBaselines,
       latestSnapshotStockByTargetId: stockMap,
       latestSnapshotApplesById: snapshotApplesOverride ?? const <String, int>{},
-      claimedCanonicalRewardIds: claimedRewardIds,
+      claimedCanonicalRewardIds: effectiveClaimedRewardIds,
       userLocks: problem.userLocks,
       completedRunsByLockId: completedByLock,
     );
@@ -555,7 +714,6 @@ final class WorkspaceController extends ChangeNotifier {
     _plannerProblems[key] = updatedProblem;
 
     // Persist Layer-3 revision metadata in SQLite when AccountStore is present.
-    final store = _accountStore;
     if (store != null) {
       store.savePlanRevision(
         revision: AccountPlanRevisionRecord(
@@ -569,6 +727,8 @@ final class WorkspaceController extends ChangeNotifier {
             'requestedByTargetId': compiled.requestedByTargetId,
             'remainingByTargetId': compiled.remainingByTargetId,
             'completedRuns': completedRuns,
+            'completedRunsByLockId': completedByLock,
+            'claimedRewardIds': effectiveClaimedRewardIds.toList()..sort(),
           }),
           locksJson: jsonEncode(<Object?>[
             for (final l in problem.userLocks)
@@ -591,6 +751,59 @@ final class WorkspaceController extends ChangeNotifier {
 
     await _evaluateTab(tab.key);
     return compiled;
+  }
+
+  Set<String> _collectClaimedRewardIds(
+    AccountKey key,
+    PlannerProblemContext? problem,
+    Set<String> explicit,
+  ) {
+    final claimed = <String>{...explicit};
+    _ensureQuartzPlanStateLoaded(key);
+    final quartzState = _quartzPlanStates[key];
+    for (final event
+        in quartzState?.adoptedBondEvents ??
+            const <ProjectedBondRewardEvent>[]) {
+      if (event.isConfirmedUnlocked) {
+        claimed.add(event.rewardId);
+      }
+    }
+    final snapshot = _activeAccountSnapshot;
+    final catalog = activeRosterCatalog;
+    if (snapshot == null || problem == null || catalog == null) {
+      return claimed;
+    }
+    final bondCatalog = mapCatalogToBondCatalog(catalog);
+    final personById = <String, SolverPerson>{
+      for (final person in problem.request.people) person.id: person,
+    };
+    for (final bond in snapshot.bonds) {
+      final person = personById[bond.bondGroupId.value];
+      if (person == null) {
+        continue;
+      }
+      final points = bond.points.valueOrNull;
+      final rank = bond.rank.valueOrNull;
+      final meta = bondCatalog.servantsById[bond.svtId];
+      for (final milestone in person.stones) {
+        final rewardId = milestone.rewardId;
+        if (rewardId == null || rewardId.isEmpty) {
+          continue;
+        }
+        final targetRank = int.tryParse(rewardId.split('/').last);
+        if (targetRank == null) {
+          continue;
+        }
+        final threshold = meta?.thresholdForRank(targetRank);
+        final crossedByPoints =
+            points != null && threshold != null && points >= threshold;
+        final crossedByRank = rank != null && rank >= targetRank;
+        if (crossedByPoints || crossedByRank) {
+          claimed.add(rewardId);
+        }
+      }
+    }
+    return claimed;
   }
 
   /// Evaluates whether a frontline template edit invalidated dependent battle
@@ -678,7 +891,7 @@ final class WorkspaceController extends ChangeNotifier {
     _ensureMaterialStateLoaded(key);
     _ensureEventScopeStateLoaded(key);
     _ensureBondTemplateStateLoaded(key);
-    final existing = cached?.problem;
+    final existing = _plannerProblems[key] ?? cached?.problem;
     final catalog = activeRosterCatalog;
     final scopeState = _eventScopeStates[key] ?? EventScopeState();
     final materialState = _materialStates[key] ?? MaterialDevelopmentState();
@@ -1481,6 +1694,7 @@ final class WorkspaceController extends ChangeNotifier {
       bucket.activeTabIndex = 0;
       _reserveDraftSerials(persistedTabs);
     }
+    _hydrateExecutionLedger(key);
   }
 
   void _reserveDraftSerials(Iterable<WorkspaceTab> tabs) {
@@ -3529,13 +3743,28 @@ final class WorkspaceController extends ChangeNotifier {
       return false;
     }
     _ensureEventScopeStateLoaded(key);
+    final current = _eventScopeStates[key] ?? EventScopeState();
     if (selected) {
-      final matchingView = _activeEventDropResolution.eventViews
-          .cast<EventCatalogView?>()
-          .firstWhere(
-            (v) => v != null && v.event.eventId == eventId,
-            orElse: () => null,
-          );
+      final catalog = activeRosterCatalog;
+      EventCatalogView? matchingView;
+      if (catalog != null) {
+        final probe = EventDropEngine.resolve(
+          catalog: catalog,
+          region: activeRosterRegion,
+          selectedEventIds: <DecimalId>{...current.selectedEventIds, eventId},
+          checkFarmingWindowAtUtc: _eventEvaluationTimeUtc,
+          bonusesByEventId: current.bonusesByEventId,
+          bonusesByQuestId: current.bonusesByQuestId,
+          overridesByQuestId: current.overridesByQuestId,
+          approvedTemplatesByQuestId: current.approvedTemplatesByQuestId,
+        );
+        for (final view in probe.eventViews) {
+          if (view.event.eventId == eventId) {
+            matchingView = view;
+            break;
+          }
+        }
+      }
       if (matchingView == null || !matchingView.canSelectForSolver) {
         _eventScopeError = const ShebaError(
           kind: ShebaFailureKind.invalidInput,
@@ -3546,7 +3775,6 @@ final class WorkspaceController extends ChangeNotifier {
         return false;
       }
     }
-    final current = _eventScopeStates[key] ?? EventScopeState();
     final updatedIds = Set<DecimalId>.of(current.selectedEventIds);
     if (selected) {
       updatedIds.add(eventId);

@@ -601,6 +601,135 @@ void main() {
         find.byKey(const Key('planner_assembly_issues_panel')),
         findsOneWidget,
       );
+
+      // J2 (P4.103): restore the J0 scope, then import a new snapshot with
+      // X stock net +1 (relative to the original demand baseline 0). The
+      // original Q=2 stays untouched; remaining X/Y become 1/1, so the new
+      // plan is A×T2×1 + B×T1×1 = 80 AP, 1 golden apple, 200 effective bond.
+      await tester.runAsync(() async {
+        expect(ctrl.setEventSelected(DecimalId('8001'), true), isTrue);
+        expect(ctrl.setEventSelected(DecimalId('8002'), true), isTrue);
+        ctrl.setQuestApprovedTemplates(DecimalId('910101'), <String>{
+          'tpl_primary',
+          t2Id,
+        });
+        ctrl.setQuestApprovedTemplates(DecimalId('920201'), <String>{
+          'tpl_primary',
+        });
+        await ctrl.updateActivePlanDraft(
+          (d) => d.copyWith(metric: ChartMetricKind.materialSatisfaction),
+        );
+      });
+      await _waitForSettled(tester, ctrl);
+      expect(ctrl.activeTab!.evaluation!.solverPayload!.hasPlan, isTrue);
+      for (final snapshotId in <String>['snap-j2', 'snap-j2-repeat']) {
+        final snapshotAt = now.add(
+          Duration(days: snapshotId == 'snap-j2' ? 1 : 2),
+        );
+        deps.accountStore!.commitSnapshot(
+          snapshot: AccountSnapshotRecord(
+            snapshotId: snapshotId,
+            accountKey: account.accountKey,
+            serverAtUtc: snapshotAt,
+            importedAtUtc: snapshotAt,
+            sourceKind: SnapshotSourceKind.syntheticFixture,
+            sourceVersion: 'p4.102-j2',
+            dataVersion: '2026.p4102.cn',
+            completeness: SnapshotCompleteness.complete,
+            actMax: const DataPresence<int>.present(40),
+            inventory: <SnapshotInventoryEntry>[
+              for (final entry in <String, int>{
+                '6501': 1,
+                '6502': 0,
+                '100': 2,
+                '101': 0,
+                '102': 0,
+                '104': 0,
+              }.entries)
+                SnapshotInventoryEntry(
+                  itemId: DecimalId(entry.key),
+                  quantity: DataPresence<int>.present(entry.value),
+                ),
+            ],
+            ownedCards: <SnapshotOwnedCardEntry>[
+              for (final id in <String>['1001', '1002'])
+                SnapshotOwnedCardEntry(
+                  instanceId: DecimalId('60$id'),
+                  cardKind: OwnedCardKind.servant,
+                  svtId: DecimalId(id),
+                  limitCount: 4,
+                ),
+            ],
+            bonds: <SnapshotBondEntry>[
+              SnapshotBondEntry(
+                bondGroupId: DecimalId('1001'),
+                svtId: DecimalId('1001'),
+                status: 2,
+                points: const DataPresence<int>.present(900),
+                rank: const DataPresence<int>.present(4),
+                exceedCount: const DataPresence<int>.present(0),
+                unlockedMaxRank: const DataPresence<int>.present(5),
+              ),
+              SnapshotBondEntry(
+                bondGroupId: DecimalId('1002'),
+                svtId: DecimalId('1002'),
+                status: 2,
+                points: const DataPresence<int>.present(800),
+                rank: const DataPresence<int>.present(4),
+                exceedCount: const DataPresence<int>.present(0),
+                unlockedMaxRank: const DataPresence<int>.present(5),
+              ),
+            ],
+          ),
+          requestContext: RequestContext(
+            accountKey: account.accountKey,
+            requestId: 20,
+          ),
+        );
+        ctrl.refreshAccounts();
+        await _waitForSettled(tester, ctrl);
+        final j2 = ctrl.activeTab!.evaluation!;
+        final j2Payload = j2.solverPayload!;
+        expect(j2.status, WorkspaceJobStatus.provenOptimal);
+        expect(j2Payload.hasPlan, isTrue);
+        expect(j2Payload.grossAppleAp, 40);
+        expect(j2Payload.applesUsed['golden'], 1);
+        expect(j2Payload.totalBond, 200);
+        final j2Steps = _stepRows(ctrl.activeTab!);
+        final j2Runs = _runsByQuestTeam(j2Steps);
+        expect(j2Runs['910101/T2'], 1);
+        expect(j2Runs['920201/主力周回编队'], 1);
+        expect(
+          j2Payload.stepBreakdowns.fold<int>(0, (a, b) => a + b.apDelta),
+          80,
+        );
+        final draftTargets = <String, int>{
+          for (final target in ctrl.activeTab!.planDraft!.targets)
+            target.itemId: target.requested,
+        };
+        expect(draftTargets['6501'], 1);
+        expect(draftTargets['6502'], 1);
+        final j2Problem = ctrl.plannerProblemForAccount(account.accountKey)!;
+        expect(
+          j2Problem.request.targets.singleWhere((t) => t.id == '6501').need,
+          1 * j2Problem.scaleForItem('6501'),
+        );
+        // Demand Q itself remains 2 (not rewritten to remaining 1).
+        expect(
+          ctrl.activeMaterialState.demandLines
+              .singleWhere((l) => l.itemId.value == '6501')
+              .requested,
+          2,
+        );
+        // ignore: avoid_print
+        print(
+          'P4.103 J2 snapshot=$snapshotId targets=$draftTargets '
+          'steps=${j2Steps.map((s) => '${s['quest']}/${s['team']}x${s['runs']}').join(',')} '
+          'grossAppleAp=${j2Payload.grossAppleAp} golden=${j2Payload.applesUsed['golden']} '
+          'totalAp=${j2Payload.stepBreakdowns.fold<int>(0, (a, b) => a + b.apDelta)} '
+          'totalBond=${j2Payload.totalBond}',
+        );
+      }
     },
   );
 }

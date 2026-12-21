@@ -419,7 +419,11 @@ abstract final class OptimizerInputBuilder {
         );
         if (payout.freeStone > 0) {
           stones.add(
-            SolverStoneMilestone(at: deltaPts, amount: payout.freeStone),
+            SolverStoneMilestone(
+              at: deltaPts,
+              amount: payout.freeStone,
+              rewardId: canonicalId,
+            ),
           );
           prevAt = deltaPts;
         }

@@ -20,7 +20,12 @@ final class ExecutionProgressEvent {
     required this.runsDelta,
     required this.recordedAtUtc,
     this.revertedEventId,
-  }) {
+    this.planRevision = 1,
+    this.actualChoiceId = '',
+    List<String> applicableLockIds = const <String>[],
+  }) : applicableLockIds = List<String>.unmodifiable(
+         <String>{...applicableLockIds}..removeWhere((id) => id.trim().isEmpty),
+       ) {
     if (planId.trim().isEmpty ||
         stepId.trim().isEmpty ||
         eventId.trim().isEmpty) {
@@ -28,6 +33,9 @@ final class ExecutionProgressEvent {
     }
     if (!recordedAtUtc.isUtc) {
       throw const FormatException('recordedAtUtc must be UTC');
+    }
+    if (planRevision < 1) {
+      throw const FormatException('planRevision must be >= 1');
     }
   }
 
@@ -38,9 +46,29 @@ final class ExecutionProgressEvent {
   final int runsDelta;
   final DateTime recordedAtUtc;
   final String? revertedEventId;
+  final int planRevision;
+  final String actualChoiceId;
+  final List<String> applicableLockIds;
 
-  String get compositeKey =>
-      '${accountKey.value}|$planId|$stepId|$eventId';
+  String get compositeKey => '${accountKey.value}|$planId|$stepId|$eventId';
+}
+
+/// Idempotent progress aggregation grouped by plan revision, step, actual
+/// chosen variant, and the exact user locks that cover that choice.
+final class ExecutionProgressAggregate {
+  const ExecutionProgressAggregate({
+    required this.planRevision,
+    required this.stepId,
+    required this.actualChoiceId,
+    required this.applicableLockIds,
+    required this.netRuns,
+  });
+
+  final int planRevision;
+  final String stepId;
+  final String actualChoiceId;
+  final List<String> applicableLockIds;
+  final int netRuns;
 }
 
 /// In-memory idempotent execution progress ledger guaranteeing:
@@ -98,6 +126,9 @@ final class ExecutionProgressLedger {
         runsDelta: -orig.runsDelta,
         recordedAtUtc: recordedAtUtc,
         revertedEventId: originalEventId,
+        planRevision: orig.planRevision,
+        actualChoiceId: orig.actualChoiceId,
+        applicableLockIds: orig.applicableLockIds,
       ),
     );
   }
@@ -124,14 +155,118 @@ final class ExecutionProgressLedger {
     required AccountKey accountKey,
     required String planId,
   }) {
-    final list = <ExecutionProgressEvent>[
-      for (final e in _eventsByKey.values)
-        if (e.accountKey == accountKey && e.planId == planId) e,
-    ]..sort((a, b) {
-        final t = a.recordedAtUtc.compareTo(b.recordedAtUtc);
-        return t != 0 ? t : a.eventId.compareTo(b.eventId);
-      });
+    final list =
+        <ExecutionProgressEvent>[
+          for (final e in _eventsByKey.values)
+            if (e.accountKey == accountKey && e.planId == planId) e,
+        ]..sort((a, b) {
+          final t = a.recordedAtUtc.compareTo(b.recordedAtUtc);
+          return t != 0 ? t : a.eventId.compareTo(b.eventId);
+        });
     return List<ExecutionProgressEvent>.unmodifiable(list);
+  }
+
+  int netCompletedRunsForLock({
+    required AccountKey accountKey,
+    required String planId,
+    required String lockId,
+  }) {
+    var total = 0;
+    for (final event in _eventsByKey.values) {
+      if (event.accountKey == accountKey &&
+          event.planId == planId &&
+          event.applicableLockIds.contains(lockId)) {
+        total += event.runsDelta;
+      }
+    }
+    return math.max<int>(0, total);
+  }
+
+  Map<String, int> netCompletedRunsByLockId({
+    required AccountKey accountKey,
+    required String planId,
+    required Iterable<String> lockIds,
+  }) => <String, int>{
+    for (final lockId in lockIds)
+      lockId: netCompletedRunsForLock(
+        accountKey: accountKey,
+        planId: planId,
+        lockId: lockId,
+      ),
+  };
+
+  int netCompletedRunsForChoice({
+    required AccountKey accountKey,
+    required String planId,
+    required String choiceId,
+  }) {
+    var total = 0;
+    for (final event in _eventsByKey.values) {
+      if (event.accountKey == accountKey &&
+          event.planId == planId &&
+          event.actualChoiceId == choiceId) {
+        total += event.runsDelta;
+      }
+    }
+    return math.max<int>(0, total);
+  }
+
+  Map<int, int> netCompletedRunsByPlanRevision({
+    required AccountKey accountKey,
+    required String planId,
+  }) {
+    final totals = <int, int>{};
+    for (final event in _eventsByKey.values) {
+      if (event.accountKey == accountKey && event.planId == planId) {
+        totals[event.planRevision] =
+            (totals[event.planRevision] ?? 0) + event.runsDelta;
+      }
+    }
+    return <int, int>{
+      for (final entry in totals.entries)
+        entry.key: math.max<int>(0, entry.value),
+    };
+  }
+
+  List<ExecutionProgressAggregate> aggregateByRevisionStepChoiceAndLocks({
+    required AccountKey accountKey,
+    required String planId,
+  }) {
+    final sums = <String, int>{};
+    final samples = <String, ExecutionProgressEvent>{};
+    for (final event in _eventsByKey.values) {
+      if (event.accountKey != accountKey || event.planId != planId) {
+        continue;
+      }
+      final lockKey = event.applicableLockIds.join(',');
+      final key =
+          '${event.planRevision}|${event.stepId}|${event.actualChoiceId}|$lockKey';
+      sums[key] = (sums[key] ?? 0) + event.runsDelta;
+      samples.putIfAbsent(key, () => event);
+    }
+    final result =
+        <ExecutionProgressAggregate>[
+          for (final entry in sums.entries)
+            if (entry.value > 0)
+              ExecutionProgressAggregate(
+                planRevision: samples[entry.key]!.planRevision,
+                stepId: samples[entry.key]!.stepId,
+                actualChoiceId: samples[entry.key]!.actualChoiceId,
+                applicableLockIds: samples[entry.key]!.applicableLockIds,
+                netRuns: entry.value,
+              ),
+        ]..sort((a, b) {
+          final rev = a.planRevision.compareTo(b.planRevision);
+          if (rev != 0) return rev;
+          final step = a.stepId.compareTo(b.stepId);
+          if (step != 0) return step;
+          final choice = a.actualChoiceId.compareTo(b.actualChoiceId);
+          if (choice != 0) return choice;
+          return a.applicableLockIds
+              .join(',')
+              .compareTo(b.applicableLockIds.join(','));
+        });
+    return List<ExecutionProgressAggregate>.unmodifiable(result);
   }
 }
 
@@ -195,11 +330,11 @@ final class TemplateInvalidationNotice {
     required List<String> changedTeamIds,
     required List<String> invalidatedTimelineIds,
     required List<String> unaffectedTimelineIds,
-  })  : changedTeamIds = List<String>.unmodifiable(changedTeamIds),
-        invalidatedTimelineIds =
-            List<String>.unmodifiable(invalidatedTimelineIds),
-        unaffectedTimelineIds =
-            List<String>.unmodifiable(unaffectedTimelineIds);
+  }) : changedTeamIds = List<String>.unmodifiable(changedTeamIds),
+       invalidatedTimelineIds = List<String>.unmodifiable(
+         invalidatedTimelineIds,
+       ),
+       unaffectedTimelineIds = List<String>.unmodifiable(unaffectedTimelineIds);
 
   final bool requiresBattleReverification;
   final String reason;
@@ -222,14 +357,14 @@ final class ReplanCompilationResult {
     required List<String> deduplicatedRewardIds,
     required Map<String, int> remainingRunsByLockId,
     required List<RunLockSpec> preservedUserLocks,
-  })  : requestedByTargetId = Map<String, int>.unmodifiable(requestedByTargetId),
-        remainingByTargetId = Map<String, int>.unmodifiable(remainingByTargetId),
-        satisfiedTargetIds = List<String>.unmodifiable(satisfiedTargetIds),
-        deduplicatedRewardIds =
-            List<String>.unmodifiable(deduplicatedRewardIds),
-        remainingRunsByLockId =
-            Map<String, int>.unmodifiable(remainingRunsByLockId),
-        preservedUserLocks = List<RunLockSpec>.unmodifiable(preservedUserLocks);
+  }) : requestedByTargetId = Map<String, int>.unmodifiable(requestedByTargetId),
+       remainingByTargetId = Map<String, int>.unmodifiable(remainingByTargetId),
+       satisfiedTargetIds = List<String>.unmodifiable(satisfiedTargetIds),
+       deduplicatedRewardIds = List<String>.unmodifiable(deduplicatedRewardIds),
+       remainingRunsByLockId = Map<String, int>.unmodifiable(
+         remainingRunsByLockId,
+       ),
+       preservedUserLocks = List<RunLockSpec>.unmodifiable(preservedUserLocks);
 
   final AccountKey accountKey;
   final String planId;
@@ -376,7 +511,7 @@ abstract final class ExecutionReplanEngine {
     for (final p in baseRequest.people) {
       final keptStones = <SolverStoneMilestone>[];
       for (final ms in p.stones) {
-        final canonicalKey = 'bond/${p.id}/${ms.at}';
+        final canonicalKey = ms.rewardId ?? 'bond/${p.id}/${ms.at}';
         if (claimedCanonicalRewardIds.contains(canonicalKey)) {
           dedupedRewards.add(canonicalKey);
           continue;
@@ -436,8 +571,8 @@ abstract final class ExecutionReplanEngine {
       remainingRunsByLock[lock.lockId] = effective.remainingMinRuns;
     }
 
-    final compiledRequest = adjustedLocks.isEmpty &&
-            segmentedAppleConstraints.isEmpty
+    final compiledRequest =
+        adjustedLocks.isEmpty && segmentedAppleConstraints.isEmpty
         ? updatedBase
         : PlanConstraintCompiler.applyToRequest(
             baseRequest: updatedBase,

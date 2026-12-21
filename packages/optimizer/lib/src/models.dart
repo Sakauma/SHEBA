@@ -84,14 +84,17 @@ final class SolverStoneMilestone {
   const SolverStoneMilestone({
     required this.at,
     required this.amount,
+    this.rewardId,
   });
 
   final int at;
   final int amount;
+  final String? rewardId;
 
   Map<String, Object?> toJson() => <String, Object?>{
         'amount': amount,
         'at': at,
+        if (rewardId != null) 'rewardId': rewardId,
       };
 }
 

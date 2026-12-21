@@ -2,8 +2,21 @@
 
 import 'package:sheba_contracts/sheba_contracts.dart';
 
-/// Current unified portable database schema version after P1.01.
-const int kAccountStorageSchemaVersion = 3;
+/// Current unified portable database schema version.
+const int kAccountStorageSchemaVersion = 4;
+
+/// Schema migration `v3 -> v4`: attaches plan-revision, actual-choice and
+/// applicable-lock metadata to idempotent execution progress records so lock
+/// coverage is aggregated at the real choice level (never split by guesswork).
+final StorageMigration accountStorageMigrationV4 = StorageMigration(
+  version: 4,
+  description: 'Add plan execution revision, actual choice and applicable lock metadata',
+  statements: const <String>[
+    'ALTER TABLE plan_executions ADD COLUMN plan_revision INTEGER NOT NULL DEFAULT 1;',
+    "ALTER TABLE plan_executions ADD COLUMN actual_choice_id TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE plan_executions ADD COLUMN applicable_lock_ids_json TEXT NOT NULL DEFAULT '[]';",
+  ],
+);
 
 /// Schema migration `v2 -> v3`: extends `sheba_accounts` with canonical
 /// `(region, channel, game_user_id)` uniqueness + arbitrary-precision `app_uid`,
@@ -287,4 +300,5 @@ final List<StorageMigration> shebaAccountStandaloneMigrations =
     ],
   ),
   accountStorageMigrationV3,
+  accountStorageMigrationV4,
 ]);

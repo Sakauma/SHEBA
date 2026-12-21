@@ -191,7 +191,7 @@ void main() {
         );
         deps.dispose();
 
-        expect(manifest.schemaVersion, equals(3));
+        expect(manifest.schemaVersion, equals(4));
         expect(manifest.accountCount, equals(1));
         expect(manifest.snapshotCount, equals(1));
 
@@ -204,7 +204,7 @@ void main() {
         final restoredDeps =
             AppDependencies.createPortable(databasePath: restoredPath);
         addTearDown(restoredDeps.dispose);
-        expect(restoredDeps.storage.schemaVersion, equals(3));
+        expect(restoredDeps.storage.schemaVersion, equals(4));
         expect(restoredDeps.workspaceController.accounts, hasLength(1));
         expect(
           restoredDeps.accountStore!

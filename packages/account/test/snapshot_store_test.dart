@@ -254,7 +254,7 @@ void main() {
           migrations: shebaAccountStandaloneMigrations,
         );
         v3.open();
-        expect(v3.schemaVersion, equals(3));
+        expect(v3.schemaVersion, equals(4));
         final store = AccountStore(v3);
         expect(store.listAccounts(), hasLength(1));
         expect(store.listAccounts().single.alias, equals('旧版档案'));
@@ -286,8 +286,8 @@ void main() {
           migrations: <StorageMigration>[
             ...shebaAccountStandaloneMigrations,
             StorageMigration(
-              version: 4,
-              description: 'Simulated broken v4 migration',
+              version: 5,
+              description: 'Simulated broken v5 migration',
               statements: const <String>[
                 'CREATE TABLE broken_v4_partial (id INTEGER PRIMARY KEY);',
                 'INVALID SQL SYNTAX HERE;',
@@ -314,7 +314,7 @@ void main() {
         );
         addTearDown(reopened.close);
         reopened.open();
-        expect(reopened.schemaVersion, equals(3));
+        expect(reopened.schemaVersion, equals(4));
         expect(
           reopened.select(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'broken_v4_partial';",

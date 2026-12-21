@@ -138,6 +138,7 @@ final class PlannerBondStoneCrossing {
 final class PlannerStepBreakdown {
   PlannerStepBreakdown({
     required this.stepIndex,
+    this.choiceId = '',
     required this.windowId,
     required this.eventId,
     required this.eventName,
@@ -168,6 +169,7 @@ final class PlannerStepBreakdown {
        );
 
   final int stepIndex;
+  final String choiceId;
   final String windowId;
   final String eventId;
   final String eventName;

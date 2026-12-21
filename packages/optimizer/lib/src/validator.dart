@@ -42,6 +42,7 @@ abstract final class SolverSchemaValidator {
   static const Set<String> _stoneKeys = <String>{
     'at',
     'amount',
+    'rewardId',
   };
 
   static const Set<String> _appleKeys = <String>{
@@ -176,8 +177,14 @@ abstract final class SolverSchemaValidator {
         );
         int prevAt = 0;
         for (final Object? s in stones) {
-          final Map<String, Object?> sm = _requireMap(s, 'people[$id].stones[]');
-          _checkAllowedKeys(sm, _stoneKeys, 'people[$id].stones[]');
+              final Map<String, Object?> sm = _requireMap(s, 'people[$id].stones[]');
+              _checkAllowedKeys(sm, _stoneKeys, 'people[$id].stones[]');
+              if (sm.containsKey('rewardId')) {
+                _requireNonEmptyId(
+                  sm['rewardId'],
+                  'people[$id].stones[].rewardId',
+                );
+              }
           final int at = _requireSafeInt(
             sm['at'],
             'people[$id].stones[].at',

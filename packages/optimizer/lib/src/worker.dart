@@ -45,8 +45,8 @@ final class SolverJobRequest {
     required Map<String, Object?> inputJson,
     SolverOptions? options,
     this.timeout,
-  })  : inputJson = Map<String, Object?>.unmodifiable(inputJson),
-        options = options ?? SolverOptions();
+  }) : inputJson = Map<String, Object?>.unmodifiable(inputJson),
+       options = options ?? SolverOptions();
 
   factory SolverJobRequest.fromBundle({
     required int requestId,
@@ -84,9 +84,9 @@ final class SolverCurveRequest {
     required List<int> budgets,
     SolverOptions? options,
     this.timeoutPerPoint,
-  })  : inputJson = Map<String, Object?>.unmodifiable(inputJson),
-        budgets = List<int>.unmodifiable(budgets),
-        options = options ?? SolverOptions();
+  }) : inputJson = Map<String, Object?>.unmodifiable(inputJson),
+       budgets = List<int>.unmodifiable(budgets),
+       options = options ?? SolverOptions();
 
   factory SolverCurveRequest.fromBundle({
     required int requestId,
@@ -134,9 +134,9 @@ final class SolverSolveResponse {
     this.beforeSwitchReduction,
     required List<Map<String, Object?>> frontier,
     required Map<String, Object?> rawResult,
-  })  : skipped = List<String>.unmodifiable(skipped),
-        frontier = List<Map<String, Object?>>.unmodifiable(frontier),
-        rawResult = Map<String, Object?>.unmodifiable(rawResult);
+  }) : skipped = List<String>.unmodifiable(skipped),
+       frontier = List<Map<String, Object?>>.unmodifiable(frontier),
+       rawResult = Map<String, Object?>.unmodifiable(rawResult);
 
   factory SolverSolveResponse.fromRaw({
     required SolverJobStamp stamp,
@@ -192,10 +192,10 @@ final class SolverCurvePoint {
   final Map<String, Object?>? plan;
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'grossLimit': grossLimit,
-        'status': status,
-        'plan': plan,
-      };
+    'grossLimit': grossLimit,
+    'status': status,
+    'plan': plan,
+  };
 }
 
 /// Complete budget marginal curve response.
@@ -258,6 +258,7 @@ final class SolverJobCoordinator {
   final SolverWorkerPort worker;
 
   int _nextRequestId = 0;
+  int _submissionGeneration = 0;
   SolverJobStamp? _activeStamp;
   SolverSolveResponse? _lastVerifiedSolve;
   SolverCurveResponse? _lastVerifiedCurve;
@@ -291,18 +292,27 @@ final class SolverJobCoordinator {
     SolverJobRequest request,
   ) async {
     _ensureNotDisposed();
+    final generation = ++_submissionGeneration;
     if (request.stamp.requestId > _nextRequestId) {
       _nextRequestId = request.stamp.requestId;
     }
     if (_activeStamp != null) {
       await worker.cancelActive();
     }
+    if (_disposed || generation != _submissionGeneration) {
+      return SolverDispatchOutcome<SolverSolveResponse>(
+        status: SolverOutcomeStatus.staleDiscarded,
+        stamp: request.stamp,
+      );
+    }
     _activeStamp = request.stamp;
 
     try {
       final SolverSolveResponse response = await worker.solve(request);
       final bool isStillActive =
-          _activeStamp != null && _activeStamp!.matchesExact(request.stamp);
+          generation == _submissionGeneration &&
+          _activeStamp != null &&
+          _activeStamp!.matchesExact(request.stamp);
       if (isStillActive) {
         _activeStamp = null;
       }
@@ -322,7 +332,9 @@ final class SolverJobCoordinator {
       );
     } on TimeoutException {
       final bool stillActive =
-          _activeStamp != null && _activeStamp!.matchesExact(request.stamp);
+          generation == _submissionGeneration &&
+          _activeStamp != null &&
+          _activeStamp!.matchesExact(request.stamp);
       if (stillActive) {
         _activeStamp = null;
         await worker.cancelActive();
@@ -340,7 +352,9 @@ final class SolverJobCoordinator {
       );
     } on ShebaError catch (error) {
       final bool stillActive =
-          _activeStamp != null && _activeStamp!.matchesExact(request.stamp);
+          generation == _submissionGeneration &&
+          _activeStamp != null &&
+          _activeStamp!.matchesExact(request.stamp);
       if (error.kind == ShebaFailureKind.userCanceled) {
         if (stillActive) {
           _activeStamp = null;
@@ -381,18 +395,27 @@ final class SolverJobCoordinator {
     SolverCurveRequest request,
   ) async {
     _ensureNotDisposed();
+    final generation = ++_submissionGeneration;
     if (request.stamp.requestId > _nextRequestId) {
       _nextRequestId = request.stamp.requestId;
     }
     if (_activeStamp != null) {
       await worker.cancelActive();
     }
+    if (_disposed || generation != _submissionGeneration) {
+      return SolverDispatchOutcome<SolverCurveResponse>(
+        status: SolverOutcomeStatus.staleDiscarded,
+        stamp: request.stamp,
+      );
+    }
     _activeStamp = request.stamp;
 
     try {
       final SolverCurveResponse response = await worker.curve(request);
       final bool isStillActive =
-          _activeStamp != null && _activeStamp!.matchesExact(request.stamp);
+          generation == _submissionGeneration &&
+          _activeStamp != null &&
+          _activeStamp!.matchesExact(request.stamp);
       if (isStillActive) {
         _activeStamp = null;
       }
@@ -412,7 +435,9 @@ final class SolverJobCoordinator {
       );
     } on TimeoutException {
       final bool stillActive =
-          _activeStamp != null && _activeStamp!.matchesExact(request.stamp);
+          generation == _submissionGeneration &&
+          _activeStamp != null &&
+          _activeStamp!.matchesExact(request.stamp);
       if (stillActive) {
         _activeStamp = null;
         await worker.cancelActive();
@@ -430,7 +455,9 @@ final class SolverJobCoordinator {
       );
     } on ShebaError catch (error) {
       final bool stillActive =
-          _activeStamp != null && _activeStamp!.matchesExact(request.stamp);
+          generation == _submissionGeneration &&
+          _activeStamp != null &&
+          _activeStamp!.matchesExact(request.stamp);
       if (error.kind == ShebaFailureKind.userCanceled) {
         if (stillActive) {
           _activeStamp = null;
@@ -466,6 +493,7 @@ final class SolverJobCoordinator {
     if (_disposed) {
       return;
     }
+    _submissionGeneration++;
     _activeStamp = null;
     await worker.cancelActive();
   }
@@ -476,6 +504,7 @@ final class SolverJobCoordinator {
     if (_disposed) {
       return;
     }
+    _submissionGeneration++;
     _activeStamp = null;
     if (clearVerifiedCache) {
       _lastVerifiedSolve = null;

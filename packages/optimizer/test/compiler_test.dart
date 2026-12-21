@@ -889,4 +889,135 @@ void main() {
       },
     );
   });
+
+  test('compiled bond stone milestones carry stable group+rank reward IDs through replan dedup without dropping other ranks', () {
+    final itemX = DecimalId('6501');
+    final svt = DecimalId('702');
+    final growth = <int>[
+      0,
+      0,
+      0,
+      0,
+      800,
+      1008,
+      1500,
+      2000,
+      3000,
+      4000,
+      5000,
+      6000,
+      7000,
+      8000,
+      9000,
+    ];
+    final q = _makeQuest(
+      eventId: '9001',
+      questId: '910101',
+      questName: 'Stable reward quest',
+      apCost: 40,
+      rates: <DecimalId, RationalQuantity>{itemX: RationalQuantity(1, 1)},
+    );
+    final seg = _makeSegment(
+      segmentId: 'seg-bond',
+      questRef: '910101',
+      templateId: 'team',
+      members: <DecimalId?>[svt, null, null, null, null, null],
+      bondByGroup: <DecimalId, int>{svt: 10},
+    );
+    final bundle = OptimizerInputBuilder.compile(
+      OptimizerCompileInput(
+        accountKey: AccountKey('cn:p4103-a09'),
+        region: Region.cn,
+        planRevision: 1,
+        dataVersion: '2026.p4103',
+        baseSnapshotId: 'snap-a09',
+        selectedEventIds: const <DecimalId>{},
+        demandLines: <DemandLine>[
+          DemandLine(
+            itemId: itemX,
+            source: DemandSource.manual,
+            requested: 5,
+            baseStock: const DataPresence<int>.present(0),
+            hard: true,
+          ),
+        ],
+        bondCatalogBySvtId: <DecimalId, BondServantCatalog>{
+          svt: _makeBondCatalog(svtId: '702', rarity: 5, growth: growth),
+        },
+        bondServants: <BondAccountServantInput>[
+          BondAccountServantInput(
+            bondGroupId: svt,
+            svtId: svt,
+            points: const DataPresence<int>.present(1000),
+            rank: const DataPresence<int>.present(5),
+            exceedCount: const DataPresence<int>.present(0),
+            unlockedMaxRank: const DataPresence<int>.present(7),
+          ),
+        ],
+        appleBudgets: const <AppleKind, AppleBudgetSpec>{},
+        appleApValues: AppleApValues(maxAp: 120),
+        windows: const <CompilerWindowSpec>[
+          CompilerWindowSpec(windowId: 'W1', naturalAp: 40, maxRuns: 20),
+        ],
+        tracks: const <SolverTrack>[],
+        rewards: const <SolverReward>[],
+        candidates: <CompilerQuestCandidate>[
+          CompilerQuestCandidate(
+            choiceId: 'c',
+            windowId: 'W1',
+            questProfile: q,
+            segment: seg,
+            approved: true,
+          ),
+        ],
+      ),
+    );
+    final person = bundle.request.people.single;
+    expect(person.stones.map((s) => s.rewardId).toList(), <String>[
+      'bond/702/6',
+      'bond/702/7',
+    ]);
+    expect(person.stones.first.at, 8);
+    expect(person.stones.first.amount, 3);
+
+    final first = ExecutionReplanEngine.replan(
+      accountKey: AccountKey('cn:p4103-a09'),
+      planId: 'plan-a09',
+      newPlanRevision: 2,
+      baseRequest: bundle.request,
+      materialBaselines: const <ReplanMaterialBaseline>[
+        ReplanMaterialBaseline(
+          targetId: '6501',
+          requestedQuantity: 100,
+          baselineStock: 80,
+          hard: true,
+        ),
+      ],
+      latestSnapshotStockByTargetId: const <String, int>{'6501': 105},
+      claimedCanonicalRewardIds: const <String>{'bond/702/6'},
+    );
+    final second = ExecutionReplanEngine.replan(
+      accountKey: AccountKey('cn:p4103-a09'),
+      planId: 'plan-a09',
+      newPlanRevision: 3,
+      baseRequest: bundle.request,
+      materialBaselines: const <ReplanMaterialBaseline>[
+        ReplanMaterialBaseline(
+          targetId: '6501',
+          requestedQuantity: 100,
+          baselineStock: 80,
+          hard: true,
+        ),
+      ],
+      latestSnapshotStockByTargetId: const <String, int>{'6501': 105},
+      claimedCanonicalRewardIds: const <String>{'bond/702/6'},
+    );
+    for (final replanned in <ReplanCompilationResult>[first, second]) {
+      expect(replanned.remainingByTargetId['6501'], 75);
+      expect(replanned.deduplicatedRewardIds, contains('bond/702/6'));
+      expect(replanned.deduplicatedRewardIds, isNot(contains('bond/702/7')));
+      final kept = replanned.replannedRequest.people.single.stones;
+      expect(kept.map((s) => s.rewardId).toList(), <String>['bond/702/7']);
+    }
+  });
 }

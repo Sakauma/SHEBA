@@ -757,6 +757,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       breakdowns.add(
         PlannerStepBreakdown(
           stepIndex: i,
+          choiceId: choiceId,
           windowId: windowId,
           eventId: eventId,
           eventName: problem.labelForEvent(eventId),
