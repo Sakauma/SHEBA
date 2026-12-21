@@ -1,0 +1,135 @@
+{
+  "response": [
+    {
+      "resCode": "00",
+      "success": {}
+    }
+  ],
+  "cache": {
+    "serverTime": 1767312000,
+    "replaced": {
+      "userGame": [
+        {
+          "userId": "10001",
+          "name": "SYNTHETIC",
+          "lv": "70",
+          "qp": "12000",
+          "stone": 15,
+          "freeStone": "10",
+          "chargeStone": "5",
+          "mana": "12",
+          "rarePri": "1",
+          "actMax": "85"
+        }
+      ],
+      "userItem": [
+        {
+          "itemId": "6501",
+          "num": "30"
+        },
+        {
+          "itemId": "6502",
+          "num": "0"
+        }
+      ],
+      "userSvt": [
+        {
+          "id": "50001",
+          "svtId": "100100",
+          "lv": "90",
+          "limitCount": "4",
+          "treasureDeviceLv1": "2",
+          "skillLv1": "10",
+          "skillLv2": "8",
+          "skillLv3": "1",
+          "status": "0"
+        },
+        {
+          "id": "50002",
+          "svtId": "9400340",
+          "lv": "1",
+          "status": "0"
+        },
+        {
+          "id": "50004",
+          "svtId": "100100",
+          "status": "4"
+        }
+      ],
+      "userSvtStorage": [
+        {
+          "id": "50003",
+          "svtId": "100100",
+          "status": "0",
+          "lv": "1"
+        }
+      ],
+      "userSvtCollection": [
+        {
+          "svtId": "100100",
+          "status": "2",
+          "friendship": "10",
+          "friendshipRank": "0",
+          "friendshipExceedCount": "0"
+        },
+        {
+          "svtId": "9400340",
+          "status": "2",
+          "friendship": "0",
+          "friendshipRank": "0",
+          "friendshipExceedCount": "0"
+        }
+      ],
+      "userSvtCoin": [
+        {
+          "svtId": "100100",
+          "num": "13"
+        }
+      ],
+      "userEquip": [
+        {
+          "equipId": "1",
+          "lv": "3"
+        }
+      ],
+      "userGacha": [
+        {
+          "gachaId": "6001",
+          "status": "0",
+          "num": "4"
+        }
+      ],
+      "userShop": [
+        {
+          "shopId": "7001",
+          "num": "1"
+        }
+      ],
+      "userEvent": [
+        {
+          "eventId": "9001"
+        },
+        {
+          "eventId": 9002
+        }
+      ]
+    },
+    "updated": {
+      "userLogin": [
+        {
+          "userId": "10001",
+          "totalLoginCount": "401",
+          "seqLoginCount": "11",
+          "lastLoginAt": 1767311000
+        }
+      ],
+      "userItem": [
+        {
+          "itemId": "6501",
+          "num": "999"
+        }
+      ]
+    },
+    "deleted": {}
+  }
+}

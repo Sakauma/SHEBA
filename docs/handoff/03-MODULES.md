@@ -89,6 +89,10 @@
 
 **落点**：根 `.gitignore`。只按根目录产物与专有凭据文件名追加精确忽略规则：`/results/`、`/mitm-confdir/`、`/state/`、`/report_assets/`、`/settings.json` 与 `auth_full.json`；不使用 `*.json` 宽泛规则，`tests/fixtures/account/` 下的普通合成 JSON 保持可跟踪。已跟踪或已暂存私有内容时停止并交回协调，不清理历史、不移动原件。
 
+### P1.102 账号导入兼容与登录计数缺失（存量修复）
+
+**落点**：`packages/account/lib/src/import/decoder.dart`、`packages/quartz/lib/src/ledger.dart`、`app/lib/features/quartz/quartz_snapshot_mapper.dart`、`app/lib/shell/workspace_controller.dart`。大输入 Base64 字母表与尾部填充改为有界线性检查，保留大小、深度、条数限制和畸形输入拒绝；仅当 `cache.replaced` 缺少 `userLogin`、未被删除且 `cache.updated.userLogin` 存在唯一有效同账号行时，按白名单补入登录身份、累计天数、连续天数与最后登录时间，异账号拒绝，歧义/身份不明保持未知，纯增量仍拒绝，已有主表与其他 updated 表不得覆盖。`QuartzSnapshotBaseline` 与 `RecurringScheduleConfig` 保留 `DataPresence`/可空语义：登录计数缺失时不生成依赖该计数的日常登录与累计里程碑收益，但保留已知余额、周常/月常与已知来源；显式 0 仍从零展开，显式非零按实际值展开。
+
 ## P2｜图鉴、养成、活动直接与间接收益
 
 ### P2.01 游戏数据版本与账号图鉴

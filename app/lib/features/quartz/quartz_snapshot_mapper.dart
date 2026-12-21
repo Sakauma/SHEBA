@@ -33,8 +33,8 @@ final class QuartzSnapshotBaseline {
   final DataPresence<int> paidStonePresence;
   final DataPresence<int> ticketPresence;
   final DataPresence<int> fragmentPresence;
-  final int totalLoginCount;
-  final int seqLoginCount;
+  final DataPresence<int> totalLoginCount;
+  final DataPresence<int> seqLoginCount;
 }
 
 /// Projects a Layer-2 [AccountSnapshotRecord] into an integer-exact
@@ -83,7 +83,7 @@ QuartzSnapshotBaseline mapSnapshotToQuartzBaseline(
     paidStonePresence: snapshot.chargeStone,
     ticketPresence: ticket,
     fragmentPresence: fragment,
-    totalLoginCount: snapshot.totalLoginCount.valueOrNull ?? 0,
-    seqLoginCount: snapshot.seqLoginCount.valueOrNull ?? 0,
+    totalLoginCount: snapshot.totalLoginCount,
+    seqLoginCount: snapshot.seqLoginCount,
   );
 }

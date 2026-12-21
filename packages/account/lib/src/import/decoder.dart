@@ -233,6 +233,7 @@ final class CaptureDecoder {
       final rawReplaced = cache['replaced'];
       if (rawReplaced is Map<Object?, Object?>) {
         body = _toStringMap(rawReplaced);
+        _includeMissingLogin(body, cache);
         envelopeKind = '${envelopePrefix}cache.replaced';
       } else if (cache.containsKey('updated') || cache.containsKey('deleted')) {
         throw const ShebaError(
@@ -341,6 +342,66 @@ final class CaptureDecoder {
     }
   }
 
+  // Some CN exports have a snapshot plus a single per-user login update.
+  // Never treat a delta as a snapshot or merge unrelated updated tables.
+  static void _includeMissingLogin(
+    Map<String, Object?> body,
+    Map<String, Object?> cache,
+  ) {
+    if (body.containsKey('userLogin')) return;
+    final deleted = cache['deleted'];
+    if (deleted is Map && deleted.containsKey('userLogin')) return;
+    final updated = cache['updated'];
+    if (updated is! Map) return;
+    final records = updated['userLogin'];
+    if (records is! List || records.length != 1) return;
+    final login = records.single;
+    final games = body['userGame'];
+    if (login is! Map || games is! List || games.length != 1) return;
+    final game = games.single;
+    if (game is! Map) return;
+    final id = login['userId']?.toString().trim();
+    if (id == null || id.isEmpty || id == '0') return;
+    if (id != game['userId']?.toString().trim()) {
+      throw const ShebaError(
+        kind: ShebaFailureKind.inputConflict,
+        summary: '登录记录与快照账号不一致。',
+        causeCode: 'import.mixed_accounts_rejected',
+      );
+    }
+    body['userLogin'] = [
+      <String, Object?>{
+        for (final field in const [
+          'userId', 'totalLoginCount', 'seqLoginCount', 'lastLoginAt',
+        ])
+          if (login.containsKey(field)) field: login[field],
+      },
+    ];
+  }
+
+  // Whole-string repeated matches exhaust the Dart regexp stack on large
+  // snapshots. Check the alphabet and trailing padding with bounded state.
+  static bool _hasBase64Alphabet(String text) {
+    var end = text.length;
+    while (end > 0 && text.codeUnitAt(end - 1) == 61) {
+      end--;
+      if (text.length - end > 2) return false;
+    }
+    if (end == 0) return false;
+    for (var i = 0; i < end; i++) {
+      final c = text.codeUnitAt(i);
+      if ((c >= 65 && c <= 90) ||
+          (c >= 97 && c <= 122) ||
+          (c >= 48 && c <= 57) ||
+          c == 43 ||
+          c == 47) {
+        continue;
+      }
+      return false;
+    }
+    return true;
+  }
+
   static Uint8List _decodeBase64Payload(String trimmed, int maxDecodedBytes) {
     final String urlDecoded;
     try {
@@ -361,7 +422,7 @@ final class CaptureDecoder {
 
     if (compact.isEmpty ||
         compact.length % 4 == 1 ||
-        !RegExp(r'^[A-Za-z0-9+/]+=*$').hasMatch(compact)) {
+        !_hasBase64Alphabet(compact)) {
       throw const ShebaError(
         kind: ShebaFailureKind.invalidInput,
         summary: '无法识别的文件格式：既非明文 JSON，也非合法 Base64 编码内容。',

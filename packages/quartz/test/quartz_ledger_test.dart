@@ -117,6 +117,146 @@ void main() {
       // Day 7 login ticket (+1) + Monthly Da Vinci tickets (+5) = 6 tickets!
       expect(totalTickets, equals(6));
     });
+
+    test('unknown login counts omit only count-dependent recurring rewards', () {
+      final QuartzLedger ledger = QuartzLedger.build(
+        accountKey: cnAccount,
+        region: Region.cn,
+        scenarioId: 'sc-unknown-login',
+        snapshotId: 'snap-unknown-login',
+        snapshotAtUtc: DateTime.utc(2026, 7, 31, 4, 0),
+        startingInventory: QuartzInventory(freeStone: 10, summonTicket: 1),
+        recurringThroughUtc: DateTime.utc(2026, 8, 7, 4, 0),
+        recurringConfig: const RecurringScheduleConfig(),
+        externalEntries: <LedgerEntry>[
+          LedgerEntry(
+            sourceKey: 'cn/campaign/known_7',
+            availableAtUtc: DateTime.utc(2026, 8, 2, 0, 0),
+            currency: QuartzCurrency.freeStone,
+            quantity: 7,
+            evidenceLayer: LedgerEvidenceLayer.confirmedSchedule,
+            status: LedgerEntryStatus.active,
+            accountKey: cnAccount,
+            scenarioId: 'sc-unknown-login',
+            label: '已知确认日程',
+          ),
+        ],
+      );
+
+      final List<String> keys =
+          ledger.entries.map((e) => e.sourceKey).toList(growable: false);
+      expect(keys.where((k) => k.startsWith('CN/daily_login')), isEmpty);
+      expect(keys.where((k) => k.startsWith('CN/total_login/')), isEmpty);
+      expect(keys.where((k) => k.startsWith('CN/weekly_mission/')), hasLength(1));
+      expect(
+        keys.where((k) => k.startsWith('CN/monthly_shop_tickets/')),
+        hasLength(1),
+      );
+      expect(keys, contains('cn/campaign/known_7'));
+      expect(ledger.startingInventory.freeStone, 10);
+      expect(ledger.startingInventory.summonTicket, 1);
+      final int knownFree = ledger.entries
+          .where((e) => e.currency == QuartzCurrency.freeStone)
+          .fold<int>(0, (sum, e) => sum + e.quantity);
+      expect(knownFree, 10); // +7 known campaign +3 weekly mission
+      final int knownTickets = ledger.entries
+          .where((e) => e.currency == QuartzCurrency.summonTicket)
+          .fold<int>(0, (sum, e) => sum + e.quantity);
+      expect(knownTickets, 5); // monthly shop only
+    });
+
+    test('confirmed zero login counts start the cycle at zero', () {
+      final QuartzLedger ledger = QuartzLedger.build(
+        accountKey: cnAccount,
+        region: Region.cn,
+        scenarioId: 'sc-zero-login',
+        snapshotId: 'snap-zero-login',
+        snapshotAtUtc: DateTime.utc(2026, 7, 31, 4, 0),
+        startingInventory: QuartzInventory(freeStone: 10, summonTicket: 0),
+        recurringThroughUtc: DateTime.utc(2026, 8, 7, 4, 0),
+        recurringConfig: const RecurringScheduleConfig(
+          currentConsecutiveLoginDay: 0,
+          currentTotalLoginDays: 0,
+        ),
+      );
+
+      final int dailyFree = ledger.entries
+          .where((e) =>
+              e.sourceKey.startsWith('CN/daily_login/') &&
+              e.currency == QuartzCurrency.freeStone)
+          .fold<int>(0, (sum, e) => sum + e.quantity);
+      final int dailyTickets = ledger.entries
+          .where((e) =>
+              e.sourceKey.startsWith('CN/daily_login_ticket/') &&
+              e.currency == QuartzCurrency.summonTicket)
+          .fold<int>(0, (sum, e) => sum + e.quantity);
+      expect(dailyFree, 4);
+      expect(dailyTickets, 1);
+      expect(
+        ledger.entries.where((e) => e.sourceKey.startsWith('CN/total_login/')),
+        isEmpty,
+      );
+    });
+
+    test('confirmed nonzero login counts expand daily and milestone rewards', () {
+      final QuartzLedger ledger = QuartzLedger.build(
+        accountKey: cnAccount,
+        region: Region.cn,
+        scenarioId: 'sc-nonzero-login',
+        snapshotId: 'snap-nonzero-login',
+        snapshotAtUtc: DateTime.utc(2026, 7, 31, 4, 0),
+        startingInventory: QuartzInventory(freeStone: 10, summonTicket: 0),
+        recurringThroughUtc: DateTime.utc(2026, 8, 7, 4, 0),
+        recurringConfig: const RecurringScheduleConfig(
+          currentConsecutiveLoginDay: 3,
+          currentTotalLoginDays: 99,
+        ),
+      );
+
+      final int dailyFree = ledger.entries
+          .where((e) =>
+              e.sourceKey.startsWith('CN/daily_login/') &&
+              e.currency == QuartzCurrency.freeStone)
+          .fold<int>(0, (sum, e) => sum + e.quantity);
+      final int dailyTickets = ledger.entries
+          .where((e) =>
+              e.sourceKey.startsWith('CN/daily_login_ticket/') &&
+              e.currency == QuartzCurrency.summonTicket)
+          .fold<int>(0, (sum, e) => sum + e.quantity);
+      final List<LedgerEntry> totalMilestones = ledger.entries
+          .where((e) => e.sourceKey.startsWith('CN/total_login/'))
+          .toList(growable: false);
+      expect(dailyFree, 4);
+      expect(dailyTickets, 1);
+      expect(totalMilestones, hasLength(1));
+      expect(totalMilestones.single.sourceKey, 'CN/total_login/100');
+      expect(totalMilestones.single.quantity, 30);
+    });
+
+    test('a known total login count still yields its milestone when streak is unknown', () {
+      final QuartzLedger ledger = QuartzLedger.build(
+        accountKey: cnAccount,
+        region: Region.cn,
+        scenarioId: 'sc-partial-login',
+        snapshotId: 'snap-partial-login',
+        snapshotAtUtc: DateTime.utc(2026, 7, 31, 4, 0),
+        startingInventory: QuartzInventory(freeStone: 10, summonTicket: 0),
+        recurringThroughUtc: DateTime.utc(2026, 8, 7, 4, 0),
+        recurringConfig: const RecurringScheduleConfig(
+          currentTotalLoginDays: 97,
+        ),
+      );
+
+      expect(
+        ledger.entries.where((e) => e.sourceKey.startsWith('CN/daily_login')),
+        isEmpty,
+      );
+      final List<LedgerEntry> totalMilestones = ledger.entries
+          .where((e) => e.sourceKey.startsWith('CN/total_login/'))
+          .toList(growable: false);
+      expect(totalMilestones, hasLength(1));
+      expect(totalMilestones.single.quantity, 30);
+    });
   });
 
   group('QuartzLedger, BannerTimelineEngine & P3.03 Acceptance Scenarios', () {

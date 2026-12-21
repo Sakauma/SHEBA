@@ -339,8 +339,8 @@ final class RecurringScheduleConfig {
     this.includeTotalLoginMilestones = true,
     this.includeWeeklyMissions = true,
     this.includeMonthlyShopTickets = true,
-    this.currentConsecutiveLoginDay = 0,
-    this.currentTotalLoginDays = 0,
+    this.currentConsecutiveLoginDay,
+    this.currentTotalLoginDays,
   });
 
   final bool includeDailyLoginCycle;
@@ -348,11 +348,13 @@ final class RecurringScheduleConfig {
   final bool includeWeeklyMissions;
   final bool includeMonthlyShopTickets;
 
-  /// Position `0..6` in the 7-day weekly login cycle as of the snapshot.
-  final int currentConsecutiveLoginDay;
+  /// Position `0..6` in the 7-day weekly login cycle as of the snapshot, or
+  /// `null` when the snapshot did not provide a login count.
+  final int? currentConsecutiveLoginDay;
 
-  /// Total cumulative login days recorded in the snapshot.
-  final int currentTotalLoginDays;
+  /// Total cumulative login days recorded in the snapshot, or `null` when the
+  /// snapshot did not provide a login count.
+  final int? currentTotalLoginDays;
 }
 
 /// Deduplicated, chronologically ordered quartz income ledger built strictly
@@ -424,13 +426,19 @@ final class QuartzLedger {
           afterUtc: snapshotAtUtc,
           throughUtc: recurringThroughUtc,
         );
-        int streak = recurringConfig.currentConsecutiveLoginDay;
-        int totalDays = recurringConfig.currentTotalLoginDays;
+        int? streak = recurringConfig.currentConsecutiveLoginDay;
+        int? totalDays = recurringConfig.currentTotalLoginDays;
         for (final ({ServerDate gameDay, DateTime rolloverUtc}) d in days) {
-          streak = (streak % 7) + 1;
-          totalDays += 1;
+          if (streak != null) {
+            streak = (streak % 7) + 1;
+          }
+          if (totalDays != null) {
+            totalDays += 1;
+          }
 
-          if (recurringConfig.includeDailyLoginCycle) {
+          // Missing login counts are unknown, not zero: omit only the rewards
+          // that depend on the missing count and keep unrelated schedules.
+          if (recurringConfig.includeDailyLoginCycle && streak != null) {
             if (streak == 2 || streak == 4) {
               raw.add(
                 LedgerEntry(
@@ -481,6 +489,7 @@ final class QuartzLedger {
           }
 
           if (recurringConfig.includeTotalLoginMilestones &&
+              totalDays != null &&
               totalDays >= 100 &&
               totalDays % 50 == 0) {
             raw.add(

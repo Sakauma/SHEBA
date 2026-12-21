@@ -2200,8 +2200,8 @@ final class WorkspaceController extends ChangeNotifier {
       recurringThroughUtc: recurringThrough,
       recurringConfig: state.includeRecurringSchedule
           ? RecurringScheduleConfig(
-              currentConsecutiveLoginDay: baseline.seqLoginCount,
-              currentTotalLoginDays: baseline.totalLoginCount,
+              currentConsecutiveLoginDay: baseline.seqLoginCount.valueOrNull,
+              currentTotalLoginDays: baseline.totalLoginCount.valueOrNull,
             )
           : null,
       externalEntries: externalEntries,
