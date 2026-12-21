@@ -60,3 +60,11 @@ __pycache__/
 *.pyc
 *.tmp
 *.bak
+
+# Local CN/JP capture workspace; only synthetic inputs belong in tests/fixtures.
+/results/
+/mitm-confdir/
+/state/
+/report_assets/
+/settings.json
+auth_full.json
