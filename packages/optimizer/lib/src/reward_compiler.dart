@@ -316,7 +316,8 @@ abstract final class RewardCompiler {
       );
     }
 
-    // Build per-currency candidate purchase sequences (mutually exclusive orderings).
+    // Build per-currency candidate purchase vectors (mutually exclusive target
+    // counts, including mixed, fewer-than-affordable and buy-nothing options).
     final List<DecimalId> sortedCurrencies = shopsByCurrency.keys.toList()
       ..sort((a, b) => a.value.compareTo(b.value));
 
@@ -331,25 +332,46 @@ abstract final class RewardCompiler {
       final int balance = baselineState.currencyBalanceFor(curId);
       final String tid = shopCurrencyTrackId(region, event.eventId, curId);
 
-      // Use P2.04 `EventRewardEngine.enumerateShopBranches` for immediate
-      // mutually exclusive allocations when balance >= min price, AND enumerate
-      // distinct priority orderings for subsequent farmed currency!
       final List<_CurrencyShopBranch> curBranches = <_CurrencyShopBranch>[];
       final Set<String> seenSigs = <String>{};
+      final List<_ShopPurchaseSlot> slots = <_ShopPurchaseSlot>[];
+      for (final CatalogEventShopEntry entry in entries) {
+        final int already = baselineState.shopPurchasedFor(entry.shopId);
+        final List<int> eligibleOrdinals = <int>[];
+        for (int u = 1; u <= math.max<int>(0, entry.limitNum - already); u++) {
+          final int ordinal = already + u;
+          final String rid = CanonicalRewardId.shop(
+            region: region,
+            eventId: event.eventId,
+            shopId: entry.shopId,
+            ordinal: ordinal,
+          );
+          if (!baselineState.claimedRewardIds.contains(rid)) {
+            eligibleOrdinals.add(ordinal);
+          }
+        }
+        if (eligibleOrdinals.isNotEmpty) {
+          slots.add(_ShopPurchaseSlot(entry: entry, ordinals: eligibleOrdinals));
+        }
+      }
 
-      void addOrdering(List<CatalogEventShopEntry> ordered, String tag) {
+      void addTargetSequence(
+        List<_ShopPurchaseSlot> ordered,
+        List<int> targetCountsBySlot,
+        String tag,
+      ) {
         if (curBranches.length >= maxBranches) {
           truncated = true;
           return;
         }
-        final _CurrencyShopBranch built = _compileOrderedShopSequence(
+        final _CurrencyShopBranch built = _compileTargetShopSequence(
           region: region,
           eventId: event.eventId,
           currencyId: curId,
           trackId: tid,
           startingBalance: balance,
-          baselineState: baselineState,
-          orderedEntries: ordered,
+          orderedSlots: ordered,
+          targetCounts: targetCountsBySlot,
           tag: tag,
         );
         if (seenSigs.add(built.signature)) {
@@ -357,26 +379,86 @@ abstract final class RewardCompiler {
         }
       }
 
-      if (entries.length == 1) {
-        addOrdering(entries, 'single');
-      } else {
-        // Generate distinct priority permutations (each item first, plus
-        // canonical order) capped cleanly at `maxBranches`.
-        final List<List<CatalogEventShopEntry>> perms =
-            <List<CatalogEventShopEntry>>[];
-        _generatePermutations(
-          entries,
-          0,
-          perms,
-          maxBranches + 1,
+      if (slots.isEmpty) {
+        addTargetSequence(
+          const <_ShopPurchaseSlot>[],
+          const <int>[],
+          'none',
         );
-        if (perms.length > maxBranches) {
-          truncated = true;
+      } else {
+        final List<int> targetCounts = List<int>.filled(slots.length, 0);
+
+        void emitCountVector() {
+          final List<int> active = <int>[
+            for (int i = 0; i < slots.length; i++)
+              if (targetCounts[i] > 0) i,
+          ];
+          final String vectorTag = <String>[
+            for (int i = 0; i < slots.length; i++)
+              if (targetCounts[i] > 0)
+                '${slots[i].entry.shopId.value}x${targetCounts[i]}',
+          ].join('+');
+          if (active.isEmpty) {
+            addTargetSequence(
+              const <_ShopPurchaseSlot>[],
+              const <int>[],
+              'target_none',
+            );
+            return;
+          }
+          if (active.length == 1) {
+            addTargetSequence(
+              <_ShopPurchaseSlot>[slots[active.single]],
+              <int>[targetCounts[active.single]],
+              'target_$vectorTag',
+            );
+            return;
+          }
+          final List<List<int>> orders = <List<int>>[];
+          _generatePermutations<int>(
+            List<int>.of(active),
+            0,
+            orders,
+            maxBranches + 1,
+          );
+          if (orders.length > maxBranches) {
+            truncated = true;
+          }
+          for (final List<int> order in orders) {
+            if (curBranches.length >= maxBranches) {
+              truncated = true;
+              return;
+            }
+            addTargetSequence(
+              <_ShopPurchaseSlot>[for (final i in order) slots[i]],
+              <int>[for (final i in order) targetCounts[i]],
+              'target_$vectorTag|order_${order.map((i) => slots[i].entry.shopId.value).join('>')}',
+            );
+          }
         }
-        for (int p = 0; p < math.min<int>(perms.length, maxBranches); p++) {
-          final String orderTag = perms[p].map((e) => e.shopId.value).join('>');
-          addOrdering(perms[p], 'order_$orderTag');
+
+        void enumerateVectors(int index) {
+          if (curBranches.length >= maxBranches) {
+            truncated = true;
+            return;
+          }
+          if (index == slots.length) {
+            emitCountVector();
+            return;
+          }
+          final int maxCount = slots[index].ordinals.length;
+          for (int c = 0; c <= maxCount; c++) {
+            targetCounts[index] = c;
+            enumerateVectors(index + 1);
+            if (curBranches.length >= maxBranches) {
+              truncated = true;
+              break;
+            }
+          }
+          targetCounts[index] = 0;
         }
+
+        enumerateVectors(0);
       }
 
       perCurrencyBranches[curId] = curBranches;
@@ -468,6 +550,7 @@ abstract final class RewardCompiler {
     required FixedScaleTable scaleTable,
     required bool wasTruncated,
     SolverMode mode = SolverMode.material,
+    FixedScaleTable Function(BranchSolveResult result)? scaleTableResolver,
   }) {
     final List<BranchSolveResult> feasible = <BranchSolveResult>[
       for (final BranchSolveResult r in results)
@@ -502,7 +585,10 @@ abstract final class RewardCompiler {
           continue;
         }
         final int immediate = r.branch.immediateShopItems[needEntry.key] ?? 0;
-        final FixedScaleEntry? scaleEntry = scaleTable[needEntry.key.value];
+        final FixedScaleTable branchScales =
+            scaleTableResolver?.call(r) ?? scaleTable;
+        final FixedScaleEntry? scaleEntry =
+            branchScales[needEntry.key.value];
         final int scaledSolverGain =
             (rawMats[needEntry.key.value] as num?)?.toInt() ?? 0;
         final double solverGain = scaleEntry == null
@@ -563,14 +649,14 @@ abstract final class RewardCompiler {
     );
   }
 
-  static _CurrencyShopBranch _compileOrderedShopSequence({
+  static _CurrencyShopBranch _compileTargetShopSequence({
     required Region region,
     required DecimalId eventId,
     required DecimalId currencyId,
     required String trackId,
     required int startingBalance,
-    required RewardState baselineState,
-    required List<CatalogEventShopEntry> orderedEntries,
+    required List<_ShopPurchaseSlot> orderedSlots,
+    required List<int> targetCounts,
     required String tag,
   }) {
     int remainingBalance = startingBalance;
@@ -581,23 +667,24 @@ abstract final class RewardCompiler {
     final List<SolverReward> rewards = <SolverReward>[];
     final List<String> sigParts = <String>[];
 
-    for (final CatalogEventShopEntry entry in orderedEntries) {
-      final int already = baselineState.shopPurchasedFor(entry.shopId);
-      final int remLimit = math.max<int>(0, entry.limitNum - already);
+    for (int slotIndex = 0; slotIndex < orderedSlots.length; slotIndex++) {
+      final _ShopPurchaseSlot slot = orderedSlots[slotIndex];
+      final CatalogEventShopEntry entry = slot.entry;
+      final int targetCount = math.min<int>(
+        targetCounts[slotIndex],
+        slot.ordinals.length,
+      );
       final _SplitBundle split = _splitBundle(entry.rewardItems);
 
       int immCount = 0;
-      for (int u = 1; u <= remLimit; u++) {
-        final int ordinal = already + u;
+      for (int u = 1; u <= targetCount; u++) {
+        final int ordinal = slot.ordinals[u - 1];
         final String rid = CanonicalRewardId.shop(
           region: region,
           eventId: eventId,
           shopId: entry.shopId,
           ordinal: ordinal,
         );
-        if (baselineState.claimedRewardIds.contains(rid)) {
-          continue;
-        }
         if (remainingBalance >= entry.unitPrice &&
             cumulativeAdditionalNeeded == 0) {
           remainingBalance -= entry.unitPrice;
@@ -638,6 +725,7 @@ abstract final class RewardCompiler {
       }
     }
 
+    sigParts.sort();
     return _CurrencyShopBranch(
       currencyId: currencyId,
       trackId: trackId,
@@ -692,6 +780,16 @@ abstract final class RewardCompiler {
       }
     }
   }
+}
+
+final class _ShopPurchaseSlot {
+  const _ShopPurchaseSlot({
+    required this.entry,
+    required this.ordinals,
+  });
+
+  final CatalogEventShopEntry entry;
+  final List<int> ordinals;
 }
 
 final class _SplitBundle {

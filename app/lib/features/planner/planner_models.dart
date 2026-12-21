@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:sheba_material/sheba_material.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
+
+/// One mutually exclusive reward/shop branch compiled into a full solver
+/// bundle. The production evaluator solves each legal branch and compares
+/// them on one unified scale instead of silently taking the first branch.
+final class PlannerRewardBranchOption {
+  PlannerRewardBranchOption({
+    required this.branch,
+    required this.bundle,
+    Map<String, QuestProfile> questProfilesByChoiceId =
+        const <String, QuestProfile>{},
+  }) : questProfilesByChoiceId =
+           Map<String, QuestProfile>.unmodifiable(questProfilesByChoiceId);
+
+  final CompiledRewardBranch branch;
+  final CompiledSolverBundle bundle;
+  final Map<String, QuestProfile> questProfilesByChoiceId;
+}
 
 /// Optional metadata accompanying a [SolverRequest] so the desktop planner UI
 /// can display exact unscaled quantities, off-solver byproducts, and verified
@@ -28,6 +46,9 @@ final class PlannerProblemContext {
     List<RunLockSpec> userLocks = const <RunLockSpec>[],
     List<PlanScriptAttachment> scriptAttachments =
         const <PlanScriptAttachment>[],
+    List<PlannerRewardBranchOption> rewardBranches =
+        const <PlannerRewardBranchOption>[],
+    this.rewardBranchesTruncated = false,
   }) : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
        itemNames = Map<String, String>.unmodifiable(itemNames),
        eventNames = Map<String, String>.unmodifiable(eventNames),
@@ -47,6 +68,9 @@ final class PlannerProblemContext {
        userLocks = List<RunLockSpec>.unmodifiable(userLocks),
        scriptAttachments = List<PlanScriptAttachment>.unmodifiable(
          scriptAttachments,
+       ),
+       rewardBranches = List<PlannerRewardBranchOption>.unmodifiable(
+         rewardBranches,
        );
 
   final SolverRequest request;
@@ -71,12 +95,16 @@ final class PlannerProblemContext {
   final List<ReplanMaterialBaseline> materialBaselines;
   final List<RunLockSpec> userLocks;
   final List<PlanScriptAttachment> scriptAttachments;
+  final List<PlannerRewardBranchOption> rewardBranches;
+  final bool rewardBranchesTruncated;
 
   PlannerProblemContext copyWith({
     SolverRequest? request,
     int? planRevision,
     List<RunLockSpec>? userLocks,
     List<PlanScriptAttachment>? scriptAttachments,
+    List<PlannerRewardBranchOption>? rewardBranches,
+    bool clearRewardBranches = false,
   }) {
     return PlannerProblemContext(
       request: request ?? this.request,
@@ -98,6 +126,12 @@ final class PlannerProblemContext {
       materialBaselines: materialBaselines,
       userLocks: userLocks ?? this.userLocks,
       scriptAttachments: scriptAttachments ?? this.scriptAttachments,
+      rewardBranches: clearRewardBranches
+          ? const <PlannerRewardBranchOption>[]
+          : (rewardBranches ?? this.rewardBranches),
+      rewardBranchesTruncated: clearRewardBranches
+          ? false
+          : rewardBranchesTruncated,
     );
   }
 
@@ -293,11 +327,23 @@ final class PlannerSolverPayload {
     this.solverRuleVersion,
     this.solverInputHash,
     Map<String, String> itemNames = const <String, String>{},
+    this.rewardBranchId,
+    this.rewardBranchDescription,
+    Map<String, int> immediateShopItems = const <String, int>{},
+    Map<String, int> immediateShopApples = const <String, int>{},
+    List<String> replayViolations = const <String>[],
+    this.rewardBranchesEvaluated = 0,
+    this.rewardBranchWasTruncated = false,
   }) : stepBreakdowns = List<PlannerStepBreakdown>.unmodifiable(stepBreakdowns),
        applesUsed = Map<String, int>.unmodifiable(applesUsed),
        applesReturned = Map<String, int>.unmodifiable(applesReturned),
        skipped = List<String>.unmodifiable(skipped),
        itemNames = Map<String, String>.unmodifiable(itemNames),
+       immediateShopItems =
+           Map<String, int>.unmodifiable(immediateShopItems),
+       immediateShopApples =
+           Map<String, int>.unmodifiable(immediateShopApples),
+       replayViolations = List<String>.unmodifiable(replayViolations),
        closestMissingByItem = Map<String, double>.unmodifiable(
          closestMissingByItem,
        );
@@ -332,6 +378,13 @@ final class PlannerSolverPayload {
   final String? solverRuleVersion;
   final String? solverInputHash;
   final Map<String, String> itemNames;
+  final String? rewardBranchId;
+  final String? rewardBranchDescription;
+  final Map<String, int> immediateShopItems;
+  final Map<String, int> immediateShopApples;
+  final List<String> replayViolations;
+  final int rewardBranchesEvaluated;
+  final bool rewardBranchWasTruncated;
 
   bool get canAdopt => hasPlan;
 

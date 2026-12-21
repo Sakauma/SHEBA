@@ -291,6 +291,23 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 
 测试：`app` 全量 89/89、analyze 0；`packages/optimizer` Flutter 测试 24/24、analyze 0；`packages/account` 全量 26/26、analyze 0；`bond` 15/15；`check.cjs` 45 步 ID / optimizer 26 / UI 3968 通过。未执行 Windows Release/干净机/真实账号独立复验。
 
+### P4.104 商店、苹果与奖励重放（A08）
+
+**落点**：`packages/optimizer/lib/src/{reward_compiler,replay_verifier}.dart`、`app/lib/features/planner/{planner_models,planner_problem_assembler,optimizer_workspace_evaluator}.dart`、`app/lib/shell/workspace_controller.dart`。
+
+1. **同货币商店完整合法分支**：`RewardCompiler.compileEventBranches` 不再只做贪心优先顺序，而按每个（剩余未领）购买槽位枚举目标购买量向量 0..可购上限（含混购、少买、不买），并对有多个已购项的向量枚举资金分配顺序。每笔在余额内的目标购买列为 `immediateShopItems/Apples/Purchases`；余额不足的目标副本转成共享货币 track 的不可分 `SolverReward` 门槛（首场追加需求 `max(1, price - leftover)`，后续累计），已购量与已领取 canonical ID 都先排除，签名按稳定排序去重；分支超出上限标记 `wasTruncated`。
+2. **统一尺度比较**：`selectBestBranch` 支持按分支解析 `FixedScaleTable`（`scaleTableResolver`），对每个合法分支用同一原始目标剩余需求计算 immediate+求解增益的统一满足率，再按模式/gross/石/羁绊 tie-break；仅全部已枚举响应穷尽且未截断才给 `optimal`，截断/未知降级 `candidate/unknown`。
+3. **正式组装与求值入口**：`PlannerProblemAssembler` 跨所选活动组合互斥分支（总分支上限32并报告截断），为每个分支编译独立 `CompiledSolverBundle`：按该分支 `trackIdByItemId` 重建 choice track 增量，immediate 商店素材从目标剩余需求扣除，immediate 商店苹果加入对应苹果 stock；`PlannerProblemContext.rewardBranches` 携带分支、bundle 与 choice→QuestProfile。`OptimizerWorkspaceEvaluator.evaluate` 对 >1 分支逐一调用真实求解器，统一选择最优分支，并用 `CashflowReplayVerifier` 复核；immediate 素材折算回基础尺度并入预测目标显示，payload 暴露 `rewardBranchId/Description、immediateShopItems/Apples、rewardBranchesEvaluated、rewardBranchWasTruncated、replayViolations`。重排时清除旧分支 bundle（由重排后的单请求继续），避免过时分支覆盖已修订进度。
+4. **现金流逐步重放**：`CashflowReplayVerifier.verify` 新增：逐窗口进入执行 carryCap/自然 AP 记录与茶桶到期清理，茶使用必须取当前未过期桶（过期/无茶报 `tea unavailable or expired`）；运行时累计共享羁绊（截断至 verified remaining）并按权重/石门槛重放；检查总羁绊/加权羁绊/石与求解摘要一致；AP 守恒 `totalApSpent + endingAp + carryLoss == totalNaturalAp + grossAppleAp`；已用苹果 AP=报告 gross、返还苹果 AP=报告 returned AP；可选 `grossLimit` 检查；原每苹果库存/限额、掉落 raw-rational 漂移与零启动不借返还检查保留。报告新增 totalBond/weightedBond/stones。
+
+**验收实测**：
+
+- 组件：16 币、每件 8、两类各限购 2、无后续收入、各硬缺 1 件时枚举分支含 immediate `(1,1)` 且无 farming reward；统一比较选中 `{601:1,602:1}`、utility=1.0、status=optimal。10 币时任何分支 immediate 均不满足两类各 1，存在 mixed 的 immediate1 + 阈值6 farm reward 分支。独立暴力枚举三组不同单价/已购量/共享货币/已领 ordinal 的完整分支键集合与编译器完全一致。
+- 现金流组件：携带茶（teaUntil=W2）在 W2 饮茶方案 `valid.isValid=true`；已过期（teaUntil=W1）被 W2 清理后报 `tea unavailable or expired`；0 自然 AP/0 苹果/0 茶启动却声称完成 1 场时报 `insufficient AP liquidity`。bond/苹果/AP 摘要守恒校验通过。
+- **生产入口改变结果**：合成账号导入原始活动/关卡/掉落统计/商店 JSON（事件 8002，两件单价8、限购2、活动币16、两项硬缺各1、关卡不掉这两种素材），经正式 `refreshCatalog → Snapshot → EventScope → MaterialDemand → PlannerProblemAssembler → OptimizerWorkspaceEvaluator → 真实 QuickJS`：枚举并求解 `branches=12 evaluated=12`，首分支 `branch_1`（不买/目标未满足）不再作为结果，选中 `branch_5`，`status=provenOptimal`，`immediateItems={6502:1,6503:1}`，目标预测 `6502:1.0,6503:1.0`，`replayViolations=[]`（可选自然 AP 带来额外1场羁绊）；只修库不调用生产入口的情形已消除。
+
+测试：`packages/optimizer` Flutter 测试 27/27、analyze 0；`app` 全量 90/90、analyze 0；`account` 26/26、`bond` 15/15（未改）；`check.cjs` 通过（45 步 ID / optimizer 26 Node 例 / UI 3968）。旧 `window_cashflow` 的 10 币分支数断言由完整最大化2分支更新为含少买/不买/混购的5合法分支（不放宽约束）。未执行 Windows Release/干净机/真实账号独立复验。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

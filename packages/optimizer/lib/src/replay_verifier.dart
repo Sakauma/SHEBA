@@ -49,6 +49,9 @@ final class CashflowReplayReport {
     required Map<DecimalId, RationalQuantity> exactByproductDrops,
     required Set<String> claimedRewardIds,
     required List<ReplayStepRecord> stepRecords,
+    this.totalBond = 0,
+    this.weightedBond = 0,
+    this.stones = 0,
   })  : violations = List<String>.unmodifiable(violations),
         returnedApplesById = Map<String, int>.unmodifiable(returnedApplesById),
         exactTargetedDrops =
@@ -70,6 +73,9 @@ final class CashflowReplayReport {
   final Map<DecimalId, RationalQuantity> exactByproductDrops;
   final Set<String> claimedRewardIds;
   final List<ReplayStepRecord> stepRecords;
+  final int totalBond;
+  final int weightedBond;
+  final int stones;
 
   bool get isValid => violations.isEmpty;
 }
@@ -86,6 +92,7 @@ abstract final class CashflowReplayVerifier {
     required CompiledSolverBundle bundle,
     required SolverSolveResponse response,
     required Map<String, QuestProfile> questProfileByChoiceId,
+    int? grossLimit,
   }) {
     final List<String> violations = <String>[];
     final SolverRequest req = bundle.request;
@@ -144,6 +151,9 @@ abstract final class CashflowReplayVerifier {
         <DecimalId, RationalQuantity>{};
     final Set<String> claimedRewardIds = <String>{};
     final List<ReplayStepRecord> stepRecords = <ReplayStepRecord>[];
+    final Map<String, int> bondGained = <String, int>{
+      for (final SolverPerson p in req.people) p.id: 0,
+    };
 
     // Reconstruct exact per-step apple consumption from solver's cumulative
     // `step.after.apples` so we verify the solver's exact payment choices
@@ -154,9 +164,12 @@ abstract final class CashflowReplayVerifier {
 
     final List<Object?> rawSteps =
         (plan['steps'] as List<Object?>?) ?? const <Object?>[];
+    final List<int> teaBuckets = List<int>.filled(req.windows.length, 0);
 
     int currentWindowIdx = -1;
     int currentAp = 0;
+    int totalNaturalAp = 0;
+    int carryLossAp = 0;
     int totalRuns = 0;
     int totalApSpent = 0;
     int grossAppleAp = 0;
@@ -188,9 +201,28 @@ abstract final class CashflowReplayVerifier {
       for (int w = currentWindowIdx + 1; w <= targetWinIdx; w++) {
         final SolverWindow win = req.windows[w];
         if (win.carryCap != null) {
-          currentAp = math.min<int>(currentAp, win.carryCap!);
+          if (currentAp > win.carryCap!) {
+            carryLossAp += currentAp - win.carryCap!;
+            currentAp = win.carryCap!;
+          }
         }
         currentAp += win.ap;
+        totalNaturalAp += win.ap;
+        if (w > 0) {
+          teaBuckets[w - 1] = 0;
+        }
+        final int? expiryIdx = win.teaUntil == null
+            ? w
+            : windowIdxById[win.teaUntil];
+        if (expiryIdx == null || expiryIdx < w || expiryIdx >= req.windows.length) {
+          if (win.tea != 0) {
+            violations.add(
+              'step[$sIdx]: tea invalid/expired at window $winId',
+            );
+          }
+        } else if (win.tea > 0) {
+          teaBuckets[expiryIdx] += win.tea;
+        }
       }
       currentWindowIdx = targetWinIdx;
 
@@ -216,6 +248,18 @@ abstract final class CashflowReplayVerifier {
       final QuestProfile? profile = questProfileByChoiceId[choiceId];
 
       for (int r = 0; r < runs; r++) {
+        // 0. Tea must already be available/unexpired before this run; a later
+        // window's tea or an expired bucket can never fund the current run.
+        if (choice.tea) {
+          final int teaBucket = teaBuckets.indexWhere((qty) => qty > 0);
+          if (teaBucket < 0) {
+            violations.add(
+              'step[$sIdx] run $r: tea unavailable or expired',
+            );
+            break;
+          }
+          teaBuckets[teaBucket] -= 1;
+        }
         // 1. Pay AP strictly from ALREADY-AVAILABLE AP + ALREADY-AVAILABLE
         // spendable apples allocated to this step (NEVER borrowing future returns!).
         if (currentAp < choice.ap) {
@@ -249,6 +293,17 @@ abstract final class CashflowReplayVerifier {
         totalApSpent += choice.ap;
         segApSpent += choice.ap;
         totalRuns++;
+
+        // 3b. Accumulate bond per shared group up to its verified cap.
+        for (final SolverPerson p in req.people) {
+          final int delta = choice.bond[p.id] ?? 0;
+          if (delta > 0) {
+            bondGained[p.id] = math.min<int>(
+              p.remaining,
+              (bondGained[p.id] ?? 0) + delta,
+            );
+          }
+        }
 
         // 3. Accumulate exact raw RationalQuantity drops for targeted items & byproducts.
         if (profile != null) {
@@ -333,7 +388,11 @@ abstract final class CashflowReplayVerifier {
       for (final SolverApple a in req.apples) {
         final int leftover = stepAppleBudget[a.id] ?? 0;
         if (leftover > 0) {
-          if ((spendableApples[a.id] ?? 0) < leftover) {
+          if (a.limit != null && (usedApples[a.id] ?? 0) + leftover > a.limit!) {
+            violations.add(
+              'step[$sIdx]: apple ${a.id} exceeded gross limit ${a.limit}',
+            );
+          } else if ((spendableApples[a.id] ?? 0) < leftover) {
             violations.add(
               'step[$sIdx]: solver spent $leftover ${a.id} beyond spendable stock',
             );
@@ -361,6 +420,39 @@ abstract final class CashflowReplayVerifier {
     }
 
     final int netAppleAp = grossAppleAp - returnedAppleAp;
+    if (grossLimit != null && grossAppleAp > grossLimit) {
+      violations.add(
+        'grossAppleAp $grossAppleAp exceeds gross budget limit $grossLimit',
+      );
+    }
+    int usedAppleAp = 0;
+    for (final SolverApple a in req.apples) {
+      usedAppleAp += (usedApples[a.id] ?? 0) * a.ap;
+    }
+    if (usedAppleAp != grossAppleAp) {
+      violations.add(
+        'grossAppleAp mismatch: used apples contribute $usedAppleAp != $grossAppleAp',
+      );
+    }
+    int replayedReturnedAp = 0;
+    for (final SolverApple a in req.apples) {
+      replayedReturnedAp += (returnedApples[a.id] ?? 0) * a.ap;
+    }
+    if (replayedReturnedAp != returnedAppleAp) {
+      violations.add(
+        'returnedAppleAp mismatch: $replayedReturnedAp != $returnedAppleAp',
+      );
+    }
+    // Budget conservation: every injected natural AP and gross apple AP is
+    // either spent on runs, left over, or explicitly lost to carry caps.
+    final int beforeCarryEndAp = currentAp;
+    if (totalApSpent + beforeCarryEndAp + carryLossAp !=
+        totalNaturalAp + grossAppleAp) {
+      violations.add(
+        'AP conservation violated: spent=$totalApSpent left=$beforeCarryEndAp '
+        'carryLoss=$carryLossAp natural=$totalNaturalAp grossAppleAp=$grossAppleAp',
+      );
+    }
 
     // Cross-check solver summary against independently replayed totals.
     final int reportedRuns = (plan['runs'] as num?)?.toInt() ?? 0;
@@ -390,6 +482,34 @@ abstract final class CashflowReplayVerifier {
     if (endingApCheck(totalRuns, currentAp) != reportedLeftAp) {
       violations.add(
         'leftAp mismatch: replayed ${endingApCheck(totalRuns, currentAp)} != solver $reportedLeftAp',
+      );
+    }
+
+    int replayedStones = 0;
+    int weightedBond = 0;
+    for (final SolverPerson p in req.people) {
+      final gained = bondGained[p.id] ?? 0;
+      weightedBond += gained * p.weight;
+      for (final ms in p.stones) {
+        if (gained >= ms.at) {
+          replayedStones += ms.amount;
+        }
+      }
+    }
+    final replayedTotalBond = bondGained.values.fold<int>(0, (a, b) => a + b);
+    if ((plan['totalBond'] as num?)?.toInt() != replayedTotalBond) {
+      violations.add(
+        'totalBond mismatch: replayed $replayedTotalBond != solver ${plan['totalBond']}',
+      );
+    }
+    if ((plan['weightedBond'] as num?)?.toInt() != weightedBond) {
+      violations.add(
+        'weightedBond mismatch: replayed $weightedBond != solver ${plan['weightedBond']}',
+      );
+    }
+    if ((plan['stones'] as num?)?.toInt() != replayedStones) {
+      violations.add(
+        'stones mismatch: replayed $replayedStones != solver ${plan['stones']}',
       );
     }
 
@@ -460,6 +580,9 @@ abstract final class CashflowReplayVerifier {
       exactByproductDrops: exactByproducts,
       claimedRewardIds: claimedRewardIds,
       stepRecords: stepRecords,
+      totalBond: replayedTotalBond,
+      weightedBond: weightedBond,
+      stones: replayedStones,
     );
   }
 

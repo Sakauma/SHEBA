@@ -344,19 +344,27 @@ void main() {
           baselineState: baseline,
         );
         expect(compiled.wasTruncated, isFalse);
-        expect(compiled.branches, hasLength(2));
-
-        // Each branch buys AT MOST 1 immediate item with 10 coins, and sets
-        // the competing item's threshold at `first = 6` additional coins (8 - 2 leftover).
+        // Legal target vectors include buy-nothing, single-item (fewer) and
+        // mixed (1,1) via both funding orders: 1 + 2 + 2 = 5 branches.
+        expect(compiled.branches, hasLength(5));
+        final vectors = <String>{};
+        int branchesWithFarmedReward = 0;
         for (final CompiledRewardBranch b in compiled.branches) {
+          final c1 = b.immediateShopPurchasesByShopId[DecimalId('601')] ?? 0;
+          final c2 = b.immediateShopPurchasesByShopId[DecimalId('602')] ?? 0;
+          vectors.add('$c1,$c2');
           final int immediateTotal = b.immediateShopPurchasesByShopId.values
               .fold<int>(0, (int a, int c) => a + c);
-          expect(immediateTotal, 1);
+          expect(immediateTotal, lessThanOrEqualTo(2));
           final List<SolverReward> shopRews = b.rewards
               .where((r) => r.track.contains('/shop_cur/9402'))
               .toList();
-          expect(shopRews, hasLength(1));
-          expect(shopRews.single.first, 6);
+          if (shopRews.isNotEmpty) {
+            branchesWithFarmedReward++;
+            expect(immediateTotal, 1);
+            expect(shopRews, hasLength(1));
+            expect(shopRews.single.first, 6);
+          }
 
           // Box 1 MUST NOT be emitted because baseline started at Box 2!
           expect(
@@ -367,6 +375,9 @@ void main() {
               b.rewards.firstWhere((r) => r.id.contains('/box/2/'));
           expect(box2.first, 300); // 150 remaining draws * 2 tickets/draw.
         }
+        expect(vectors, containsAll(<String>['0,0', '1,0', '0,1']));
+        expect(vectors, isNot(contains('1,1')));
+        expect(branchesWithFarmedReward, 2);
 
         // Truncated 3-item shop (3! = 6 permutations capped at maxBranches: 2)
         // MUST downgrade `optimal` -> `candidate`!

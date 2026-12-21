@@ -351,11 +351,22 @@ abstract final class PlannerProblemAssembler {
         ),
     ];
 
-    // P2.04 reward branches: compile only from confirmed baseline state and
-    // retain only the conservative first exclusive branch; never mix currencies.
-    final tracksById = <String, SolverTrack>{};
-    final rewards = <SolverReward>[];
-    final trackMapByEventId = <DecimalId, Map<DecimalId, String>>{};
+    // P2.04/P4.104 reward branches: compile only from confirmed baseline state,
+    // combine the legal branch space across selected events, and keep every
+    // branch for unified production evaluation (never silently take the first).
+    List<CompiledRewardBranch> combinedBranches = <CompiledRewardBranch>[
+      CompiledRewardBranch(
+        branchId: 'branch_0',
+        description: '',
+        tracks: const <SolverTrack>[],
+        rewards: const <SolverReward>[],
+        immediateShopItems: const <DecimalId, int>{},
+        immediateShopApples: const <AppleKind, int>{},
+        immediateShopPurchasesByShopId: const <DecimalId, int>{},
+        trackIdByItemId: const <DecimalId, String>{},
+      ),
+    ];
+    var rewardBranchesTruncated = false;
     for (final eventId in selectedIds) {
       final event = catalog.findEvent(eventId);
       final baseline = rewardBaselines[eventId];
@@ -380,6 +391,7 @@ abstract final class PlannerProblemAssembler {
         enabledShopIds: enabledShopIds,
       );
       if (compilation.wasTruncated) {
+        rewardBranchesTruncated = true;
         addIssue(
           'reward_branches_truncated',
           '活动 ${eventId.value} 的商店/抽箱奖励分支超过枚举上限，当前请求只保留已枚举分支。',
@@ -389,19 +401,97 @@ abstract final class PlannerProblemAssembler {
       if (compilation.branches.isEmpty) {
         continue;
       }
-      final branch = compilation.branches.first;
-      if (compilation.branches.length > 1) {
-        addIssue(
-          'reward_branch_defaulted',
-          '活动 ${eventId.value} 有 ${compilation.branches.length} 个互斥奖励分支，当前组装采用第一个确定性分支。',
-          entityId: eventId.value,
-        );
+      final nextCombined = <CompiledRewardBranch>[];
+      for (final base in combinedBranches) {
+        for (final eventBranch in compilation.branches) {
+          if (nextCombined.length >= RewardCompiler.defaultMaxBranches) {
+            if (!rewardBranchesTruncated) {
+              rewardBranchesTruncated = true;
+              addIssue(
+                'reward_branches_truncated',
+                '跨活动互斥奖励分支组合超过枚举上限，当前请求只保留已枚举分支。',
+              );
+            }
+            break;
+          }
+          final tracksById = <String, SolverTrack>{
+            for (final t in base.tracks) t.id: t,
+            for (final t in eventBranch.tracks) t.id: t,
+          };
+          final immediateItems = <DecimalId, int>{
+            ...base.immediateShopItems,
+          };
+          for (final entry in eventBranch.immediateShopItems.entries) {
+            immediateItems[entry.key] =
+                (immediateItems[entry.key] ?? 0) + entry.value;
+          }
+          final immediateApples = <AppleKind, int>{
+            ...base.immediateShopApples,
+          };
+          for (final entry in eventBranch.immediateShopApples.entries) {
+            immediateApples[entry.key] =
+                (immediateApples[entry.key] ?? 0) + entry.value;
+          }
+          final immediatePurchases = <DecimalId, int>{
+            ...base.immediateShopPurchasesByShopId,
+          };
+          for (final entry
+              in eventBranch.immediateShopPurchasesByShopId.entries) {
+            immediatePurchases[entry.key] =
+                (immediatePurchases[entry.key] ?? 0) + entry.value;
+          }
+          final desc = <String>[
+            if (base.description.isNotEmpty) base.description,
+            if (eventBranch.description.isNotEmpty) eventBranch.description,
+          ].join(' | ');
+          nextCombined.add(
+            CompiledRewardBranch(
+              branchId: eventBranch.branchId,
+              description: desc,
+              tracks: tracksById.values.toList(),
+              rewards: <SolverReward>[
+                ...base.rewards,
+                ...eventBranch.rewards,
+              ],
+              immediateShopItems: immediateItems,
+              immediateShopApples: immediateApples,
+              immediateShopPurchasesByShopId: immediatePurchases,
+              trackIdByItemId: <DecimalId, String>{
+                ...base.trackIdByItemId,
+                ...eventBranch.trackIdByItemId,
+              },
+            ),
+          );
+        }
       }
-      for (final track in branch.tracks) {
-        tracksById[track.id] = track;
-      }
-      rewards.addAll(branch.rewards);
-      trackMapByEventId[eventId] = branch.trackIdByItemId;
+      combinedBranches = nextCombined;
+    }
+    for (int i = 0; i < combinedBranches.length; i++) {
+      final branch = combinedBranches[i];
+      combinedBranches[i] = CompiledRewardBranch(
+        branchId: 'branch_${i + 1}',
+        description: branch.description,
+        tracks: branch.tracks,
+        rewards: branch.rewards,
+        immediateShopItems: branch.immediateShopItems,
+        immediateShopApples: branch.immediateShopApples,
+        immediateShopPurchasesByShopId:
+            branch.immediateShopPurchasesByShopId,
+        trackIdByItemId: branch.trackIdByItemId,
+      );
+    }
+    final defaultBranch = combinedBranches.first;
+    final tracksById = <String, SolverTrack>{
+      for (final t in defaultBranch.tracks) t.id: t,
+    };
+    final rewards = <SolverReward>[...defaultBranch.rewards];
+    final trackMapByEventId = <DecimalId, Map<DecimalId, String>>{};
+    for (final eventId in selectedIds) {
+      final branch = defaultBranch;
+      trackMapByEventId[eventId] = <DecimalId, String>{
+        for (final entry in branch.trackIdByItemId.entries)
+          if (entry.value.contains('/${eventId.value}/')) entry.key: entry.value,
+      };
     }
 
     final runAt = (runAtUtc ?? DateTime.now()).toUtc();
@@ -617,6 +707,109 @@ abstract final class PlannerProblemAssembler {
       );
     }
 
+    CompiledSolverBundle compileRewardBranch(CompiledRewardBranch branch) {
+      final branchTrackMap = branch.trackIdByItemId;
+      final branchCandidates = <CompilerQuestCandidate>[
+        for (final entry in candidateMeta)
+          () {
+            final trackIncrements = <String, int>{};
+            for (final trackEntry in branchTrackMap.entries) {
+              final rate =
+                  entry.profile.effectiveRatesByItem[trackEntry.key]
+                      ?.effectivePerRun;
+              if (rate == null ||
+                  rate.numerator <= 0 ||
+                  rate.denominator != 1) {
+                continue;
+              }
+              trackIncrements[trackEntry.value] = rate.numerator;
+            }
+            final base = entry.candidate;
+            return CompilerQuestCandidate(
+              choiceId: base.choiceId,
+              windowId: base.windowId,
+              questProfile: base.questProfile,
+              segment: base.segment,
+              approved: base.approved,
+              trackIncrements: trackIncrements,
+              requireRoomGroupIds: base.requireRoomGroupIds,
+              minBondByGroup: base.minBondByGroup,
+              beforeBondByGroup: base.beforeBondByGroup,
+            );
+          }(),
+      ];
+      final branchNeed = Map<DecimalId, int>.of(remainingNeedByItemId);
+      for (final entry in branch.immediateShopItems.entries) {
+        var current = branchNeed[entry.key];
+        if (current == null) {
+          for (final line in targetLines) {
+            if (line.itemId == entry.key) {
+              current = line.requested;
+              break;
+            }
+          }
+        }
+        branchNeed[entry.key] = math.max(0, (current ?? 0) - entry.value);
+      }
+      final branchApples = Map<AppleKind, AppleBudgetSpec>.of(appleBudgets);
+      for (final entry in branch.immediateShopApples.entries) {
+        final previous =
+            branchApples[entry.key] ?? const AppleBudgetSpec(stock: 0);
+        branchApples[entry.key] = AppleBudgetSpec(
+          stock: previous.stock + entry.value,
+          reserve: previous.reserve,
+          limit: previous.limit,
+        );
+      }
+      return OptimizerInputBuilder.compile(
+        OptimizerCompileInput(
+          accountKey: accountKey,
+          region: region,
+          planRevision: planRevision,
+          dataVersion: catalog.dataVersion,
+          ruleVersion: 'p4.104-assembly-v1',
+          baseSnapshotId: baseSnapshotId,
+          selectedEventIds: selectedIds.toSet(),
+          demandLines: targetLines,
+          remainingNeedByItemId: branchNeed,
+          bondCatalogBySvtId: bondCatalog.servantsById,
+          bondServants: bondServants,
+          appleBudgets: branchApples,
+          appleApValues: appleApValues,
+          windows: compileWindows,
+          candidates: branchCandidates,
+          tracks: branch.tracks,
+          rewards: branch.rewards,
+          locks: preservedLocks,
+        ),
+      );
+    }
+
+    final rewardBranchOptions = <PlannerRewardBranchOption>[];
+    if (combinedBranches.length > 1) {
+      final profilesByChoiceId = <String, QuestProfile>{
+        for (final entry in candidateMeta)
+          entry.candidate.choiceId: entry.profile,
+      };
+      for (final branch in combinedBranches) {
+        try {
+          rewardBranchOptions.add(
+            PlannerRewardBranchOption(
+              branch: branch,
+              bundle: compileRewardBranch(branch),
+              questProfilesByChoiceId: profilesByChoiceId,
+            ),
+          );
+        } on ShebaError catch (error) {
+          addIssue(
+            'optimizer_reward_branch_invalid',
+            '奖励分支 ${branch.branchId} 的求解输入被校验拒绝：${error.summary}',
+            entityId: branch.branchId,
+          );
+        }
+      }
+    }
+
     final itemScaleById = <String, int>{
       for (final entry in bundle.scaleTable.entriesBySolverId.values)
         entry.itemId.value: entry.scale,
@@ -672,7 +865,9 @@ abstract final class PlannerProblemAssembler {
     ];
 
     final problem = PlannerProblemContext(
-      request: bundle.request,
+      request: rewardBranchOptions.isNotEmpty
+          ? rewardBranchOptions.first.bundle.request
+          : bundle.request,
       appleUnitAp: appleApValues.apFor(AppleKind.golden),
       beam: 0,
       maxNodes: 100000,
@@ -691,6 +886,8 @@ abstract final class PlannerProblemAssembler {
       materialBaselines: materialBaselines,
       userLocks: preservedUserLocks,
       scriptAttachments: preservedScriptAttachments,
+      rewardBranches: rewardBranchOptions,
+      rewardBranchesTruncated: rewardBranchesTruncated,
     );
     return result(
       problem: problem,

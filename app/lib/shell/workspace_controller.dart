@@ -710,6 +710,7 @@ final class WorkspaceController extends ChangeNotifier {
     final updatedProblem = problem.copyWith(
       request: compiled.replannedRequest,
       planRevision: nextRevision,
+      clearRewardBranches: true,
     );
     _plannerProblems[key] = updatedProblem;
 

@@ -123,6 +123,16 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     );
 
     final coordinator = _ensureCoordinator();
+    if (problem.rewardBranches.length > 1) {
+      return _evaluateRewardBranches(
+        context: context,
+        draft: draft,
+        problem: problem,
+        baseRequest: filteredRequest,
+        options: options,
+        coordinator: coordinator,
+      );
+    }
     final solveStamp = SolverJobStamp(
       requestId: coordinator.latestRequestId + 1,
       accountKey: context.accountKey,
@@ -281,6 +291,235 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       conflictAnalysis: conflictAnalysis,
       solverStamp: response.stamp,
     );
+  }
+
+  Future<PlanEvaluationResult> _evaluateRewardBranches({
+    required RequestContext context,
+    required PlanDraftConfig draft,
+    required PlannerProblemContext problem,
+    required SolverRequest baseRequest,
+    required SolverOptions options,
+    required SolverJobCoordinator coordinator,
+  }) async {
+    final results = <BranchSolveResult>[];
+    final optionByBranchId = <String, PlannerRewardBranchOption>{};
+    for (final option in problem.rewardBranches) {
+      final branchRequest = _applySelectedEventsFilter(
+        option.bundle.request,
+        draft,
+      );
+      if (branchRequest.choices.isEmpty || branchRequest.windows.isEmpty) {
+        continue;
+      }
+      final branchInputJson = branchRequest.toCanonicalJson();
+      final branchInputHash = _stableHexHash(branchInputJson);
+      final branchInputMap = Map<String, Object?>.from(
+        jsonDecode(branchInputJson) as Map,
+      );
+      final stamp = SolverJobStamp(
+        requestId: coordinator.latestRequestId + 1,
+        accountKey: context.accountKey,
+        snapshotId: context.snapshotId,
+        planRevision: problem.planRevision,
+        dataVersion: problem.dataVersion,
+        ruleVersion: problem.ruleVersion,
+        inputHash: branchInputHash,
+      );
+      final outcome = await coordinator.submitSolve(
+        SolverJobRequest(
+          stamp: stamp,
+          inputJson: branchInputMap,
+          options: options,
+        ),
+      );
+      if (outcome.status == SolverOutcomeStatus.staleDiscarded ||
+          outcome.status == SolverOutcomeStatus.canceled) {
+        return PlanEvaluationResult(
+          stamp: context,
+          status: WorkspaceJobStatus.waitingData,
+          targets: draft.targets,
+          discarded: true,
+        );
+      }
+      if (outcome.error != null) {
+        return PlanEvaluationResult(
+          stamp: context,
+          status: WorkspaceJobStatus.conflict,
+          targets: draft.targets,
+          conflict: outcome.error,
+        );
+      }
+      final response = outcome.response;
+      if (outcome.status != SolverOutcomeStatus.accepted || response == null) {
+        return PlanEvaluationResult(
+          stamp: context,
+          status: WorkspaceJobStatus.waitingData,
+          targets: draft.targets,
+          discarded: true,
+        );
+      }
+      results.add(BranchSolveResult(branch: option.branch, response: response));
+      optionByBranchId[option.branch.branchId] = option;
+    }
+    if (results.isEmpty) {
+      return PlanEvaluationResult(
+        stamp: context,
+        status: WorkspaceJobStatus.waitingData,
+        targets: draft.targets,
+      );
+    }
+    final originalNeeds = <DecimalId, int>{
+      for (final target in baseRequest.targets)
+        DecimalId(target.id): (target.need / problem.scaleForItem(target.id))
+            .ceil(),
+    };
+    final fallbackScale = problem.rewardBranches.first.bundle.scaleTable;
+    final selectedOutcome = RewardCompiler.selectBestBranch(
+      results: results,
+      originalTargetNeeds: originalNeeds,
+      scaleTable: fallbackScale,
+      wasTruncated: problem.rewardBranchesTruncated,
+      mode: options.mode,
+      scaleTableResolver: (result) =>
+          optionByBranchId[result.branch.branchId]?.bundle.scaleTable ??
+          fallbackScale,
+    );
+    final selected = selectedOutcome.selected;
+    if (selected == null) {
+      final baseResponse = results.first.response;
+      final failedResponse = SolverSolveResponse(
+        stamp: baseResponse.stamp,
+        status: selectedOutcome.effectiveStatus,
+        exhaustive: false,
+        truncated: baseResponse.truncated || problem.rewardBranchesTruncated,
+        pruned: baseResponse.pruned,
+        visited: results.fold<int>(0, (sum, r) => sum + r.response.visited),
+        skipped: baseResponse.skipped,
+        frontier: const <Map<String, Object?>>[],
+        rawResult: baseResponse.rawResult,
+      );
+      return _buildEvaluationResult(
+        context: context,
+        draft: draft,
+        problem: problem,
+        request: baseRequest,
+        response: failedResponse,
+        curvePoints: const <PlanCurvePoint>[],
+        curveFromCache: false,
+        conflictAnalysis: null,
+        solverStamp: baseResponse.stamp,
+        rewardBranchesEvaluated: results.length,
+        rewardBranchWasTruncated: problem.rewardBranchesTruncated,
+      );
+    }
+    final option = optionByBranchId[selected.branch.branchId]!;
+    final selectedResponse = selected.response;
+    final replay = CashflowReplayVerifier.verify(
+      bundle: option.bundle,
+      response: selectedResponse,
+      questProfileByChoiceId: option.questProfilesByChoiceId,
+      grossLimit: options.grossLimit,
+    );
+    var effectiveStatus = selectedOutcome.effectiveStatus;
+    if (!replay.isValid && effectiveStatus == 'optimal') {
+      effectiveStatus = 'candidate';
+    }
+    final enrichedPlan = _includeImmediateRewardsInPlan(
+      plan: selectedResponse.plan!,
+      branch: option.branch,
+      branchBundle: option.bundle,
+      problem: problem,
+    );
+    final effectiveResponse = SolverSolveResponse(
+      stamp: selectedResponse.stamp,
+      status: effectiveStatus,
+      exhaustive: effectiveStatus == 'optimal' && selectedResponse.exhaustive,
+      truncated: selectedResponse.truncated,
+      pruned: selectedResponse.pruned,
+      visited: selectedResponse.visited,
+      skipped: selectedResponse.skipped,
+      plan: enrichedPlan,
+      closest: selectedResponse.closest,
+      beforeSwitchReduction: selectedResponse.beforeSwitchReduction,
+      frontier: selectedResponse.frontier,
+      rawResult: selectedResponse.rawResult,
+    );
+    return _buildEvaluationResult(
+      context: context,
+      draft: draft,
+      problem: problem,
+      request: baseRequest,
+      response: effectiveResponse,
+      curvePoints: const <PlanCurvePoint>[],
+      curveFromCache: false,
+      conflictAnalysis: null,
+      solverStamp: selectedResponse.stamp,
+      rewardBranchId: option.branch.branchId,
+      rewardBranchDescription: option.branch.description,
+      immediateShopItems: <String, int>{
+        for (final e in option.branch.immediateShopItems.entries)
+          e.key.value: e.value,
+      },
+      immediateShopApples: <String, int>{
+        for (final e in option.branch.immediateShopApples.entries)
+          e.key.code: e.value,
+      },
+      replayViolations: replay.violations,
+      rewardBranchesEvaluated: results.length,
+      rewardBranchWasTruncated: problem.rewardBranchesTruncated,
+    );
+  }
+
+  Map<String, Object?> _includeImmediateRewardsInPlan({
+    required Map<String, Object?> plan,
+    required CompiledRewardBranch branch,
+    required CompiledSolverBundle branchBundle,
+    required PlannerProblemContext problem,
+  }) {
+    final convertedMaterials = <String, Object?>{};
+    final rawMaterials = _asMap(plan['materials']);
+    for (final entry in rawMaterials.entries) {
+      final baseScale = problem.scaleForItem(entry.key);
+      final branchScale = branchBundle.scaleTable[entry.key]?.scale ?? 1;
+      final scaledValue = _asInt(entry.value);
+      convertedMaterials[entry.key] = branchScale == baseScale
+          ? scaledValue
+          : (scaledValue * baseScale / branchScale).round();
+    }
+    for (final entry in branch.immediateShopItems.entries) {
+      final id = entry.key.value;
+      convertedMaterials[id] =
+          _asInt(convertedMaterials[id]) +
+          entry.value * problem.scaleForItem(id);
+    }
+    final convertedSteps = <Object?>[];
+    for (final rawStep in (plan['steps'] as List<Object?>?) ??
+        const <Object?>[]) {
+      final step = Map<String, Object?>.from(_asMap(rawStep));
+      final after = Map<String, Object?>.from(_asMap(step['after']));
+      if (after['materials'] is Map<Object?, Object?>) {
+        final afterMaterials = _asMap(after['materials']);
+        after['materials'] = <String, Object?>{
+          for (final entry in afterMaterials.entries)
+            entry.key: () {
+              final baseScale = problem.scaleForItem(entry.key);
+              final branchScale =
+                  branchBundle.scaleTable[entry.key]?.scale ?? 1;
+              final value = _asInt(entry.value);
+              return branchScale == baseScale
+                  ? value
+                  : (value * baseScale / branchScale).round();
+            }(),
+        };
+      }
+      step['after'] = after;
+      convertedSteps.add(step);
+    }
+    return <String, Object?>{
+      ...plan,
+      'materials': convertedMaterials,
+      'steps': convertedSteps,
+    };
   }
 
   /// Solves an alternate [PlannerPreferenceMode] on the same frozen problem
@@ -479,6 +718,13 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     required bool curveFromCache,
     required ConflictAnalysis? conflictAnalysis,
     required SolverJobStamp solverStamp,
+    String? rewardBranchId,
+    String? rewardBranchDescription,
+    Map<String, int> immediateShopItems = const <String, int>{},
+    Map<String, int> immediateShopApples = const <String, int>{},
+    List<String> replayViolations = const <String>[],
+    int rewardBranchesEvaluated = 0,
+    bool rewardBranchWasTruncated = false,
   }) {
     final plan = response.plan;
     final naturalApTotal = request.windows.fold<int>(0, (sum, w) => sum + w.ap);
@@ -528,6 +774,13 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         solverRuleVersion: solverStamp.ruleVersion,
         solverInputHash: solverStamp.inputHash,
         itemNames: problem.itemNames,
+        rewardBranchId: rewardBranchId,
+        rewardBranchDescription: rewardBranchDescription,
+        immediateShopItems: immediateShopItems,
+        immediateShopApples: immediateShopApples,
+        replayViolations: replayViolations,
+        rewardBranchesEvaluated: rewardBranchesEvaluated,
+        rewardBranchWasTruncated: rewardBranchWasTruncated,
       );
       return PlanEvaluationResult(
         stamp: context,
@@ -625,6 +878,13 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       solverRuleVersion: solverStamp.ruleVersion,
       solverInputHash: solverStamp.inputHash,
       itemNames: problem.itemNames,
+      rewardBranchId: rewardBranchId,
+      rewardBranchDescription: rewardBranchDescription,
+      immediateShopItems: immediateShopItems,
+      immediateShopApples: immediateShopApples,
+      replayViolations: replayViolations,
+      rewardBranchesEvaluated: rewardBranchesEvaluated,
+      rewardBranchWasTruncated: rewardBranchWasTruncated,
     );
 
     return PlanEvaluationResult(
