@@ -72,11 +72,13 @@ final class _WindowGroup {
     required this.id,
     required this.startUtc,
     required this.endUtc,
+    required this.naturalAp,
   });
 
   final String id;
   final DateTime startUtc;
   final DateTime endUtc;
+  int naturalAp;
 }
 
 /// Single production assembly path from P1 account facts, P2 demand/event data
@@ -122,6 +124,7 @@ abstract final class PlannerProblemAssembler {
     }
 
     final template = bondState.template;
+    final templates = bondState.templates;
     final selectedIds = eventScopeState.selectedEventIds.toList()
       ..sort((a, b) => a.value.compareTo(b.value));
     final targetLines = <DemandLine>[
@@ -159,7 +162,7 @@ abstract final class PlannerProblemAssembler {
       selectedEventCount: selectedIds.length,
       templateId: template.templateId,
       templateRevision: template.revision,
-      templateApproved: template.approved,
+      templateApproved: templates.any((t) => t.approved),
       windowCount: windowCount,
     );
 
@@ -225,14 +228,30 @@ abstract final class PlannerProblemAssembler {
       }
       final key =
           '${start.millisecondsSinceEpoch}_${end.millisecondsSinceEpoch}';
+      final configuredNaturalAp = eventScopeState
+          .rewardConfigFor(eventId)
+          .previewStartingNaturalAp;
       final group = windowGroups.putIfAbsent(
         key,
         () => _WindowGroup(
           id: 'w_${region.code.toLowerCase()}_${windowGroups.length + 1}',
           startUtc: start,
           endUtc: end,
+          naturalAp: math.max(0, configuredNaturalAp),
         ),
       );
+      if (group.naturalAp != math.max(0, configuredNaturalAp)) {
+        final nextNaturalAp = math.min(
+          group.naturalAp,
+          math.max(0, configuredNaturalAp),
+        );
+        addIssue(
+          'window_natural_ap_conflict',
+          '重叠时间窗 ${group.id} 的活动自然 AP 配置不一致，按较小值 $nextNaturalAp 合并为一份，避免重复增加自然 AP。',
+          entityId: group.id,
+        );
+        group.naturalAp = nextNaturalAp;
+      }
       windowByEventId[eventId] = group;
     }
     final orderedWindows = windowGroups.values.toList()
@@ -277,17 +296,6 @@ abstract final class PlannerProblemAssembler {
       appleBudgets[kind] = AppleBudgetSpec(stock: stock);
       totalAppleAp += stock * appleApValues.apFor(kind);
     }
-    if (effectiveMaxAp != 140 || actMax == null) {
-      // Keep the fact diagnostic even when the standard fallback equals 140.
-      if (actMax == null) {
-        addIssue('missing_act_max', '快照缺少有效的 AP 上限，请同步完整账号数据后再核算苹果回复值。');
-      }
-    }
-    // Snapshot has actMax (cap) but no current AP fact. Never invent demo AP.
-    addIssue(
-      'current_ap_missing',
-      '快照只提供 AP 上限，不包含当前可用 AP；首窗自然 AP 记为 0，仅使用真实苹果库存。',
-    );
     final minApCost = selectedProfiles.fold<int?>(
       null,
       (min, profile) =>
@@ -295,15 +303,23 @@ abstract final class PlannerProblemAssembler {
           ? profile.apCost
           : min,
     );
-    final maxRunsUpperBound = minApCost == null ? 0 : totalAppleAp ~/ minApCost;
+    final totalNaturalAp = orderedWindows.fold<int>(
+      0,
+      (sum, window) => sum + window.naturalAp,
+    );
+    final maxRunsUpperBound = minApCost == null
+        ? 0
+        : (totalAppleAp + totalNaturalAp) ~/ minApCost;
 
-    // P3 approved template + open backline / CE search.
-    if (!template.approved) {
-      addIssue(
-        'template_not_approved',
-        '编队模板「${template.name}」尚未在羁绊页确认认可，不能自动纳入候选。',
-        entityId: template.templateId,
-      );
+    // P3 approved templates + open backline / CE search.
+    for (final candidateTemplate in templates) {
+      if (!candidateTemplate.approved) {
+        addIssue(
+          'template_not_approved',
+          '编队模板「${candidateTemplate.name}」尚未在羁绊页确认认可，不能自动纳入候选。',
+          entityId: candidateTemplate.templateId,
+        );
+      }
     }
     final bondCatalog = mapCatalogToBondCatalog(catalog);
     if (bondOverview == null) {
@@ -402,109 +418,148 @@ abstract final class PlannerProblemAssembler {
     var generatedSegmentCount = 0;
     for (final profile in selectedProfiles) {
       final window = windowByEventId[profile.eventId];
-      if (window == null) {
-        continue;
-      }
-      if (!template.approved) {
+      if (window == null || bondOverview == null) {
         continue;
       }
       final approvedList =
           eventScopeState.approvedTemplatesByQuestId[profile.questId];
-      final templateRevisionKey = '${template.templateId}@${template.revision}';
-      if (approvedList != null &&
-          approvedList.isNotEmpty &&
-          !approvedList.contains(template.templateId) &&
-          !approvedList.contains(templateRevisionKey)) {
-        addIssue(
-          'template_not_approved_for_quest',
-          '关卡 ${profile.questId.value} 已认可模板列表不包含 ${template.name} r${template.revision}。',
-          entityId: profile.questId.value,
-        );
-        continue;
-      }
-      if (bondOverview == null) {
-        continue;
-      }
-      final questContext = BondQuestContext(
-        questId: profile.questId.value,
-        apCost: profile.apCost,
-        baseBond: profile.baseBond,
-        maxCost: template.maxPartyCost,
-      );
-      CandidateGenerationResult generated;
-      try {
-        generated = const CandidateSegmentGenerator().generateCandidates(
-          template: template,
-          policy: bondState.policy,
-          catalog: bondCatalog,
-          overview: bondOverview,
-          quest: questContext,
-          ceRules: ceRules,
-          ceStockById: ceStockById,
-          runAtUtc: runAt,
-          maxRunsInWindow: math.max(1, maxRunsUpperBound),
-          maxCandidateServantsPool: math.max(1, bondOverview.servants.length),
-        );
-      } catch (error) {
-        addIssue(
-          'candidate_generation_failed',
-          '关卡 ${profile.questId.value} 编队候选计算失败：${error.runtimeType}',
-          entityId: profile.questId.value,
-        );
-        continue;
-      }
-      for (final diagnostic in generated.diagnostics) {
-        addIssue(
-          'formation_${diagnostic.code.replaceAll('.', '_')}',
-          diagnostic.summary,
-          entityId: profile.questId.value,
-        );
-      }
-      if (generated.candidates.isEmpty) {
-        addIssue(
-          'no_legal_team_for_quest',
-          '关卡 ${profile.questId.value} 没有满足锁定/Cost/礼装/羁绊硬约束的合法组合。',
-          entityId: profile.questId.value,
-        );
-        continue;
-      }
-      generatedSegmentCount += generated.candidates.length;
-      final trackMap = trackMapByEventId[profile.eventId] ?? const {};
-      for (var i = 0; i < generated.candidates.length; i++) {
-        final segment = generated.candidates[i];
-        final trackIncrements = <String, int>{};
-        for (final entry in trackMap.entries) {
-          final rate = profile.effectiveRatesByItem[entry.key]?.effectivePerRun;
-          if (rate == null || rate.numerator <= 0) {
-            continue;
-          }
-          if (rate.denominator != 1) {
-            addIssue(
-              'fractional_track_increment',
-              '关卡 ${profile.questId.value} 的轨道 ${entry.value} 每场期望 ${rate.numerator}/${rate.denominator} 不是整数，未擅自取整。',
-              entityId: '${profile.questId.value}:${entry.value}',
-            );
-            continue;
-          }
-          trackIncrements[entry.value] = rate.numerator;
+      final eligibleTemplates = <TeamTemplate>[];
+      for (final candidateTemplate in templates) {
+        if (!candidateTemplate.approved ||
+            !candidateTemplate.appliesToQuest(profile.questId.value)) {
+          continue;
         }
-        final choiceId =
-            'w:${window.id}|e:${profile.eventId.value}|q:${profile.questId.value}|p:${profile.phase}|v:${profile.enemyVersion}|t:${segment.templateId}@r${segment.templateRevision}|s:$i';
-        final candidate = CompilerQuestCandidate(
-          choiceId: choiceId,
-          windowId: window.id,
-          questProfile: profile,
-          segment: segment,
-          approved: true,
-          trackIncrements: trackIncrements,
+        final templateRevisionKey =
+            '${candidateTemplate.templateId}@${candidateTemplate.revision}';
+        if (approvedList != null &&
+            approvedList.isNotEmpty &&
+            !approvedList.contains(candidateTemplate.templateId) &&
+            !approvedList.contains(templateRevisionKey)) {
+          addIssue(
+            'template_not_approved_for_quest',
+            '关卡 ${profile.questId.value} 已认可模板列表不包含 ${candidateTemplate.name} r${candidateTemplate.revision}。',
+            entityId:
+                '${profile.questId.value}:${candidateTemplate.templateId}',
+          );
+          continue;
+        }
+        eligibleTemplates.add(candidateTemplate);
+      }
+      if (eligibleTemplates.isEmpty) {
+        if (templates.any((t) => t.approved)) {
+          addIssue(
+            'no_approved_template_for_quest',
+            '关卡 ${profile.questId.value} 没有适用于该关卡的已认可模板。',
+            entityId: profile.questId.value,
+          );
+        }
+        continue;
+      }
+      for (final currentTemplate in eligibleTemplates) {
+        final templateEntity =
+            '${profile.questId.value}:${currentTemplate.templateId}';
+        final questContext = BondQuestContext(
+          questId: profile.questId.value,
+          apCost: profile.apCost,
+          baseBond: profile.baseBond,
+          maxCost: currentTemplate.maxPartyCost,
         );
-        candidates.add(candidate);
-        candidateMeta.add((
-          candidate: candidate,
-          segment: segment,
-          profile: profile,
-          windowId: window.id,
-        ));
+        CandidateGenerationResult generated;
+        try {
+          generated = const CandidateSegmentGenerator().generateCandidates(
+            template: currentTemplate,
+            policy: bondState.policy,
+            catalog: bondCatalog,
+            overview: bondOverview,
+            quest: questContext,
+            ceRules: ceRules,
+            ceStockById: ceStockById,
+            runAtUtc: runAt,
+            maxRunsInWindow: math.max(1, maxRunsUpperBound),
+            maxCandidateServantsPool: math.max(1, bondOverview.servants.length),
+          );
+        } catch (error) {
+          addIssue(
+            'candidate_generation_failed',
+            '关卡 ${profile.questId.value} / ${currentTemplate.name} 编队候选计算失败：${error.runtimeType}',
+            entityId: templateEntity,
+          );
+          continue;
+        }
+        for (final diagnostic in generated.diagnostics) {
+          addIssue(
+            'formation_${diagnostic.code.replaceAll('.', '_')}',
+            diagnostic.summary,
+            entityId: templateEntity,
+          );
+        }
+        if (generated.candidates.isEmpty) {
+          addIssue(
+            'no_legal_team_for_quest',
+            '关卡 ${profile.questId.value} / ${currentTemplate.name} 没有满足锁定/Cost/礼装/羁绊硬约束的合法组合。',
+            entityId: templateEntity,
+          );
+          continue;
+        }
+        generatedSegmentCount += generated.candidates.length;
+        final trackMap = trackMapByEventId[profile.eventId] ?? const {};
+        for (var i = 0; i < generated.candidates.length; i++) {
+          final segment = generated.candidates[i];
+          final trackIncrements = <String, int>{};
+          for (final entry in trackMap.entries) {
+            final rate =
+                profile.effectiveRatesByItem[entry.key]?.effectivePerRun;
+            if (rate == null || rate.numerator <= 0) {
+              continue;
+            }
+            if (rate.denominator != 1) {
+              addIssue(
+                'fractional_track_increment',
+                '关卡 ${profile.questId.value} 的轨道 ${entry.value} 每场期望 ${rate.numerator}/${rate.denominator} 不是整数，未擅自取整。',
+                entityId: '${profile.questId.value}:${entry.value}',
+              );
+              continue;
+            }
+            trackIncrements[entry.value] = rate.numerator;
+          }
+          final choiceId =
+              'w:${window.id}|e:${profile.eventId.value}|q:${profile.questId.value}|p:${profile.phase}|v:${profile.enemyVersion}|t:${segment.templateId}@r${segment.templateRevision}|s:$i';
+          final candidate = CompilerQuestCandidate(
+            choiceId: choiceId,
+            windowId: window.id,
+            questProfile: profile,
+            segment: segment,
+            approved: true,
+            trackIncrements: trackIncrements,
+          );
+          candidates.add(candidate);
+          candidateMeta.add((
+            candidate: candidate,
+            segment: segment,
+            profile: profile,
+            windowId: window.id,
+          ));
+        }
+      }
+    }
+
+    for (final itemId in positiveTargetIds) {
+      final hasSource = candidateMeta.any(
+        (entry) =>
+            (entry
+                    .profile
+                    .effectiveRatesByItem[itemId]
+                    ?.effectivePerRun
+                    .numerator ??
+                0) >
+            0,
+      );
+      if (!hasSource) {
+        addIssue(
+          'target_source_missing',
+          '目标「${catalog.findItem(itemId)?.name ?? itemId.value}」在当前已选活动、已认可模板和合法编队中没有可用掉落来源。',
+          entityId: itemId.value,
+        );
       }
     }
 
@@ -520,7 +575,7 @@ abstract final class PlannerProblemAssembler {
       for (final window in orderedWindows)
         CompilerWindowSpec(
           windowId: window.id,
-          naturalAp: 0,
+          naturalAp: window.naturalAp,
           maxRuns: maxRunsUpperBound,
         ),
     ];
@@ -577,10 +632,15 @@ abstract final class PlannerProblemAssembler {
       for (final entry in candidateMeta)
         entry.profile.questId.value: entry.profile.questName,
     };
+    final templateNameByKey = <String, String>{
+      for (final item in templates)
+        '${item.templateId}@${item.revision}': item.name,
+    };
     final teamNames = <String, String>{
       for (final entry in candidateMeta)
         '${entry.segment.templateId}@${entry.segment.templateRevision}':
-            template.name,
+            templateNameByKey['${entry.segment.templateId}@${entry.segment.templateRevision}'] ??
+            entry.segment.templateId,
     };
     final personNames = <String, String>{
       for (final servant

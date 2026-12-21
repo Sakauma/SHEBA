@@ -16,6 +16,7 @@ import '../features/battle/battle_editor_view.dart';
 import '../features/bond/bond_overview_view.dart';
 import '../features/events/event_drops_view.dart';
 import '../features/material/material_development_view.dart';
+import '../features/planner/planner_models.dart';
 import '../features/planner/planner_panels.dart';
 import '../features/quartz/quartz_ledger_view.dart';
 import '../features/roster/roster_dex_view.dart';
@@ -28,10 +29,7 @@ const String kShebaAppTitle = '示巴 · SHEBA';
 
 /// Main responsive multi-tab desktop workspace shell (`04-UI-SPEC.md`).
 final class ShebaWorkspacePage extends StatefulWidget {
-  const ShebaWorkspacePage({
-    super.key,
-    required this.controller,
-  });
+  const ShebaWorkspacePage({super.key, required this.controller});
 
   final WorkspaceController controller;
 
@@ -45,8 +43,9 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
   final FocusScopeNode _railScope = FocusScopeNode(debugLabel: 'nav_rail');
   final FocusScopeNode _tabBarScope = FocusScopeNode(debugLabel: 'tab_bar');
   final FocusScopeNode _mainScope = FocusScopeNode(debugLabel: 'main_pane');
-  final FocusScopeNode _inspectorScope =
-      FocusScopeNode(debugLabel: 'inspector_pane');
+  final FocusScopeNode _inspectorScope = FocusScopeNode(
+    debugLabel: 'inspector_pane',
+  );
 
   final ScrollController _workspaceScroll = ScrollController();
   WorkspaceTabKey? _boundScrollTabKey;
@@ -126,7 +125,9 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
   }
 
   void _focusIntoScope(FocusScopeNode scope) {
-    final firstFocusable = scope.traversalDescendants.cast<FocusNode?>().firstWhere(
+    final firstFocusable = scope.traversalDescendants
+        .cast<FocusNode?>()
+        .firstWhere(
           (node) => node != null && node.canRequestFocus && !node.skipTraversal,
           orElse: () => null,
         );
@@ -385,7 +386,9 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
           CloseActiveTabIntent: CallbackAction<CloseActiveTabIntent>(
             onInvoke: (_) {
               if (_controller.activeTabIndex >= 0) {
-                unawaited(_controller.requestCloseTab(_controller.activeTabIndex));
+                unawaited(
+                  _controller.requestCloseTab(_controller.activeTabIndex),
+                );
               }
               return null;
             },
@@ -466,7 +469,9 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
                           ),
                           decoration: BoxDecoration(
                             color: colors.rail,
-                            border: Border(right: BorderSide(color: colors.edge)),
+                            border: Border(
+                              right: BorderSide(color: colors.edge),
+                            ),
                           ),
                           child: _NavigationRailContent(
                             controller: _controller,
@@ -501,7 +506,8 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
                           child: _buildBody(
                             context: context,
                             layoutMode: layoutMode,
-                            availableWidth: width -
+                            availableWidth:
+                                width -
                                 ShebaBreakpoints.railWidthFor(
                                   logicalWidth: width,
                                   mode: layoutMode,
@@ -687,16 +693,14 @@ final class _ShebaWorkspacePageState extends State<ShebaWorkspacePage> {
       onToggleCompactInspector: () => setState(
         () => _inspectorExpandedCompact = !_inspectorExpandedCompact,
       ),
-      onOpenEventScopeDialog: () => unawaited(_openEventScopeDialog(currentTab)),
+      onOpenEventScopeDialog: () =>
+          unawaited(_openEventScopeDialog(currentTab)),
     );
   }
 }
 
 final class _GuardedEditAction<T extends Intent> extends Action<T> {
-  _GuardedEditAction({
-    required this.canRun,
-    required this.onRun,
-  });
+  _GuardedEditAction({required this.canRun, required this.onRun});
 
   final bool Function() canRun;
   final VoidCallback onRun;
@@ -922,12 +926,15 @@ final class _NavigationRailContent extends StatelessWidget {
                       onChanged: activeDraft.events[i].hasStats
                           ? (checked) {
                               final updated = [
-                                for (var j = 0;
-                                    j < activeDraft.events.length;
-                                    j++)
+                                for (
+                                  var j = 0;
+                                  j < activeDraft.events.length;
+                                  j++
+                                )
                                   j == i
-                                      ? activeDraft.events[j]
-                                          .copyWith(selected: checked)
+                                      ? activeDraft.events[j].copyWith(
+                                          selected: checked,
+                                        )
                                       : activeDraft.events[j],
                               ];
                               unawaited(
@@ -1009,10 +1016,7 @@ final class _NavigationRailContent extends StatelessWidget {
                                   : activeAccount.region.displayName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.dim,
-                              ),
+                              style: TextStyle(fontSize: 12, color: colors.dim),
                             ),
                           ],
                         ),
@@ -1110,10 +1114,7 @@ final class _RailNavItem extends StatelessWidget {
 }
 
 final class _RailEventCheckbox extends StatelessWidget {
-  const _RailEventCheckbox({
-    required this.event,
-    required this.onChanged,
-  });
+  const _RailEventCheckbox({required this.event, required this.onChanged});
 
   final PlanEventToggle event;
   final ValueChanged<bool>? onChanged;
@@ -1222,7 +1223,8 @@ final class _WorkspaceTabStrip extends StatelessWidget {
                     _TabChip(
                       key: Key('workspace_tab_${tabs[i].key.instanceUuid}'),
                       tab: tabs[i],
-                      selected: i == activeIdx &&
+                      selected:
+                          i == activeIdx &&
                           controller.route == ShellRoute.workspace,
                       onSelect: () => controller.activateTab(i),
                       onClose: () => unawaited(controller.requestCloseTab(i)),
@@ -1317,8 +1319,9 @@ final class _TabChip extends StatelessWidget {
             label: semanticName,
             child: InkWell(
               onTap: onSelect,
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(8)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(8),
+              ),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 38, maxWidth: 210),
                 child: Padding(
@@ -1339,8 +1342,9 @@ final class _TabChip extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 13,
-                            fontWeight:
-                                selected ? FontWeight.w600 : FontWeight.w500,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
                             color: selected ? colors.ink : colors.dim,
                           ),
                         ),
@@ -1420,9 +1424,8 @@ final class _EmptyAccountLanding extends StatelessWidget {
                   const SizedBox(height: 12),
                   Text(
                     '当前没有本地账号档案。进入账号档案查看本地存储状态。',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: colors.dim,
-                        ),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: colors.dim),
                   ),
                   const SizedBox(height: 20),
                   FilledButton(
@@ -1552,9 +1555,8 @@ final class _AccountsArchiveView extends StatelessWidget {
                     if (accounts.isEmpty) ...[
                       Text(
                         '暂无本地账号档案。国服与日服账号将按独立身份隔离存储。',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: colors.dim,
-                            ),
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(color: colors.dim),
                       ),
                       const SizedBox(height: 20),
                       Wrap(
@@ -1593,8 +1595,9 @@ final class _AccountsArchiveView extends StatelessWidget {
                       for (final account in accounts) ...[
                         Builder(
                           builder: (context) {
-                            final profile =
-                                controller.profileFor(account.accountKey);
+                            final profile = controller.profileFor(
+                              account.accountKey,
+                            );
                             return ListTile(
                               key: Key(
                                 'account_tile_${account.accountKey.value}',
@@ -1605,7 +1608,8 @@ final class _AccountsArchiveView extends StatelessWidget {
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(8),
                                 side: BorderSide(
-                                  color: controller.activeAccountKey ==
+                                  color:
+                                      controller.activeAccountKey ==
                                           account.accountKey
                                       ? colors.accentText
                                       : colors.edge,
@@ -1632,7 +1636,8 @@ final class _AccountsArchiveView extends StatelessWidget {
                                         ),
                                       ],
                                     ),
-                              trailing: controller.activeAccountKey ==
+                              trailing:
+                                  controller.activeAccountKey ==
                                       account.accountKey
                                   ? Icon(Icons.check, color: colors.accentText)
                                   : null,
@@ -1756,16 +1761,11 @@ final class _PortabilityBackupRestoreCardState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '示巴一致备份与校验恢复',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
+          Text('示巴一致备份与校验恢复', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
           Text(
             '采用 SQLite VACUUM INTO 一致性快照与 SHA-256 清单，不包含原始抓包文件、登录凭据与图片缓存。',
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
+            style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: colors.dim),
           ),
           const SizedBox(height: 12),
@@ -1785,9 +1785,8 @@ final class _PortabilityBackupRestoreCardState
               const SizedBox(width: 8),
               FilledButton.icon(
                 key: const Key('portability_export_btn'),
-                onPressed: () => ctrl.exportPortableArchive(
-                  _exportDirController.text,
-                ),
+                onPressed: () =>
+                    ctrl.exportPortableArchive(_exportDirController.text),
                 icon: const Icon(Icons.archive_outlined, size: 16),
                 label: const Text('导出示巴备份'),
               ),
@@ -1810,9 +1809,8 @@ final class _PortabilityBackupRestoreCardState
               const SizedBox(width: 8),
               OutlinedButton.icon(
                 key: const Key('portability_inspect_btn'),
-                onPressed: () => ctrl.inspectPortableRestore(
-                  _restoreDirController.text,
-                ),
+                onPressed: () =>
+                    ctrl.inspectPortableRestore(_restoreDirController.text),
                 icon: const Icon(Icons.verified_user_outlined, size: 16),
                 label: const Text('校验并恢复示巴备份'),
               ),
@@ -1823,9 +1821,7 @@ final class _PortabilityBackupRestoreCardState
             Text(
               ctrl.portabilityNotice!,
               key: const Key('portability_status_banner'),
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
+              style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: colors.success),
             ),
           ],
@@ -1929,15 +1925,15 @@ final class _FgoCaptureBridgeDialogState
   }
 
   static String _stateLabel(CaptureSyncState state) => switch (state) {
-        CaptureSyncState.idle => '空闲',
-        CaptureSyncState.starting => '启动中',
-        CaptureSyncState.waitingForExport => '等待导出文件',
-        CaptureSyncState.parsing => '解析文件',
-        CaptureSyncState.validating => '待逐号确认',
-        CaptureSyncState.committed => '已写入快照',
-        CaptureSyncState.failed => '采集失败',
-        CaptureSyncState.canceled => '已取消',
-      };
+    CaptureSyncState.idle => '空闲',
+    CaptureSyncState.starting => '启动中',
+    CaptureSyncState.waitingForExport => '等待导出文件',
+    CaptureSyncState.parsing => '解析文件',
+    CaptureSyncState.validating => '待逐号确认',
+    CaptureSyncState.committed => '已写入快照',
+    CaptureSyncState.failed => '采集失败',
+    CaptureSyncState.canceled => '已取消',
+  };
 
   void _saveExePath() {
     widget.controller.saveCaptureExecutablePath(_exePathController.text);
@@ -1964,7 +1960,8 @@ final class _FgoCaptureBridgeDialogState
         final isRunning = ctrl.isCaptureRunning;
         final error = ctrl.captureError;
         final candidates = ctrl.captureCandidates;
-        final hasExePath = _exePathController.text.trim().isNotEmpty ||
+        final hasExePath =
+            _exePathController.text.trim().isNotEmpty ||
             (ctrl.captureExecutablePath?.isNotEmpty ?? false);
 
         return AlertDialog(
@@ -1990,13 +1987,13 @@ final class _FgoCaptureBridgeDialogState
                 child: Text(
                   _stateLabel(state),
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: state == CaptureSyncState.failed
-                            ? colors.danger
-                            : state == CaptureSyncState.committed
-                                ? colors.accentText
-                                : colors.ink,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    color: state == CaptureSyncState.failed
+                        ? colors.danger
+                        : state == CaptureSyncState.committed
+                        ? colors.accentText
+                        : colors.ink,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -2032,16 +2029,11 @@ final class _FgoCaptureBridgeDialogState
                     key: const Key('capture_only_server_field'),
                     initialValue: _onlyServerKey,
                     isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: '采集范围（可选）',
-                    ),
+                    decoration: const InputDecoration(labelText: '采集范围（可选）'),
                     items: const [
                       DropdownMenuItem<String?>(
                         value: null,
-                        child: Text(
-                          '全部已连模拟器',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        child: Text('全部已连模拟器', overflow: TextOverflow.ellipsis),
                       ),
                       DropdownMenuItem<String?>(
                         value: 'bilibili',
@@ -2059,10 +2051,7 @@ final class _FgoCaptureBridgeDialogState
                       ),
                       DropdownMenuItem<String?>(
                         value: 'jp',
-                        child: Text(
-                          '日服 (jp)',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        child: Text('日服 (jp)', overflow: TextOverflow.ellipsis),
                       ),
                     ],
                     onChanged: isRunning
@@ -2078,7 +2067,7 @@ final class _FgoCaptureBridgeDialogState
                     onChanged: isRunning
                         ? null
                         : (checked) =>
-                            ctrl.setCaptureEnvConfirmed(checked ?? false),
+                              ctrl.setCaptureEnvConfirmed(checked ?? false),
                     title: Text(
                       '已确认本地模拟器与外部采集工具环境就绪',
                       style: Theme.of(context).textTheme.bodySmall,
@@ -2091,7 +2080,8 @@ final class _FgoCaptureBridgeDialogState
                     children: [
                       FilledButton(
                         key: const Key('capture_start_button'),
-                        onPressed: (!isRunning &&
+                        onPressed:
+                            (!isRunning &&
                                 hasExePath &&
                                 ctrl.captureEnvConfirmed)
                             ? _startSync
@@ -2122,9 +2112,7 @@ final class _FgoCaptureBridgeDialogState
                         children: [
                           Text(
                             error.summary,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
+                            style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(
                                   color: colors.danger,
                                   fontWeight: FontWeight.w600,
@@ -2212,12 +2200,11 @@ final class _CaptureCandidateCardState extends State<_CaptureCandidateCard> {
     _region = draft?.inferredRegion ?? Region.cn;
     final allowed = AccountIdentityResolver.channelsForRegion(_region);
     _channel =
-        draft?.inferredChannel != null && allowed.contains(draft!.inferredChannel)
-            ? draft.inferredChannel!
-            : allowed.first;
-    _aliasController = TextEditingController(
-      text: draft?.masterName ?? '',
-    );
+        draft?.inferredChannel != null &&
+            allowed.contains(draft!.inferredChannel)
+        ? draft.inferredChannel!
+        : allowed.first;
+    _aliasController = TextEditingController(text: draft?.masterName ?? '');
   }
 
   @override
@@ -2264,18 +2251,17 @@ final class _CaptureCandidateCardState extends State<_CaptureCandidateCard> {
             children: [
               Text(
                 cand.locatedFile.fileName,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.w600),
               ),
               if (cand.committed)
                 Text(
                   '已写入快照',
                   key: Key('capture_candidate_committed_${widget.index}'),
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colors.accentText,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    color: colors.accentText,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
             ],
           ),
@@ -2283,9 +2269,8 @@ final class _CaptureCandidateCardState extends State<_CaptureCandidateCard> {
           if (cand.error != null || draft == null)
             Text(
               cand.error?.summary ?? '文件校验未通过',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.danger,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: colors.danger),
             )
           else ...[
             Text(
@@ -2299,10 +2284,7 @@ final class _CaptureCandidateCardState extends State<_CaptureCandidateCard> {
               ShebaSegmentedControl<Region>(
                 semanticsLabel: '候选区服 ${widget.index}',
                 selected: _region,
-                segments: const [
-                  (Region.cn, '国服'),
-                  (Region.jp, '日服'),
-                ],
+                segments: const [(Region.cn, '国服'), (Region.jp, '日服')],
                 onSelected: _onRegionChanged,
               ),
               const SizedBox(height: 8),
@@ -2483,9 +2465,9 @@ final class _ImportExportFileDialogState
                       Text(
                         error.summary,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: colors.danger,
-                              fontWeight: FontWeight.w600,
-                            ),
+                          color: colors.danger,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       if (error.nextAction != null) ...[
                         const SizedBox(height: 4),
@@ -2508,33 +2490,34 @@ final class _ImportExportFileDialogState
                             children: [
                               Text(
                                 '同刻冲突差异预览：',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
+                                style: Theme.of(context).textTheme.bodySmall
                                     ?.copyWith(fontWeight: FontWeight.w600),
                               ),
-                              for (final d in widget
-                                  .controller
-                                  .conflictPreviewDiff!
-                                  .changedCurrencyDeltas)
+                              for (final d
+                                  in widget
+                                      .controller
+                                      .conflictPreviewDiff!
+                                      .changedCurrencyDeltas)
                                 Text(
                                   '• ${d.label}：${d.formatNetDeltaLabel()}',
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
-                              for (final inv in widget
-                                  .controller
-                                  .conflictPreviewDiff!
-                                  .inventoryDeltas
-                                  .take(4))
+                              for (final inv
+                                  in widget
+                                      .controller
+                                      .conflictPreviewDiff!
+                                      .inventoryDeltas
+                                      .take(4))
                                 Text(
                                   '• 物品 ${inv.itemId.value}：${inv.formatNetDeltaLabel()}',
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
-                              for (final card in widget
-                                  .controller
-                                  .conflictPreviewDiff!
-                                  .cardDeltas
-                                  .take(4))
+                              for (final card
+                                  in widget
+                                      .controller
+                                      .conflictPreviewDiff!
+                                      .cardDeltas
+                                      .take(4))
                                 Text(
                                   '• 卡片 ${card.instanceId.value}（${card.svtId.value}）：'
                                   '${switch (card.changeKind) {
@@ -2544,20 +2527,22 @@ final class _ImportExportFileDialogState
                                   }}',
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
-                              for (final b in widget
-                                  .controller
-                                  .conflictPreviewDiff!
-                                  .bondDeltas
-                                  .take(4))
+                              for (final b
+                                  in widget
+                                      .controller
+                                      .conflictPreviewDiff!
+                                      .bondDeltas
+                                      .take(4))
                                 Text(
                                   '• 羁绊 ${b.svtId.value}：点数 ${b.pointsDelta.formatNetDeltaLabel()} · 等级 ${b.rankDelta.formatNetDeltaLabel()}',
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
-                              for (final g in widget
-                                  .controller
-                                  .conflictPreviewDiff!
-                                  .gachaDeltas
-                                  .take(4))
+                              for (final g
+                                  in widget
+                                      .controller
+                                      .conflictPreviewDiff!
+                                      .gachaDeltas
+                                      .take(4))
                                 Text(
                                   '• 卡池 ${g.gachaId.value}：${g.formatNetDeltaLabel()}',
                                   style: Theme.of(context).textTheme.bodySmall,
@@ -2591,9 +2576,8 @@ final class _ImportExportFileDialogState
                       Text(
                         '编码：${preview.draft.wireFormat == ImportWireFormat.plainJson ? '明文 JSON' : 'Base64 JSON'}'
                         ' · 完整度：${preview.draft.completeness == SnapshotCompleteness.complete ? '完整' : '部分'}',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colors.dim,
-                            ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colors.dim),
                       ),
                       const SizedBox(height: 6),
                       Text(
@@ -2621,9 +2605,7 @@ final class _ImportExportFileDialogState
                                   padding: const EdgeInsets.only(bottom: 4),
                                   child: Text(
                                     '• ${issue.summary}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
+                                    style: Theme.of(context).textTheme.bodySmall
                                         ?.copyWith(
                                           color: colors.danger,
                                           fontWeight: FontWeight.w600,
@@ -2645,9 +2627,7 @@ final class _ImportExportFileDialogState
                                 padding: const EdgeInsets.only(bottom: 4),
                                 child: Text(
                                   '• ${warning.summary}',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodySmall
+                                  style: Theme.of(context).textTheme.bodySmall
                                       ?.copyWith(color: colors.warning),
                                 ),
                               ),
@@ -2661,10 +2641,7 @@ final class _ImportExportFileDialogState
                 ShebaSegmentedControl<Region>(
                   semanticsLabel: '导入目标区服',
                   selected: _region,
-                  segments: const [
-                    (Region.cn, '国服'),
-                    (Region.jp, '日服'),
-                  ],
+                  segments: const [(Region.cn, '国服'), (Region.jp, '日服')],
                   onSelected: _onRegionChanged,
                 ),
                 const SizedBox(height: 10),
@@ -2784,10 +2761,7 @@ final class _RegisterAccountDialogState extends State<_RegisterAccountDialog> {
               ShebaSegmentedControl<Region>(
                 semanticsLabel: '账号区服',
                 selected: _region,
-                segments: const [
-                  (Region.cn, '国服'),
-                  (Region.jp, '日服'),
-                ],
+                segments: const [(Region.cn, '国服'), (Region.jp, '日服')],
                 onSelected: _onRegionChanged,
               ),
               const SizedBox(height: 12),
@@ -2799,7 +2773,9 @@ final class _RegisterAccountDialogState extends State<_RegisterAccountDialog> {
                   for (final channel in channels)
                     DropdownMenuItem<AccountChannel>(
                       value: channel,
-                      child: Text(AccountIdentityResolver.channelLabel(channel)),
+                      child: Text(
+                        AccountIdentityResolver.channelLabel(channel),
+                      ),
                     ),
                 ],
                 onChanged: (next) {
@@ -2835,9 +2811,8 @@ final class _RegisterAccountDialogState extends State<_RegisterAccountDialog> {
                 Text(
                   _error!.summary,
                   key: const Key('register_account_error'),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.danger,
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colors.danger),
                 ),
               ],
             ],
@@ -2899,9 +2874,8 @@ final class _AccountReportAndHistoryPanel extends StatelessWidget {
           if (active == null)
             Text(
               '当前账号尚未导入任何快照。',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.dim,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: colors.dim),
             )
           else ...[
             // 1. Confirmed Account Report Summary
@@ -2917,9 +2891,8 @@ final class _AccountReportAndHistoryPanel extends StatelessWidget {
                 children: [
                   Text(
                     '当前快照：${active.snapshotId}（${_formatUtc(active.serverAtUtc ?? active.importedAtUtc)}）',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.dim,
-                        ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.dim),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -2929,9 +2902,8 @@ final class _AccountReportAndHistoryPanel extends StatelessWidget {
                       Text(
                         '总圣晶石：${ShebaFormatters.formatPresence(active.totalStone, ShebaFormatters.formatInt)}',
                         key: const Key('report_total_stone'),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
                       ),
                       Text(
                         'QP：${ShebaFormatters.formatPresence(active.qp, ShebaFormatters.formatInt)}',
@@ -2960,9 +2932,8 @@ final class _AccountReportAndHistoryPanel extends StatelessWidget {
                     Text(
                       '待补充字段（${report.missingFields.length}）：${report.missingFields.take(4).map((m) => m.label).join('、')}',
                       key: const Key('account_report_missing_section'),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: colors.warning,
-                          ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: colors.warning),
                     ),
                   ],
                   if (report.unknownCatalogEntries.isNotEmpty) ...[
@@ -2970,9 +2941,8 @@ final class _AccountReportAndHistoryPanel extends StatelessWidget {
                     Text(
                       '待图鉴映射（${report.unknownCatalogEntries.length}）：${report.unknownCatalogEntries.take(4).map((u) => u.externalId.value).join('、')}',
                       key: const Key('account_report_unknown_section'),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: colors.dim,
-                          ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: colors.dim),
                     ),
                   ],
                   if (report.gachaRecords.isNotEmpty) ...[
@@ -3019,10 +2989,10 @@ final class _AccountReportAndHistoryPanel extends StatelessWidget {
                                   key: Key('confirm_exec_${ex.planId}'),
                                   onPressed: () =>
                                       controller.confirmPlanExecutions(
-                                    planId: ex.planId,
-                                    snapshotId: active.snapshotId,
-                                    eventIds: ex.pendingEventIds,
-                                  ),
+                                        planId: ex.planId,
+                                        snapshotId: active.snapshotId,
+                                        eventIds: ex.pendingEventIds,
+                                      ),
                                   child: const Text('标记已覆盖'),
                                 ),
                             ],
@@ -3074,17 +3044,18 @@ final class _AccountReportAndHistoryPanel extends StatelessWidget {
                         if (snap.snapshotId == active.snapshotId)
                           Text(
                             '当前活动',
-                            style:
-                                Theme.of(context).textTheme.labelSmall?.copyWith(
-                                      color: colors.accentText,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: colors.accentText,
+                                  fontWeight: FontWeight.w600,
+                                ),
                           )
                         else
                           OutlinedButton(
                             key: Key('revert_snapshot_${snap.snapshotId}'),
-                            onPressed: () =>
-                                controller.revertActiveSnapshot(snap.snapshotId),
+                            onPressed: () => controller.revertActiveSnapshot(
+                              snap.snapshotId,
+                            ),
                             child: const Text('回切此快照'),
                           ),
                       ],
@@ -3191,9 +3162,8 @@ final class _AccountReportAndHistoryPanel extends StatelessWidget {
                     if (diff.isEmpty)
                       Text(
                         '两份快照业务数据无变动。',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colors.dim,
-                            ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colors.dim),
                       )
                     else ...[
                       for (final d in diff.changedCurrencyDeltas)
@@ -3271,10 +3241,7 @@ final class _CatalogStatusPanel extends StatelessWidget {
               ShebaSegmentedControl<Region>(
                 semanticsLabel: '资料区服',
                 selected: controller.selectedCatalogRegion,
-                segments: const [
-                  (Region.cn, '国服'),
-                  (Region.jp, '日服'),
-                ],
+                segments: const [(Region.cn, '国服'), (Region.jp, '日服')],
                 onSelected: controller.selectCatalogRegion,
               ),
             ],
@@ -3292,9 +3259,8 @@ final class _CatalogStatusPanel extends StatelessWidget {
                 Text(
                   '当前版本：${meta.dataVersion}',
                   key: const Key('catalog_active_version_text'),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -3387,7 +3353,7 @@ final class _PlanDraftWorkspaceBody extends StatelessWidget {
     final closedNotice = controller.lastClosedNotice;
     final assemblyIssues =
         controller.plannerAssemblyForAccount(account.accountKey)?.issues ??
-            const [];
+        const [];
 
     final primaryColumn = FocusScope(
       node: mainScope,
@@ -3414,7 +3380,8 @@ final class _PlanDraftWorkspaceBody extends StatelessWidget {
           tab: tab,
           draft: draft,
           evaluation: evaluation,
-          twoColumns: layoutMode == WorkspaceLayoutMode.compact &&
+          twoColumns:
+              layoutMode == WorkspaceLayoutMode.compact &&
               availableWidth >= ShebaBreakpoints.compactSplitMin,
         ),
       ),
@@ -3466,8 +3433,10 @@ final class _PlanDraftWorkspaceBody extends StatelessWidget {
                   onPrimaryPressed: () => unawaited(
                     controller.updateActivePlanDraft(
                       (c) => c.copyWith(
-                        budgetUnits:
-                            math.min(c.maxBudgetUnits, c.budgetUnits + c.budgetStep),
+                        budgetUnits: math.min(
+                          c.maxBudgetUnits,
+                          c.budgetUnits + c.budgetStep,
+                        ),
                       ),
                     ),
                   ),
@@ -3507,7 +3476,8 @@ final class _PlanDraftWorkspaceBody extends StatelessWidget {
                 account: account,
                 tab: tab,
                 draft: draft,
-                showEventsButton: layoutMode != WorkspaceLayoutMode.wide &&
+                showEventsButton:
+                    layoutMode != WorkspaceLayoutMode.wide &&
                     draft.events.isNotEmpty,
                 onOpenEvents: onOpenEventScopeDialog,
                 onSave: tab.isDirty
@@ -3532,8 +3502,9 @@ final class _PlanDraftWorkspaceBody extends StatelessWidget {
                               Expanded(
                                 child: Text(
                                   '预算与目标参数',
-                                  style:
-                                      Theme.of(context).textTheme.titleMedium,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
                                 ),
                               ),
                               Icon(
@@ -3775,10 +3746,7 @@ final class _PrimaryPlanColumn extends StatelessWidget {
                 spacing: 12,
                 runSpacing: 8,
                 children: [
-                  Text(
-                    '投入与收益',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
+                  Text('投入与收益', style: Theme.of(context).textTheme.titleMedium),
                   ShebaSegmentedControl<ChartMetricKind>(
                     semanticsLabel: '曲线指标',
                     selected: draft.metric,
@@ -3812,9 +3780,7 @@ final class _PrimaryPlanColumn extends StatelessWidget {
                 ),
                 xAxisCaption: '预算上限（${draft.budgetUnitLabel}）',
                 deltaCaption: chartData.deltaText(curve, draft.budgetUnits),
-                emptyLabel: noSelectedEvents
-                    ? '未选择参与活动'
-                    : '等待游戏资料与已求解预算点',
+                emptyLabel: noSelectedEvents ? '未选择参与活动' : '等待游戏资料与已求解预算点',
                 onSelectBudget: (budget) => unawaited(
                   controller.updateActivePlanDraft(
                     (c) => c.copyWith(budgetUnits: budget),
@@ -3942,6 +3908,7 @@ final class _PrimaryPlanColumn extends StatelessWidget {
           const SizedBox(height: 16),
           PlannerStepDetailList(
             steps: payload.stepBreakdowns,
+            itemNames: payload.itemNames,
             isComputing: isComputing,
             adoptedSteps: adoptedSteps,
             onAdoptStep: controller.adoptStepOnActiveTab,
@@ -3981,46 +3948,47 @@ final class _PrimaryPlanColumn extends StatelessWidget {
     }
     return switch (metric) {
       ChartMetricKind.materialSatisfaction => _ChartSeries(
+        points: [
+          for (final p in curve)
+            ShebaChartDatum(budgetUnits: p.budgetUnits, yValue: p.materialRate),
+        ],
+        yMax: 1.0,
+        metric: metric,
+        formatY: (v) => '${(v * 100).round()}%',
+      ),
+      ChartMetricKind.effectiveBond => () {
+        final peak = curve.fold<int>(0, (m, p) => math.max(m, p.effectiveBond));
+        final yMax = math.max(4.0, (peak / 40000).ceil() * 4.0);
+        return _ChartSeries(
           points: [
             for (final p in curve)
-              ShebaChartDatum(budgetUnits: p.budgetUnits, yValue: p.materialRate),
+              ShebaChartDatum(
+                budgetUnits: p.budgetUnits,
+                yValue: p.effectiveBond / 10000.0,
+              ),
           ],
-          yMax: 1.0,
+          yMax: yMax,
           metric: metric,
-          formatY: (v) => '${(v * 100).round()}%',
-        ),
-      ChartMetricKind.effectiveBond => () {
-          final peak = curve.fold<int>(0, (m, p) => math.max(m, p.effectiveBond));
-          final yMax = math.max(4.0, (peak / 40000).ceil() * 4.0);
-          return _ChartSeries(
-            points: [
-              for (final p in curve)
-                ShebaChartDatum(
-                  budgetUnits: p.budgetUnits,
-                  yValue: p.effectiveBond / 10000.0,
-                ),
-            ],
-            yMax: yMax,
-            metric: metric,
-            formatY: (v) => '${ShebaFormatters.formatDecimal(v, maxFractionDigits: 1)}万',
-          );
-        }(),
+          formatY: (v) =>
+              '${ShebaFormatters.formatDecimal(v, maxFractionDigits: 1)}万',
+        );
+      }(),
       ChartMetricKind.bondQuartz => () {
-          final peak = curve.fold<int>(0, (m, p) => math.max(m, p.bondQuartz));
-          final yMax = math.max(4.0, (peak / 4).ceil() * 4.0);
-          return _ChartSeries(
-            points: [
-              for (final p in curve)
-                ShebaChartDatum(
-                  budgetUnits: p.budgetUnits,
-                  yValue: p.bondQuartz.toDouble(),
-                ),
-            ],
-            yMax: yMax,
-            metric: metric,
-            formatY: (v) => '${v.round()}石',
-          );
-        }(),
+        final peak = curve.fold<int>(0, (m, p) => math.max(m, p.bondQuartz));
+        final yMax = math.max(4.0, (peak / 4).ceil() * 4.0);
+        return _ChartSeries(
+          points: [
+            for (final p in curve)
+              ShebaChartDatum(
+                budgetUnits: p.budgetUnits,
+                yValue: p.bondQuartz.toDouble(),
+              ),
+          ],
+          yMax: yMax,
+          metric: metric,
+          formatY: (v) => '${v.round()}石',
+        );
+      }(),
     };
   }
 }
@@ -4043,10 +4011,12 @@ final class _ChartSeries {
       return '${metric.label}，暂无已求解数据';
     }
     final valueText = switch (metric) {
-      ChartMetricKind.materialSatisfaction =>
-        ShebaFormatters.formatPercent(selected.materialRate),
-      ChartMetricKind.effectiveBond =>
-        ShebaFormatters.formatInt(selected.effectiveBond),
+      ChartMetricKind.materialSatisfaction => ShebaFormatters.formatPercent(
+        selected.materialRate,
+      ),
+      ChartMetricKind.effectiveBond => ShebaFormatters.formatInt(
+        selected.effectiveBond,
+      ),
       ChartMetricKind.bondQuartz =>
         '${ShebaFormatters.formatInt(selected.bondQuartz)} 石',
     };
@@ -4074,38 +4044,35 @@ final class _ChartSeries {
     final stepBudget = next.budgetUnits - cur.budgetUnits;
     return switch (metric) {
       ChartMetricKind.materialSatisfaction => () {
-          final delta = (next.materialRate - cur.materialRate) * 100;
-          if (delta.abs() < 0.05) {
-            return '再加 $stepBudget：本项不变';
-          }
-          final sign = delta > 0 ? '+' : '';
-          return '再加 $stepBudget：$sign${ShebaFormatters.formatDecimal(delta)} 个百分点';
-        }(),
+        final delta = (next.materialRate - cur.materialRate) * 100;
+        if (delta.abs() < 0.05) {
+          return '再加 $stepBudget：本项不变';
+        }
+        final sign = delta > 0 ? '+' : '';
+        return '再加 $stepBudget：$sign${ShebaFormatters.formatDecimal(delta)} 个百分点';
+      }(),
       ChartMetricKind.effectiveBond => () {
-          final delta = next.effectiveBond - cur.effectiveBond;
-          if (delta == 0) {
-            return '再加 $stepBudget：本项不变';
-          }
-          final sign = delta > 0 ? '+' : '';
-          return '再加 $stepBudget：$sign${ShebaFormatters.formatInt(delta)} 羁绊';
-        }(),
+        final delta = next.effectiveBond - cur.effectiveBond;
+        if (delta == 0) {
+          return '再加 $stepBudget：本项不变';
+        }
+        final sign = delta > 0 ? '+' : '';
+        return '再加 $stepBudget：$sign${ShebaFormatters.formatInt(delta)} 羁绊';
+      }(),
       ChartMetricKind.bondQuartz => () {
-          final delta = next.bondQuartz - cur.bondQuartz;
-          if (delta == 0) {
-            return '再加 $stepBudget：本项不变';
-          }
-          final sign = delta > 0 ? '+' : '';
-          return '再加 $stepBudget：$sign${ShebaFormatters.formatInt(delta)} 石';
-        }(),
+        final delta = next.bondQuartz - cur.bondQuartz;
+        if (delta == 0) {
+          return '再加 $stepBudget：本项不变';
+        }
+        final sign = delta > 0 ? '+' : '';
+        return '再加 $stepBudget：$sign${ShebaFormatters.formatInt(delta)} 石';
+      }(),
     };
   }
 }
 
 final class _HeroMetricReadout extends StatelessWidget {
-  const _HeroMetricReadout({
-    required this.metric,
-    required this.selectedPoint,
-  });
+  const _HeroMetricReadout({required this.metric, required this.selectedPoint});
 
   final ChartMetricKind metric;
   final PlanCurvePoint? selectedPoint;
@@ -4120,10 +4087,8 @@ final class _HeroMetricReadout extends StatelessWidget {
         children: [
           Text(
             ShebaFormatters.missingLabel,
-            style: ShebaTypography.metricHero(colors).copyWith(
-              fontSize: 24,
-              color: colors.dim,
-            ),
+            style: ShebaTypography.metricHero(colors)
+                .copyWith(fontSize: 24, color: colors.dim),
           ),
           Text('等待已求解结果', style: Theme.of(context).textTheme.bodySmall),
         ],
@@ -4133,17 +4098,17 @@ final class _HeroMetricReadout extends StatelessWidget {
     final p = selectedPoint!;
     final (primary, secondary) = switch (metric) {
       ChartMetricKind.materialSatisfaction => (
-          ShebaFormatters.formatPercent(p.materialRate),
-          '有效羁绊 ${ShebaFormatters.formatInt(p.effectiveBond)}',
-        ),
+        ShebaFormatters.formatPercent(p.materialRate),
+        '有效羁绊 ${ShebaFormatters.formatInt(p.effectiveBond)}',
+      ),
       ChartMetricKind.effectiveBond => (
-          ShebaFormatters.formatInt(p.effectiveBond),
-          '素材满足率 ${ShebaFormatters.formatPercent(p.materialRate)}',
-        ),
+        ShebaFormatters.formatInt(p.effectiveBond),
+        '素材满足率 ${ShebaFormatters.formatPercent(p.materialRate)}',
+      ),
       ChartMetricKind.bondQuartz => (
-          '${ShebaFormatters.formatInt(p.bondQuartz)} 石',
-          '有效羁绊 ${ShebaFormatters.formatInt(p.effectiveBond)}',
-        ),
+        '${ShebaFormatters.formatInt(p.bondQuartz)} 石',
+        '有效羁绊 ${ShebaFormatters.formatInt(p.effectiveBond)}',
+      ),
     };
 
     return Wrap(
@@ -4188,6 +4153,8 @@ final class _InspectorColumn extends StatelessWidget {
       targets: evaluation?.targets.isNotEmpty == true
           ? evaluation!.targets
           : draft.targets,
+      solverPayload: evaluation?.solverPayload,
+      jobStatus: evaluation?.status ?? WorkspaceJobStatus.waitingData,
     );
 
     if (twoColumns) {
@@ -4203,11 +4170,7 @@ final class _InspectorColumn extends StatelessWidget {
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        budgetPanel,
-        const SizedBox(height: 16),
-        targetsPanel,
-      ],
+      children: [budgetPanel, const SizedBox(height: 16), targetsPanel],
     );
   }
 }
@@ -4226,7 +4189,8 @@ final class _BudgetSettingsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.shebaColors;
-    final naturalAp = evaluation?.naturalAp ?? const DataPresence<int>.missing();
+    final naturalAp =
+        evaluation?.naturalAp ?? const DataPresence<int>.missing();
     final actualSpent =
         evaluation?.actualSpent ?? const DataPresence<int>.missing();
     final remaining =
@@ -4248,10 +4212,7 @@ final class _BudgetSettingsPanel extends StatelessWidget {
             isExpanded: true,
             items: [
               for (final mode in PlannerPreferenceMode.values)
-                DropdownMenuItem(
-                  value: mode,
-                  child: Text(mode.label),
-                ),
+                DropdownMenuItem(value: mode, child: Text(mode.label)),
             ],
             onChanged: (next) {
               if (next != null) {
@@ -4268,10 +4229,7 @@ final class _BudgetSettingsPanel extends StatelessWidget {
             key: const Key('planner_stones_first_switch'),
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: Text(
-              '羁绊石优先',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            title: Text('羁绊石优先', style: Theme.of(context).textTheme.bodySmall),
             value: draft.stonesFirst,
             onChanged: (v) => unawaited(
               controller.updateActivePlanDraft(
@@ -4327,16 +4285,18 @@ final class _BudgetSettingsPanel extends StatelessWidget {
           Slider(
             key: const Key('budget_slider'),
             value: draft.budgetUnits.toDouble().clamp(
-                  0.0,
-                  math.max(1.0, draft.maxBudgetUnits.toDouble()),
-                ),
+              0.0,
+              math.max(1.0, draft.maxBudgetUnits.toDouble()),
+            ),
             min: 0,
             max: math.max(1.0, draft.maxBudgetUnits.toDouble()),
             divisions: divisions,
             onChanged: (v) {
               final snapped =
-                  ((v / draft.budgetStep).round() * draft.budgetStep)
-                      .clamp(0, draft.maxBudgetUnits);
+                  ((v / draft.budgetStep).round() * draft.budgetStep).clamp(
+                    0,
+                    draft.maxBudgetUnits,
+                  );
               unawaited(
                 controller.updateActivePlanDraft(
                   (c) => c.copyWith(budgetUnits: snapped),
@@ -4385,10 +4345,7 @@ final class _BudgetSettingsPanel extends StatelessWidget {
 }
 
 final class _TotalsRow extends StatelessWidget {
-  const _TotalsRow({
-    required this.label,
-    required this.value,
-  });
+  const _TotalsRow({required this.label, required this.value});
 
   final String label;
   final String value;
@@ -4407,19 +4364,22 @@ final class _TotalsRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          value,
-          style: ShebaTypography.numeric(colors, fontSize: 13),
-        ),
+        Text(value, style: ShebaTypography.numeric(colors, fontSize: 13)),
       ],
     );
   }
 }
 
 final class _TargetsPanel extends StatelessWidget {
-  const _TargetsPanel({required this.targets});
+  const _TargetsPanel({
+    required this.targets,
+    this.solverPayload,
+    this.jobStatus = WorkspaceJobStatus.waitingData,
+  });
 
   final List<PlanTargetLine> targets;
+  final PlannerSolverPayload? solverPayload;
+  final WorkspaceJobStatus jobStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -4432,13 +4392,15 @@ final class _TargetsPanel extends StatelessWidget {
           Text('素材目标', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 12),
           if (targets.isEmpty)
-            Text(
-              '尚未设置本轮素材目标',
-              style: Theme.of(context).textTheme.bodySmall,
-            )
+            Text('尚未设置本轮素材目标', style: Theme.of(context).textTheme.bodySmall)
           else
             for (var i = 0; i < targets.length; i++) ...[
-              _TargetProgressItem(target: targets[i], colors: colors),
+              _TargetProgressItem(
+                target: targets[i],
+                colors: colors,
+                solverPayload: solverPayload,
+                jobStatus: jobStatus,
+              ),
               if (i < targets.length - 1) const SizedBox(height: 14),
             ],
         ],
@@ -4451,10 +4413,14 @@ final class _TargetProgressItem extends StatelessWidget {
   const _TargetProgressItem({
     required this.target,
     required this.colors,
+    this.solverPayload,
+    this.jobStatus = WorkspaceJobStatus.waitingData,
   });
 
   final PlanTargetLine target;
   final ShebaColors colors;
+  final PlannerSolverPayload? solverPayload;
+  final WorkspaceJobStatus jobStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -4463,6 +4429,27 @@ final class _TargetProgressItem extends StatelessWidget {
       target.stock,
       ShebaFormatters.formatInt,
     );
+    final isUnmet =
+        target.requested > 0 && target.projectedGain + 1e-9 < target.requested;
+    final missing = (target.requested - target.projectedGain).clamp(
+      0.0,
+      double.infinity,
+    );
+    final payload = solverPayload;
+    final String unmetReason;
+    if (jobStatus == WorkspaceJobStatus.computing) {
+      unmetReason = '计算中，等待与当前草稿匹配的后台结果';
+    } else if (payload == null) {
+      unmetReason = '数据未齐或尚无有效求解结果';
+    } else if (!payload.hasPlan) {
+      unmetReason = payload.solverStatus == 'infeasible'
+          ? '已证明不可行：当前硬目标与预算/约束冲突'
+          : payload.solverStatus == 'unknown'
+          ? '搜索未完成：尚未证明可行或不可行'
+          : '数据未齐或等待求解';
+    } else {
+      unmetReason = '当前可执行方案未完全覆盖该目标';
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4495,6 +4482,14 @@ final class _TargetProgressItem extends StatelessWidget {
           '库存 $stockText · 预计掉落 ${ShebaFormatters.formatDecimal(target.projectedGain)}',
           style: TextStyle(fontSize: 12, color: colors.dim),
         ),
+        if (isUnmet) ...[
+          const SizedBox(height: 2),
+          Text(
+            '未满足 · 还缺 ${ShebaFormatters.formatDecimal(missing)} · $unmetReason',
+            key: Key('planner_target_unmet_${target.itemId}'),
+            style: TextStyle(fontSize: 12, color: colors.danger),
+          ),
+        ],
         const SizedBox(height: 6),
         ClipRRect(
           borderRadius: BorderRadius.circular(999),

@@ -62,16 +62,15 @@ final class CaptureBridgeCandidate {
   CaptureBridgeCandidate copyWith({
     bool? committed,
     String? committedSnapshotId,
-  }) =>
-      CaptureBridgeCandidate(
-        candidateId: candidateId,
-        taskId: taskId,
-        locatedFile: locatedFile,
-        validationReport: validationReport,
-        error: error,
-        committed: committed ?? this.committed,
-        committedSnapshotId: committedSnapshotId ?? this.committedSnapshotId,
-      );
+  }) => CaptureBridgeCandidate(
+    candidateId: candidateId,
+    taskId: taskId,
+    locatedFile: locatedFile,
+    validationReport: validationReport,
+    error: error,
+    committed: committed ?? this.committed,
+    committedSnapshotId: committedSnapshotId ?? this.committedSnapshotId,
+  );
 }
 
 /// Per-account isolated desktop workspace snapshot (tabs, active index,
@@ -125,13 +124,15 @@ final class WorkspaceController extends ChangeNotifier {
     this._databasePath,
     List<StorageMigration> storageMigrations = const <StorageMigration>[],
     this._startupError,
-  })  : _imageFetcher = imageFetcher ?? const OfflineImageFetchPort(),
-        _storageMigrations = List<StorageMigration>.unmodifiable(storageMigrations),
-        _battleVerifier = BattleTurnVerifier(
-          coordinator: BattleSessionCoordinator(
-            engine: battleEngine ?? const UnboundOfflineBattleEngine(),
-          ),
-        ) {
+  }) : _imageFetcher = imageFetcher ?? const OfflineImageFetchPort(),
+       _storageMigrations = List<StorageMigration>.unmodifiable(
+         storageMigrations,
+       ),
+       _battleVerifier = BattleTurnVerifier(
+         coordinator: BattleSessionCoordinator(
+           engine: battleEngine ?? const UnboundOfflineBattleEngine(),
+         ),
+       ) {
     if (_evaluator is OptimizerWorkspaceEvaluator) {
       _evaluator.setProblemProvider(
         (context, draft) => _plannerProblems[context.accountKey],
@@ -187,8 +188,9 @@ final class WorkspaceController extends ChangeNotifier {
   final Set<AccountKey> _eventScopeStatesLoaded = {};
   ShebaError? _eventScopeError;
   DateTime? _eventEvaluationTimeUtc;
-  EventDropResolution _activeEventDropResolution =
-      EventDropResolution.empty(region: Region.cn);
+  EventDropResolution _activeEventDropResolution = EventDropResolution.empty(
+    region: Region.cn,
+  );
 
   ShellRoute _route = ShellRoute.workspace;
   ThemePreference _themePreference = ThemePreference.system;
@@ -218,7 +220,7 @@ final class WorkspaceController extends ChangeNotifier {
   String? _captureExecutablePath;
   bool _captureEnvConfirmed = false;
   FgoCaptureSyncCoordinator<ImportValidationReport, ImportValidationReport>?
-      _captureCoordinator;
+  _captureCoordinator;
   CaptureSyncState _captureSyncState = CaptureSyncState.idle;
   String? _activeCaptureTaskId;
   int? _lastCaptureExitCode;
@@ -237,6 +239,7 @@ final class WorkspaceController extends ChangeNotifier {
   BondAccountInput? _activeBondAccountInput;
   BondDreamfireRecommendation? _activeBondAdvisory;
   final Map<AccountKey, BondTemplateState> _bondTemplateStates = {};
+  final Map<AccountKey, String> _activeBondTemplateIdByAccount = {};
   final Set<AccountKey> _bondTemplateStatesLoaded = {};
   CandidateGenerationResult? _activeBondCandidateResult;
   Map<DecimalId, CeRuleSpec> _activeBondCeRules = const {};
@@ -283,6 +286,7 @@ final class WorkspaceController extends ChangeNotifier {
   WorkspaceTabKey? _comparisonTabKey;
   PlannerComparisonSnapshot? _comparisonSnapshot;
   bool _isLoadingComparison = false;
+  int _comparisonRequestSeq = 0;
 
   final ExecutionProgressLedger _executionLedger = ExecutionProgressLedger();
   final Map<AccountKey, ReplanCompilationResult> _lastReplanByAccount = {};
@@ -297,12 +301,14 @@ final class WorkspaceController extends ChangeNotifier {
   bool get isLoadingComparison => _isLoadingComparison;
 
   ReplanCompilationResult? get lastReplanCompilation =>
-      _activeAccountKey == null ? null : _lastReplanByAccount[_activeAccountKey];
+      _activeAccountKey == null
+      ? null
+      : _lastReplanByAccount[_activeAccountKey];
 
   TemplateInvalidationNotice? get lastTemplateInvalidation =>
       _activeAccountKey == null
-          ? null
-          : _lastInvalidationByAccount[_activeAccountKey];
+      ? null
+      : _lastInvalidationByAccount[_activeAccountKey];
 
   int get activePlanCompletedRuns {
     final key = _activeAccountKey;
@@ -417,7 +423,9 @@ final class WorkspaceController extends ChangeNotifier {
           break;
         }
       }
-      if (targetEventId == null || targetStepId == null || targetDelta == null) {
+      if (targetEventId == null ||
+          targetStepId == null ||
+          targetDelta == null) {
         return false;
       }
       final revId = 'revert_${targetEventId}_${++_execEventSerial}';
@@ -446,8 +454,10 @@ final class WorkspaceController extends ChangeNotifier {
         recordedAtUtc: nowUtc,
       );
     } else {
-      final events =
-          _executionLedger.listForPlan(accountKey: key, planId: planId);
+      final events = _executionLedger.listForPlan(
+        accountKey: key,
+        planId: planId,
+      );
       final revertedIds = <String>{
         for (final e in events)
           if (e.revertedEventId != null) e.revertedEventId!,
@@ -722,7 +732,7 @@ final class WorkspaceController extends ChangeNotifier {
     final selected = _activeAccountKey == null
         ? const <DecimalId>{}
         : (_eventScopeStates[_activeAccountKey] ?? EventScopeState())
-            .selectedEventIds;
+              .selectedEventIds;
     final events = <PlanEventToggle>[
       for (final view in _activeEventDropResolution.eventViews)
         PlanEventToggle(
@@ -744,7 +754,8 @@ final class WorkspaceController extends ChangeNotifier {
         continue;
       }
       final itemId = line.itemId;
-      final name = activeRosterCatalog?.findItem(itemId)?.name ??
+      final name =
+          activeRosterCatalog?.findItem(itemId)?.name ??
           _activeRosterDataset.itemsById[itemId]?.displayName ??
           '素材 #${itemId.value}';
       targets.add(
@@ -783,6 +794,8 @@ final class WorkspaceController extends ChangeNotifier {
       final next = draft.copyWith(events: events, targets: targets);
       if (next != draft) {
         bucket.tabs[i] = tab.copyWith(planDraft: next);
+        _adoptedPlanTabs.remove(tab.key);
+        _adoptedStepsByTab.remove(tab.key);
       }
     }
   }
@@ -824,15 +837,48 @@ final class WorkspaceController extends ChangeNotifier {
     }
   }
 
-  /// Adopts the currently solved plan on the active tab. Strictly blocked while
-  /// computing or when `plan == null` (`infeasible` / `unknown`).
-  bool adoptActivePlan() {
-    final tab = activeTab;
-    if (tab == null || tab.jobStatus == WorkspaceJobStatus.computing) {
+  /// True only when a solved result belongs to the tab's current account,
+  /// draft identity, snapshot and input signature, and the solver response
+  /// itself carries matching background-job metadata.
+  bool _isEvaluationCurrentForTab(WorkspaceTab tab) {
+    if (tab.jobStatus != WorkspaceJobStatus.currentBest &&
+        tab.jobStatus != WorkspaceJobStatus.provenOptimal) {
       return false;
     }
-    final payload = tab.evaluation?.solverPayload;
+    final evaluation = tab.evaluation;
+    final draft = tab.planDraft;
+    if (evaluation == null ||
+        evaluation.discarded ||
+        draft == null ||
+        evaluation.stamp.accountKey != tab.key.accountKey ||
+        evaluation.stamp.planId != tab.key.instanceUuid ||
+        evaluation.stamp.snapshotId != draft.baseSnapshotId ||
+        evaluation.stamp.inputHash != draft.computeInputSignature() ||
+        (tab.activeRequestId != 0 &&
+            evaluation.stamp.requestId != tab.activeRequestId)) {
+      return false;
+    }
+    final payload = evaluation.solverPayload;
     if (payload == null || !payload.canAdopt) {
+      return false;
+    }
+    if (payload.solverAccountKey != null &&
+        payload.solverAccountKey != tab.key.accountKey.value) {
+      return false;
+    }
+    if (payload.solverSnapshotId != null &&
+        payload.solverSnapshotId != draft.baseSnapshotId) {
+      return false;
+    }
+    return payload.solverInputHash != null &&
+        payload.solverInputHash!.isNotEmpty;
+  }
+
+  /// Adopts the currently solved plan on the active tab. Strictly blocked while
+  /// computing, stale, or when `plan == null` (`infeasible` / `unknown`).
+  bool adoptActivePlan() {
+    final tab = activeTab;
+    if (tab == null || !_isEvaluationCurrentForTab(tab)) {
       return false;
     }
     _adoptedPlanTabs.add(tab.key);
@@ -847,8 +893,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (tab == null || tab.jobStatus == WorkspaceJobStatus.computing) {
       return false;
     }
-    final payload = tab.evaluation?.solverPayload;
-    if (payload == null || !payload.canAdopt) {
+    if (!_isEvaluationCurrentForTab(tab)) {
       return false;
     }
     final set = _adoptedStepsByTab.putIfAbsent(tab.key, () => <int>{});
@@ -858,6 +903,7 @@ final class WorkspaceController extends ChangeNotifier {
   }
 
   void toggleComparisonPanel() {
+    _comparisonRequestSeq++;
     _comparisonVisible = !_comparisonVisible;
     if (!_comparisonVisible) {
       _comparisonMode = null;
@@ -877,6 +923,9 @@ final class WorkspaceController extends ChangeNotifier {
     }
     final accountAtStart = _activeAccountKey;
     final seqAtStart = _requestSeq;
+    final comparisonToken = ++_comparisonRequestSeq;
+    final tabKeyAtStart = tab.key;
+    final draftSignature = draft.computeInputSignature();
     _comparisonVisible = true;
     _comparisonMode = mode;
     _comparisonTabKey = null;
@@ -890,15 +939,36 @@ final class WorkspaceController extends ChangeNotifier {
       planId: tab.key.instanceUuid,
       inputHash: draft.computeInputSignature(),
     );
-    final snap = await evaluator.evaluateModeForComparison(
-      context: stamp,
-      draft: draft.deepCopy(),
-      comparisonMode: mode,
-    );
-    if (_disposed || _activeAccountKey != accountAtStart) {
+    PlannerComparisonSnapshot? snap;
+    try {
+      snap = await evaluator.evaluateModeForComparison(
+        context: stamp,
+        draft: draft.deepCopy(),
+        comparisonMode: mode,
+      );
+    } on ShebaError catch (error) {
+      if (error.kind != ShebaFailureKind.userCanceled &&
+          error.causeCode != 'solver_js.canceled') {
+        rethrow;
+      }
+    }
+    final currentTab = activeTab;
+    if (_disposed ||
+        _comparisonRequestSeq != comparisonToken ||
+        _activeAccountKey != accountAtStart ||
+        !_comparisonVisible) {
       return;
     }
     _isLoadingComparison = false;
+    if (_requestSeq != seqAtStart ||
+        currentTab == null ||
+        currentTab.key != tabKeyAtStart ||
+        currentTab.planDraft == null ||
+        currentTab.planDraft!.computeInputSignature() != draftSignature) {
+      _comparisonSnapshot = null;
+      notifyListeners();
+      return;
+    }
     _comparisonSnapshot = snap;
     notifyListeners();
   }
@@ -913,7 +983,10 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     final otherTab = bucket.tabs[idx];
-    final payload = otherTab.evaluation?.solverPayload;
+    _comparisonRequestSeq++;
+    final payload = _isEvaluationCurrentForTab(otherTab)
+        ? otherTab.evaluation?.solverPayload
+        : null;
     _comparisonVisible = true;
     _comparisonMode = null;
     _comparisonTabKey = tabKey;
@@ -944,7 +1017,31 @@ final class WorkspaceController extends ChangeNotifier {
     if (key == null) {
       return BondTemplateState();
     }
-    return _bondTemplateStates[key] ?? BondTemplateState();
+    return _bondStateWithActiveTemplateFirst(key);
+  }
+
+  BondTemplateState _bondStateWithActiveTemplateFirst(AccountKey key) {
+    final raw = _bondTemplateStates[key] ?? BondTemplateState();
+    final selectedId = _activeBondTemplateIdByAccount[key];
+    if (selectedId == null || raw.templates.isEmpty) {
+      return raw;
+    }
+    final active = raw.templates.where((t) => t.templateId == selectedId);
+    if (active.isEmpty) {
+      _activeBondTemplateIdByAccount[key] = raw.templates.first.templateId;
+      return raw;
+    }
+    final chosen = active.first;
+    if (identical(chosen, raw.templates.first)) {
+      return raw;
+    }
+    return raw.copyWith(
+      templates: <TeamTemplate>[
+        chosen,
+        for (final template in raw.templates)
+          if (template.templateId != chosen.templateId) template,
+      ],
+    );
   }
 
   CandidateGenerationResult? get activeBondCandidateResult =>
@@ -1020,8 +1117,8 @@ final class WorkspaceController extends ChangeNotifier {
       _summonSimAccountKey == _activeAccountKey ? _lastSummonMonteCarlo : null;
   int summonTargetCopiesFor(String bannerId) =>
       _summonSimAccountKey == _activeAccountKey
-          ? (_summonTargetCopiesByBanner[bannerId] ?? 1)
-          : 1;
+      ? (_summonTargetCopiesByBanner[bannerId] ?? 1)
+      : 1;
   MaterialDevelopmentState get activeMaterialState {
     final key = _activeAccountKey;
     if (key == null) {
@@ -1144,8 +1241,7 @@ final class WorkspaceController extends ChangeNotifier {
 
   ClosedTabRecord? get lastClosedNotice => _activeBucket?.lastClosedNotice;
 
-  bool get canUndoClose =>
-      (_activeBucket?.closedUndoStack.isNotEmpty ?? false);
+  bool get canUndoClose => (_activeBucket?.closedUndoStack.isNotEmpty ?? false);
 
   bool get canUndoEdit {
     final bucket = _activeBucket;
@@ -1332,7 +1428,9 @@ final class WorkspaceController extends ChangeNotifier {
       store.rollback(_selectedCatalogRegion);
       _catalogError = null;
       _reloadCatalogMetadataOffline();
-      _reloadActiveAccountReport(invalidateCatalogRegion: _selectedCatalogRegion);
+      _reloadActiveAccountReport(
+        invalidateCatalogRegion: _selectedCatalogRegion,
+      );
       notifyListeners();
       return true;
     } catch (error) {
@@ -1381,6 +1479,46 @@ final class WorkspaceController extends ChangeNotifier {
     if (persistedTabs.isNotEmpty && bucket.tabs.isEmpty) {
       bucket.tabs.addAll(persistedTabs);
       bucket.activeTabIndex = 0;
+      _reserveDraftSerials(persistedTabs);
+    }
+  }
+
+  void _reserveDraftSerials(Iterable<WorkspaceTab> tabs) {
+    final suffix = RegExp(r'(\d+)$');
+    for (final tab in tabs) {
+      for (final value in <String?>[
+        tab.key.instanceUuid,
+        tab.key.revisionOrDraftId,
+      ]) {
+        if (value == null) {
+          continue;
+        }
+        final match = suffix.firstMatch(value);
+        final parsed = match == null ? null : int.tryParse(match.group(1)!);
+        if (parsed != null && parsed > _draftSerial) {
+          _draftSerial = parsed;
+        }
+      }
+    }
+  }
+
+  int _allocateDraftSerial(AccountKey accountKey) {
+    final bucket = _buckets[accountKey];
+    while (true) {
+      final next = ++_draftSerial;
+      final used =
+          bucket?.tabs.any((tab) {
+            final key = tab.key;
+            return key.instanceUuid == 'plan-$next' ||
+                key.instanceUuid == 'copy-$next' ||
+                key.instanceUuid.startsWith('plan-svt-') &&
+                    key.instanceUuid.endsWith('-$next') ||
+                key.revisionOrDraftId == 'draft-$next';
+          }) ??
+          false;
+      if (!used) {
+        return next;
+      }
     }
   }
 
@@ -1423,6 +1561,7 @@ final class WorkspaceController extends ChangeNotifier {
     // Bump request sequence so any in-flight evaluation for the prior account
     // is invalidated on arrival.
     _requestSeq++;
+    _comparisonRequestSeq++;
     _activeAccountKey = accountKey;
     _comparisonVisible = false;
     _comparisonMode = null;
@@ -1555,7 +1694,9 @@ final class WorkspaceController extends ChangeNotifier {
           confirmedRegion: confirmedRegion,
           confirmedChannel: confirmedChannel,
           dataVersion:
-              catalog?.dataVersion ?? _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+              catalog?.dataVersion ??
+              _activeCatalogMetadata?.dataVersion ??
+              'unlinked',
           catalogClassifiersByRegion: _catalogClassifiersForPreviews(),
         ),
       );
@@ -1593,7 +1734,9 @@ final class WorkspaceController extends ChangeNotifier {
           confirmedRegion: confirmedRegion,
           confirmedChannel: confirmedChannel,
           dataVersion:
-              catalog?.dataVersion ?? _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+              catalog?.dataVersion ??
+              _activeCatalogMetadata?.dataVersion ??
+              'unlinked',
           catalogClassifiersByRegion: _catalogClassifiersForPreviews(),
           sourceFileName: sourceFileName,
         ),
@@ -1793,45 +1936,48 @@ final class WorkspaceController extends ChangeNotifier {
     _captureTaskSerial++;
     final taskId =
         'sync_${DateTime.now().toUtc().microsecondsSinceEpoch}_$_captureTaskSerial';
-    final tasksRoot = _captureTasksRootDir ??
+    final tasksRoot =
+        _captureTasksRootDir ??
         p.join(Directory.systemTemp.path, 'sheba_sync_tasks');
     final isolatedDir = p.join(tasksRoot, taskId);
 
-    final coordinator = FgoCaptureSyncCoordinator<
-        ImportValidationReport, ImportValidationReport>(
-      runner: _captureRunner!,
-      locator: _captureLocator!,
-      parseFile: (file) {
-        final classifiers = _catalogClassifiersForPreviews();
-        return CaptureImportPipeline.parseFile(
-          file.filePath,
-          context: ImportParseContext(
-            dataVersion:
-                _activeCatalogMetadata?.dataVersion ?? 'unlinked',
-            sourceKind: SnapshotSourceKind.fgocaptureBridge,
-            sourceVersion: 'p1.04',
-            catalogClassifiersByRegion: classifiers,
-            sourceFileName: file.fileName,
-          ),
+    final coordinator =
+        FgoCaptureSyncCoordinator<
+          ImportValidationReport,
+          ImportValidationReport
+        >(
+          runner: _captureRunner!,
+          locator: _captureLocator!,
+          parseFile: (file) {
+            final classifiers = _catalogClassifiersForPreviews();
+            return CaptureImportPipeline.parseFile(
+              file.filePath,
+              context: ImportParseContext(
+                dataVersion: _activeCatalogMetadata?.dataVersion ?? 'unlinked',
+                sourceKind: SnapshotSourceKind.fgocaptureBridge,
+                sourceVersion: 'p1.04',
+                catalogClassifiersByRegion: classifiers,
+                sourceFileName: file.fileName,
+              ),
+            );
+          },
+          validateParsed: (_, report) {
+            if (!report.isValid) {
+              throw ShebaError(
+                kind: ShebaFailureKind.invalidInput,
+                summary: report.errors.first.summary,
+                causeCode: report.errors.first.code,
+              );
+            }
+            return report;
+          },
+          onStateChanged: (nextState) {
+            if (!_disposed) {
+              _captureSyncState = nextState;
+              notifyListeners();
+            }
+          },
         );
-      },
-      validateParsed: (_, report) {
-        if (!report.isValid) {
-          throw ShebaError(
-            kind: ShebaFailureKind.invalidInput,
-            summary: report.errors.first.summary,
-            causeCode: report.errors.first.code,
-          );
-        }
-        return report;
-      },
-      onStateChanged: (nextState) {
-        if (!_disposed) {
-          _captureSyncState = nextState;
-          notifyListeners();
-        }
-      },
-    );
 
     _captureCoordinator = coordinator;
     _activeCaptureTaskId = taskId;
@@ -2307,7 +2453,7 @@ final class WorkspaceController extends ChangeNotifier {
       overview: overview,
     );
 
-    final state = _bondTemplateStates[acct.accountKey] ?? BondTemplateState();
+    final state = _bondStateWithActiveTemplateFirst(acct.accountKey);
     final ceRules = buildBondCeRuleMap(
       catalog,
       eventDropCeIds: state.eventDropCeIds,
@@ -2615,19 +2761,20 @@ final class WorkspaceController extends ChangeNotifier {
     final candidates = <ProjectedBondRewardEvent>[];
     final overview = _activeBondOverview;
     if (overview != null && request.targetQuartzShortfall > 0) {
-      final eligible = overview.confirmedUnlockedRewards
-          .where(
-            (ev) =>
-                ev.isConfirmedUnlocked &&
-                ev.freeStone > 0 &&
-                !request.excludedRewardIds.contains(ev.rewardId),
-          )
-          .toList()
-        ..sort((a, b) {
-          final remCmp = a.remainingPoints.compareTo(b.remainingPoints);
-          if (remCmp != 0) return remCmp;
-          return b.freeStone.compareTo(a.freeStone);
-        });
+      final eligible =
+          overview.confirmedUnlockedRewards
+              .where(
+                (ev) =>
+                    ev.isConfirmedUnlocked &&
+                    ev.freeStone > 0 &&
+                    !request.excludedRewardIds.contains(ev.rewardId),
+              )
+              .toList()
+            ..sort((a, b) {
+              final remCmp = a.remainingPoints.compareTo(b.remainingPoints);
+              if (remCmp != 0) return remCmp;
+              return b.freeStone.compareTo(a.freeStone);
+            });
       int accumulated = 0;
       for (final ev in eligible) {
         candidates.add(
@@ -2656,8 +2803,9 @@ final class WorkspaceController extends ChangeNotifier {
     }
 
     _pendingBondTargetRequest = request;
-    _pendingReverseBondCandidates =
-        List<ProjectedBondRewardEvent>.unmodifiable(candidates);
+    _pendingReverseBondCandidates = List<ProjectedBondRewardEvent>.unmodifiable(
+      candidates,
+    );
     _quartzError = null;
     notifyListeners();
     return request;
@@ -2690,10 +2838,7 @@ final class WorkspaceController extends ChangeNotifier {
           if (!current.adoptedBondEvents.any((x) => x.rewardId == ev.rewardId))
             ev,
       ];
-      _persistQuartzPlanState(
-        key,
-        current.copyWith(adoptedBondEvents: merged),
-      );
+      _persistQuartzPlanState(key, current.copyWith(adoptedBondEvents: merged));
       _pendingBondTargetRequest = null;
       _pendingReverseBondCandidates = const [];
       _quartzError = null;
@@ -2728,10 +2873,7 @@ final class WorkspaceController extends ChangeNotifier {
             !current.adoptedBondEvents.any((x) => x.rewardId == ev.rewardId))
           ev,
     ];
-    _persistQuartzPlanState(
-      key,
-      current.copyWith(adoptedBondEvents: merged),
-    );
+    _persistQuartzPlanState(key, current.copyWith(adoptedBondEvents: merged));
     _recomputeQuartzLedger();
     notifyListeners();
   }
@@ -2780,7 +2922,9 @@ final class WorkspaceController extends ChangeNotifier {
       scenarioId: 'sim_${timeline.ledger.scenarioId}',
       timeline: timeline,
       poolRulesByBannerId: rules,
-      targetCopiesByBannerId: Map<String, int>.from(_summonTargetCopiesByBanner),
+      targetCopiesByBannerId: Map<String, int>.from(
+        _summonTargetCopiesByBanner,
+      ),
     );
   }
 
@@ -2875,7 +3019,7 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     _ensureBondTemplateStateLoaded(key);
-    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final current = _bondStateWithActiveTemplateFirst(key);
     final slots = List<TeamSlotSpec>.from(current.template.slots);
     if (slotIndex >= slots.length) {
       return;
@@ -2897,7 +3041,7 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     _ensureBondTemplateStateLoaded(key);
-    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final current = _bondStateWithActiveTemplateFirst(key);
     final nextTemplate = current.template.copyWith(
       revision: current.template.revision + 1,
       maxPartyCost: maxPartyCost,
@@ -2916,13 +3060,96 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     _ensureBondTemplateStateLoaded(key);
-    final current = _bondTemplateStates[key] ?? BondTemplateState();
+    final current = _bondStateWithActiveTemplateFirst(key);
     final nextTemplate = current.template.copyWith(
       revision: current.template.revision + 1,
       approved: approved,
     );
     _persistBondTemplateState(key, current.copyWith(template: nextTemplate));
     _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Focuses an existing account template for editing and candidate preview.
+  /// The planner still evaluates every approved template, not only this one.
+  void setActiveBondTemplate(String templateId) {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return;
+    }
+    _ensureBondTemplateStateLoaded(key);
+    final state = _bondTemplateStates[key] ?? BondTemplateState();
+    if (!state.templates.any((t) => t.templateId == templateId)) {
+      return;
+    }
+    _activeBondTemplateIdByAccount[key] = templateId;
+    _recomputeBondOverview();
+    notifyListeners();
+  }
+
+  /// Duplicates the currently focused template into a new, explicitly
+  /// unapproved revision-1 draft. The user must still approve it before it can
+  /// enter planning candidates.
+  String? duplicateActiveBondTemplate({String? name}) {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return null;
+    }
+    _ensureBondTemplateStateLoaded(key);
+    final current = _bondStateWithActiveTemplateFirst(key);
+    final used = <String>{for (final t in current.templates) t.templateId};
+    var n = 1;
+    while (used.contains('tpl_$n')) {
+      n++;
+    }
+    final newId = 'tpl_$n';
+    final base = current.template;
+    final clone = TeamTemplate(
+      templateId: newId,
+      revision: 1,
+      name: name ?? '模板 $n',
+      questIds: Set<String>.from(base.questIds),
+      slots: List<TeamSlotSpec>.from(base.slots),
+      mysticCodeId: base.mysticCodeId,
+      maxPartyCost: base.maxPartyCost,
+      approved: false,
+    );
+    final next = current.copyWith(
+      templates: <TeamTemplate>[...current.templates, clone],
+    );
+    _persistBondTemplateState(key, next);
+    _activeBondTemplateIdByAccount[key] = newId;
+    _recomputeBondOverview();
+    notifyListeners();
+    return newId;
+  }
+
+  /// Persists an explicit per-quest template whitelist. An empty whitelist
+  /// means "all approved templates that apply to the quest"; a non-empty list
+  /// limits candidates to those template IDs/revisions.
+  void setQuestApprovedTemplates(DecimalId questId, Set<String> templateIds) {
+    final key = _activeAccountKey;
+    if (key == null) {
+      return;
+    }
+    _ensureEventScopeStateLoaded(key);
+    final current = _eventScopeStates[key] ?? EventScopeState();
+    final nextMap = <DecimalId, List<String>>{
+      for (final entry in current.approvedTemplatesByQuestId.entries)
+        entry.key: List<String>.from(entry.value),
+    };
+    final sorted = templateIds.where((id) => id.trim().isNotEmpty).toList()
+      ..sort();
+    if (sorted.isEmpty) {
+      nextMap.remove(questId);
+    } else {
+      nextMap[questId] = sorted;
+    }
+    _persistEventScopeState(
+      key,
+      current.copyWith(approvedTemplatesByQuestId: nextMap),
+    );
+    _recomputeEventDrops();
     notifyListeners();
   }
 
@@ -3014,10 +3241,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (!nextSet.add(ceId)) {
       nextSet.remove(ceId);
     }
-    _persistBondTemplateState(
-      key,
-      current.copyWith(eventDropCeIds: nextSet),
-    );
+    _persistBondTemplateState(key, current.copyWith(eventDropCeIds: nextSet));
     _recomputeBondOverview();
     notifyListeners();
   }
@@ -3049,6 +3273,7 @@ final class WorkspaceController extends ChangeNotifier {
       key,
       BondTemplateState(revision: current.revision),
     );
+    _activeBondTemplateIdByAccount.remove(key);
     _recomputeBondOverview();
     notifyListeners();
   }
@@ -3329,7 +3554,10 @@ final class WorkspaceController extends ChangeNotifier {
       updatedIds.remove(eventId);
     }
     _eventScopeError = null;
-    _persistEventScopeState(key, current.copyWith(selectedEventIds: updatedIds));
+    _persistEventScopeState(
+      key,
+      current.copyWith(selectedEventIds: updatedIds),
+    );
     _recomputeEventDrops();
     notifyListeners();
     return true;
@@ -3352,9 +3580,7 @@ final class WorkspaceController extends ChangeNotifier {
         e.key: List<ItemDropBonus>.of(e.value),
     };
     final list = nextMap.putIfAbsent(eventId, () => []);
-    list.removeWhere(
-      (b) => b.itemId == bonus.itemId && b.mode == bonus.mode,
-    );
+    list.removeWhere((b) => b.itemId == bonus.itemId && b.mode == bonus.mode);
     if (bonus.amount > 0) {
       list.add(bonus);
     }
@@ -3548,7 +3774,8 @@ final class WorkspaceController extends ChangeNotifier {
         1,
         config.startingLotteryBoxIndexById[lottery.lotteryId] ?? 1,
       );
-      final rawRem = config.startingLotteryRemainingDrawsById[lottery.lotteryId];
+      final rawRem =
+          config.startingLotteryRemainingDrawsById[lottery.lotteryId];
       final remDraws = rawRem == null
           ? lottery.drawsPerBox
           : rawRem.clamp(0, lottery.drawsPerBox);
@@ -3576,13 +3803,14 @@ final class WorkspaceController extends ChangeNotifier {
           (v) => v != null && v.event.eventId == eventId,
           orElse: () => null,
         );
-    final eligibleProfiles = matchingView?.eligibleProfiles ?? const <QuestProfile>[];
+    final eligibleProfiles =
+        matchingView?.eligibleProfiles ?? const <QuestProfile>[];
     QuestProfile? selectedQuest;
     if (eligibleProfiles.isNotEmpty) {
       selectedQuest = eligibleProfiles.cast<QuestProfile?>().firstWhere(
-            (q) => q != null && q.questId == config.previewQuestId,
-            orElse: () => eligibleProfiles.first,
-          );
+        (q) => q != null && q.questId == config.previewQuestId,
+        orElse: () => eligibleProfiles.first,
+      );
     }
 
     final steps = <CashflowStepPlan>[
@@ -3668,8 +3896,9 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _ensureEventScopeStateLoaded(key);
     final current = _eventScopeStates[key] ?? EventScopeState();
-    final nextMap =
-        Map<DecimalId, EventRewardScopeConfig>.of(current.rewardConfigsByEventId);
+    final nextMap = Map<DecimalId, EventRewardScopeConfig>.of(
+      current.rewardConfigsByEventId,
+    );
     nextMap[eventId] = config;
     _eventScopeError = null;
     _persistEventScopeState(
@@ -3720,9 +3949,9 @@ final class WorkspaceController extends ChangeNotifier {
       return false;
     }
     final currentConfig = activeEventScopeState.rewardConfigFor(eventId);
-    final nextBoxes =
-        Map<DecimalId, int>.of(currentConfig.startingLotteryBoxIndexById)
-          ..[lotteryId] = boxIndex;
+    final nextBoxes = Map<DecimalId, int>.of(
+      currentConfig.startingLotteryBoxIndexById,
+    )..[lotteryId] = boxIndex;
     final nextRem = Map<DecimalId, int>.of(
       currentConfig.startingLotteryRemainingDrawsById,
     );
@@ -3840,8 +4069,10 @@ final class WorkspaceController extends ChangeNotifier {
     final rawSkills = instance?.skillLevels ?? const [1, 1, 1];
     final curSkills = [
       for (var i = 0; i < 3; i++)
-        (i < rawSkills.length && rawSkills[i] > 0 ? rawSkills[i] : 1)
-            .clamp(1, 10),
+        (i < rawSkills.length && rawSkills[i] > 0 ? rawSkills[i] : 1).clamp(
+          1,
+          10,
+        ),
     ];
     final rawAppends = instance?.appendLevels ?? const <int>[];
     final curAppends = [
@@ -3849,7 +4080,8 @@ final class WorkspaceController extends ChangeNotifier {
         (i < rawAppends.length ? rawAppends[i] : 0).clamp(0, 10),
     ];
     final curGrail = (instance?.grailExceedCount ?? 0).clamp(0, 20);
-    final isSecondaryCopy = instance != null &&
+    final isSecondaryCopy =
+        instance != null &&
         entry.allInstances.length > 1 &&
         entry.allInstances.first.instanceId != instance.instanceId;
 
@@ -3863,9 +4095,7 @@ final class WorkspaceController extends ChangeNotifier {
     // Default upward target: raise ascension to 4 (or keep 4) and advance
     // skills by +1 (or keep 10) so the user lands on a valid, editable target.
     final goalAsc = math.max<int>(curAsc, 4);
-    final goalSkills = [
-      for (final lv in curSkills) lv < 10 ? lv + 1 : 10,
-    ];
+    final goalSkills = [for (final lv in curSkills) lv < 10 ? lv + 1 : 10];
     final targetId = instance == null
         ? 'svt_${entry.svtId.value}'
         : 'svt_${entry.svtId.value}_inst_${instance.instanceId.value}';
@@ -3879,10 +4109,7 @@ final class WorkspaceController extends ChangeNotifier {
         svtId: entry.svtId,
         instanceId: instance?.instanceId,
         current: curState,
-        target: curState.copyWith(
-          ascension: goalAsc,
-          activeSkills: goalSkills,
-        ),
+        target: curState.copyWith(ascension: goalAsc, activeSkills: goalSkills),
         label: label,
       ),
     );
@@ -4148,7 +4375,8 @@ final class WorkspaceController extends ChangeNotifier {
         continue;
       }
       final rosterItem = _activeRosterDataset.itemsById[demandEntry.key];
-      final itemName = rosterItem?.displayName ??
+      final itemName =
+          rosterItem?.displayName ??
           catalog?.findItem(demandEntry.key)?.name ??
           '道具 #${demandEntry.key.value}';
       targets.add(
@@ -4163,14 +4391,14 @@ final class WorkspaceController extends ChangeNotifier {
       );
     }
 
-    _draftSerial++;
+    final serial = _allocateDraftSerial(account.accountKey);
     final instanceTag = instance == null ? '' : ' · Lv.${instance.level}';
     final tab = WorkspaceTab(
       key: WorkspaceTabKey(
         accountKey: account.accountKey,
         objectType: WorkspaceObjectType.planDraft,
-        instanceUuid: 'plan-svt-${entry.svtId.value}-$_draftSerial',
-        revisionOrDraftId: 'draft-$_draftSerial',
+        instanceUuid: 'plan-svt-${entry.svtId.value}-$serial',
+        revisionOrDraftId: 'draft-$serial',
       ),
       title: '养成 · ${entry.displayName}$instanceTag',
       planDraft: PlanDraftConfig(
@@ -4221,16 +4449,16 @@ final class WorkspaceController extends ChangeNotifier {
     if (account == null) {
       return null;
     }
-    _draftSerial++;
-    final draftId = 'draft-$_draftSerial';
+    final serial = _allocateDraftSerial(account.accountKey);
+    final draftId = 'draft-$serial';
     final tab = WorkspaceTab(
       key: WorkspaceTabKey(
         accountKey: account.accountKey,
         objectType: WorkspaceObjectType.planDraft,
-        instanceUuid: 'plan-$_draftSerial',
+        instanceUuid: 'plan-$serial',
         revisionOrDraftId: draftId,
       ),
-      title: title ?? '未命名计划 $_draftSerial',
+      title: title ?? '未命名计划 $serial',
       planDraft: PlanDraftConfig(
         baseSnapshotId: account.activeSnapshotId,
         events: _planEventsFromScope(),
@@ -4252,11 +4480,11 @@ final class WorkspaceController extends ChangeNotifier {
     if (current == null) {
       return createBlankPlanDraft();
     }
-    _draftSerial++;
+    final serial = _allocateDraftSerial(current.key.accountKey);
     final copy = current.duplicateAsDraft(
-      newInstanceUuid: 'copy-$_draftSerial',
-      newDraftId: 'draft-$_draftSerial',
-      newTitle: '${current.title} 副本 $_draftSerial',
+      newInstanceUuid: 'copy-$serial',
+      newDraftId: 'draft-$serial',
+      newTitle: '${current.title} 副本 $serial',
     );
     openOrFocusTab(copy);
     return copy;
@@ -4360,6 +4588,8 @@ final class WorkspaceController extends ChangeNotifier {
       clearSaveError: true,
       pendingCloseAfterSave: false,
     );
+    _adoptedPlanTabs.remove(current.key);
+    _adoptedStepsByTab.remove(current.key);
     notifyListeners();
     await _evaluateTab(current.key);
   }
@@ -4387,6 +4617,8 @@ final class WorkspaceController extends ChangeNotifier {
       isDirty: true,
       clearSaveError: true,
     );
+    _adoptedPlanTabs.remove(current.key);
+    _adoptedStepsByTab.remove(current.key);
     notifyListeners();
     await _evaluateTab(current.key);
   }
@@ -4414,6 +4646,8 @@ final class WorkspaceController extends ChangeNotifier {
       isDirty: true,
       clearSaveError: true,
     );
+    _adoptedPlanTabs.remove(current.key);
+    _adoptedStepsByTab.remove(current.key);
     notifyListeners();
     await _evaluateTab(current.key);
   }
@@ -4445,6 +4679,15 @@ final class WorkspaceController extends ChangeNotifier {
       planId: tabKey.instanceUuid,
       inputHash: draft.computeInputSignature(),
     );
+    final previousEvaluation = tab.evaluation;
+    if (previousEvaluation == null ||
+        previousEvaluation.stamp.accountKey != stamp.accountKey ||
+        previousEvaluation.stamp.planId != stamp.planId ||
+        previousEvaluation.stamp.snapshotId != stamp.snapshotId ||
+        previousEvaluation.stamp.inputHash != stamp.inputHash) {
+      _adoptedPlanTabs.remove(tabKey);
+      _adoptedStepsByTab.remove(tabKey);
+    }
 
     bucket.tabs[idx] = tab.copyWith(
       jobStatus: WorkspaceJobStatus.computing,
@@ -4454,7 +4697,10 @@ final class WorkspaceController extends ChangeNotifier {
 
     final PlanEvaluationResult result;
     try {
-      result = await _evaluator.evaluate(context: stamp, draft: draft.deepCopy());
+      result = await _evaluator.evaluate(
+        context: stamp,
+        draft: draft.deepCopy(),
+      );
     } catch (error) {
       if (_disposed) {
         return;
@@ -4496,6 +4742,9 @@ final class WorkspaceController extends ChangeNotifier {
     required RequestContext expectedStamp,
     required PlanEvaluationResult result,
   }) {
+    if (_disposed || result.discarded) {
+      return;
+    }
     if (_activeAccountKey != tabKey.accountKey) {
       return;
     }
@@ -4512,6 +4761,12 @@ final class WorkspaceController extends ChangeNotifier {
     }
     final current = bucket.tabs[idx];
     if (current.activeRequestId != expectedStamp.requestId) {
+      return;
+    }
+    final currentDraft = current.planDraft;
+    if (currentDraft == null ||
+        currentDraft.baseSnapshotId != expectedStamp.snapshotId ||
+        currentDraft.computeInputSignature() != expectedStamp.inputHash) {
       return;
     }
     bucket.tabs[idx] = current.copyWith(
@@ -4598,11 +4853,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (latestIdx < 0) {
       return false;
     }
-    _performRemoveTab(
-      bucket,
-      latestIdx,
-      closedTab: bucket.tabs[latestIdx],
-    );
+    _performRemoveTab(bucket, latestIdx, closedTab: bucket.tabs[latestIdx]);
     return true;
   }
 
@@ -4785,8 +5036,9 @@ final class WorkspaceController extends ChangeNotifier {
     final targetCase = state.caseById(caseId);
     if (targetCase == null) return;
 
-    final existingIdx =
-        state.drafts.indexWhere((BattleTimelineTabDraft d) => d.caseId == caseId);
+    final existingIdx = state.drafts.indexWhere(
+      (BattleTimelineTabDraft d) => d.caseId == caseId,
+    );
     if (existingIdx >= 0) {
       state.activeDraftIndex = existingIdx;
     } else {
@@ -4912,8 +5164,9 @@ final class WorkspaceController extends ChangeNotifier {
     final draft = state?.activeDraft;
     if (state == null || draft == null) return;
     final turn = draft.timeline.waves[waveIndex].turns[turnIndex];
-    final action = turn.orderedActions
-        .firstWhere((TimelineAction a) => a.actionId == actionId);
+    final action = turn.orderedActions.firstWhere(
+      (TimelineAction a) => a.actionId == actionId,
+    );
     final nextBack = ((action.orderChangeBackIndex ?? 0) + 1) % 3;
     draft.editor.updateAction(
       waveIndex: waveIndex,
@@ -5049,8 +5302,10 @@ final class WorkspaceController extends ChangeNotifier {
   void _ensureSharedTeamsStateLoaded(AccountKey key) {
     if (_sharedTeamsStatesLoaded.contains(key)) return;
     _sharedTeamsStatesLoaded.add(key);
-    final state =
-        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    final state = _sharedTeamsStates.putIfAbsent(
+      key,
+      SharedTeamsAccountState.new,
+    );
     final store = _accountStore;
     if (store == null || _startupError != null) return;
     final revisions = store.listPlanRevisions(
@@ -5093,8 +5348,10 @@ final class WorkspaceController extends ChangeNotifier {
     final key = _activeAccountKey;
     if (key == null) return false;
     _ensureSharedTeamsStateLoaded(key);
-    final state =
-        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    final state = _sharedTeamsStates.putIfAbsent(
+      key,
+      SharedTeamsAccountState.new,
+    );
     try {
       final trimmed = rawInput.trim();
       if (RegExp(r'^[A-Za-z0-9_-]{4,16}$').hasMatch(trimmed) &&
@@ -5135,8 +5392,10 @@ final class WorkspaceController extends ChangeNotifier {
     final key = _activeAccountKey;
     if (key == null) return;
     _ensureSharedTeamsStateLoaded(key);
-    final state =
-        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    final state = _sharedTeamsStates.putIfAbsent(
+      key,
+      SharedTeamsAccountState.new,
+    );
     state.searchQuery = query;
     notifyListeners();
   }
@@ -5145,8 +5404,10 @@ final class WorkspaceController extends ChangeNotifier {
     final key = _activeAccountKey;
     if (key == null) return;
     _ensureSharedTeamsStateLoaded(key);
-    final state =
-        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    final state = _sharedTeamsStates.putIfAbsent(
+      key,
+      SharedTeamsAccountState.new,
+    );
     state.filterOrderChangeOnly = value;
     notifyListeners();
   }
@@ -5155,8 +5416,10 @@ final class WorkspaceController extends ChangeNotifier {
     final key = _activeAccountKey;
     if (key == null) return;
     _ensureSharedTeamsStateLoaded(key);
-    final state =
-        _sharedTeamsStates.putIfAbsent(key, SharedTeamsAccountState.new);
+    final state = _sharedTeamsStates.putIfAbsent(
+      key,
+      SharedTeamsAccountState.new,
+    );
     state.filterRequireActions = value;
     notifyListeners();
   }
@@ -5270,8 +5533,10 @@ final class WorkspaceController extends ChangeNotifier {
   void _ensureScriptEditorStateLoaded(AccountKey key) {
     if (_scriptEditorStatesLoaded.contains(key)) return;
     _scriptEditorStatesLoaded.add(key);
-    final state =
-        _scriptEditorStates.putIfAbsent(key, ScriptEditorAccountState.new);
+    final state = _scriptEditorStates.putIfAbsent(
+      key,
+      ScriptEditorAccountState.new,
+    );
     final store = _accountStore;
     if (store == null || _startupError != null) return;
     final revisions = store.listPlanRevisions(
@@ -5317,8 +5582,10 @@ final class WorkspaceController extends ChangeNotifier {
     final key = _activeAccountKey;
     if (key == null) return false;
     _ensureScriptEditorStateLoaded(key);
-    final state =
-        _scriptEditorStates.putIfAbsent(key, ScriptEditorAccountState.new);
+    final state = _scriptEditorStates.putIfAbsent(
+      key,
+      ScriptEditorAccountState.new,
+    );
     try {
       final doc = BbScriptDocument.parseString(rawJson);
       state.document = doc;
@@ -5436,8 +5703,10 @@ final class WorkspaceController extends ChangeNotifier {
     final acct = activeAccount;
     if (key == null || acct == null) return;
     _ensureScriptEditorStateLoaded(key);
-    final state =
-        _scriptEditorStates.putIfAbsent(key, ScriptEditorAccountState.new);
+    final state = _scriptEditorStates.putIfAbsent(
+      key,
+      ScriptEditorAccountState.new,
+    );
     state.compatibilityLedger.recordUserExternalConfirmation(
       region: acct.region,
       bbVersion: ScriptEditorAccountState.defaultBbVersion,

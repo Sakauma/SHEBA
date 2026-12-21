@@ -147,11 +147,11 @@ final class PlanEventToggle {
   }
 
   Map<String, Object?> toJson() => {
-        'eventId': eventId,
-        'name': name,
-        'selected': selected,
-        'hasStats': hasStats,
-      };
+    'eventId': eventId,
+    'name': name,
+    'selected': selected,
+    'hasStats': hasStats,
+  };
 
   factory PlanEventToggle.fromJson(Map<String, Object?> json) {
     return PlanEventToggle(
@@ -212,14 +212,14 @@ final class PlanTargetLine {
   }
 
   Map<String, Object?> toJson() => {
-        'itemId': itemId,
-        'name': name,
-        'stockPresent': stock.isPresent || stock.isInherited,
-        'stockValue': stock.valueOrNull,
-        'requested': requested,
-        'projectedGain': projectedGain,
-        'colorSlot': colorSlot,
-      };
+    'itemId': itemId,
+    'name': name,
+    'stockPresent': stock.isPresent || stock.isInherited,
+    'stockValue': stock.valueOrNull,
+    'requested': requested,
+    'projectedGain': projectedGain,
+    'colorSlot': colorSlot,
+  };
 
   factory PlanTargetLine.fromJson(Map<String, Object?> json) {
     final stockPresent = (json['stockPresent'] as bool?) ?? false;
@@ -303,6 +303,7 @@ final class PlanEvaluationResult {
     this.remainingBudget = const DataPresence<int>.missing(),
     this.conflict,
     this.solverPayload,
+    this.discarded = false,
   });
 
   final RequestContext stamp;
@@ -315,6 +316,7 @@ final class PlanEvaluationResult {
   final DataPresence<int> remainingBudget;
   final ShebaError? conflict;
   final PlannerSolverPayload? solverPayload;
+  final bool discarded;
 
   int get totalRuns => rows.fold<int>(0, (sum, row) => sum + row.runs);
   int get totalAp => rows.fold<int>(0, (sum, row) => sum + row.apCost);
@@ -335,8 +337,8 @@ final class PlanDraftConfig {
     List<PlanEventToggle> events = const [],
     List<PlanTargetLine> targets = const [],
     this.baseSnapshotId,
-  })  : events = List<PlanEventToggle>.unmodifiable(events),
-        targets = List<PlanTargetLine>.unmodifiable(targets);
+  }) : events = List<PlanEventToggle>.unmodifiable(events),
+       targets = List<PlanTargetLine>.unmodifiable(targets);
 
   final PlannerPreferenceMode mode;
   final ChartMetricKind metric;
@@ -358,7 +360,7 @@ final class PlanDraftConfig {
         .map((e) => '${e.eventId}:${e.selected ? 1 : 0}:${e.hasStats ? 1 : 0}')
         .join(',');
     final tgtPart = targets.map((t) => '${t.itemId}:${t.requested}').join(',');
-    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|$evPart|$tgtPart';
+    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|${baseSnapshotId ?? ''}|$evPart|$tgtPart';
   }
 
   PlanDraftConfig deepCopy() {
@@ -406,18 +408,18 @@ final class PlanDraftConfig {
   }
 
   Map<String, Object?> toJson() => {
-        'mode': mode.code,
-        'metric': metric.code,
-        'stonesFirst': stonesFirst,
-        'switchLoss': switchLoss,
-        'budgetUnits': budgetUnits,
-        'maxBudgetUnits': maxBudgetUnits,
-        'budgetStep': budgetStep,
-        'budgetUnitLabel': budgetUnitLabel,
-        'events': [for (final e in events) e.toJson()],
-        'targets': [for (final t in targets) t.toJson()],
-        'baseSnapshotId': baseSnapshotId,
-      };
+    'mode': mode.code,
+    'metric': metric.code,
+    'stonesFirst': stonesFirst,
+    'switchLoss': switchLoss,
+    'budgetUnits': budgetUnits,
+    'maxBudgetUnits': maxBudgetUnits,
+    'budgetStep': budgetStep,
+    'budgetUnitLabel': budgetUnitLabel,
+    'events': [for (final e in events) e.toJson()],
+    'targets': [for (final t in targets) t.toJson()],
+    'baseSnapshotId': baseSnapshotId,
+  };
 
   factory PlanDraftConfig.fromJson(Map<String, Object?> json) {
     final rawEvents = (json['events'] as List<Object?>?) ?? const [];
@@ -488,18 +490,18 @@ final class PlanDraftConfig {
 
   @override
   int get hashCode => Object.hash(
-        mode,
-        metric,
-        stonesFirst,
-        switchLoss,
-        budgetUnits,
-        maxBudgetUnits,
-        budgetStep,
-        budgetUnitLabel,
-        baseSnapshotId,
-        Object.hashAll(events),
-        Object.hashAll(targets),
-      );
+    mode,
+    metric,
+    stonesFirst,
+    switchLoss,
+    budgetUnits,
+    maxBudgetUnits,
+    budgetStep,
+    budgetUnitLabel,
+    baseSnapshotId,
+    Object.hashAll(events),
+    Object.hashAll(targets),
+  );
 }
 
 /// Open object tab in the desktop workspace.

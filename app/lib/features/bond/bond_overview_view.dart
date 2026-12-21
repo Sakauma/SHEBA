@@ -63,23 +63,25 @@ final class _BondOverviewViewState extends State<BondOverviewView> {
 
   List<ResolvedServantBond> _filteredServants(BondAccountOverview overview) {
     final String query = _searchController.text.trim().toLowerCase();
-    return overview.servants.where((ResolvedServantBond s) {
-      final bool matchesFilter = switch (_filter) {
-        _BondListFilter.all => true,
-        _BondListFilter.eligible => s.isEligibleForFormalPlanning,
-        _BondListFilter.capped => s.isCapped,
-        _BondListFilter.excluded =>
-          !s.isEligibleForFormalPlanning && !s.isCapped,
-      };
-      if (!matchesFilter) {
-        return false;
-      }
-      if (query.isEmpty) {
-        return true;
-      }
-      return s.name.toLowerCase().contains(query) ||
-          s.svtId.value.contains(query);
-    }).toList(growable: false);
+    return overview.servants
+        .where((ResolvedServantBond s) {
+          final bool matchesFilter = switch (_filter) {
+            _BondListFilter.all => true,
+            _BondListFilter.eligible => s.isEligibleForFormalPlanning,
+            _BondListFilter.capped => s.isCapped,
+            _BondListFilter.excluded =>
+              !s.isEligibleForFormalPlanning && !s.isCapped,
+          };
+          if (!matchesFilter) {
+            return false;
+          }
+          if (query.isEmpty) {
+            return true;
+          }
+          return s.name.toLowerCase().contains(query) ||
+              s.svtId.value.contains(query);
+        })
+        .toList(growable: false);
   }
 
   @override
@@ -110,14 +112,14 @@ final class _BondOverviewViewState extends State<BondOverviewView> {
                   const SizedBox(height: 8),
                   Text(
                     '请先在账号档案中登记并导入本地快照，以核验已解锁羁绊上限与可领奖励门槛。',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.dim,
-                        ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.dim),
                   ),
                   const SizedBox(height: 16),
                   FilledButton(
                     key: const Key('bond_go_accounts_button'),
-                    onPressed: () => controller.selectRoute(ShellRoute.accounts),
+                    onPressed: () =>
+                        controller.selectRoute(ShellRoute.accounts),
                     child: const Text('前往账号档案'),
                   ),
                 ],
@@ -148,13 +150,13 @@ final class _BondOverviewViewState extends State<BondOverviewView> {
                   const SizedBox(height: 8),
                   Text(
                     '当前账号尚未导入包含共享羁绊与资料版本的快照。',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.dim,
-                        ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.dim),
                   ),
                   const SizedBox(height: 16),
                   FilledButton(
-                    onPressed: () => controller.selectRoute(ShellRoute.accounts),
+                    onPressed: () =>
+                        controller.selectRoute(ShellRoute.accounts),
                     child: const Text('前往账号档案导入'),
                   ),
                 ],
@@ -314,18 +316,16 @@ final class _BondOverviewViewState extends State<BondOverviewView> {
                       children: [
                         Text(
                           '梦火建议（不计入正式预算）',
-                          style:
-                              Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    color: colors.warning,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(
+                                color: colors.warning,
+                                fontWeight: FontWeight.w600,
+                              ),
                         ),
                         Text(
                           '编号 ${advisory.recommendationId} · 仅作参考，新快照确认上限提升后方计入正式预算',
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: colors.dim,
-                                  ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.dim),
                         ),
                       ],
                     ),
@@ -333,9 +333,8 @@ final class _BondOverviewViewState extends State<BondOverviewView> {
                     if (advisory.suggestions.isEmpty)
                       Text(
                         '当前没有已满级或临近 Lv.10–14 上限的梦火候选。',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colors.dim,
-                            ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colors.dim),
                       )
                     else
                       Column(
@@ -347,8 +346,9 @@ final class _BondOverviewViewState extends State<BondOverviewView> {
                               padding: const EdgeInsets.only(bottom: 4),
                               child: Text(
                                 '• ${item.name}（Lv.${item.fromUnlockedRank} → 假想 Lv.${item.toSuggestedRank}，需 ${item.dreamfiresNeeded} 梦火，解锁后新增 ${item.potentialQuartzIfUnlocked} 石潜力）',
-                                key:
-                                    Key('bond_advisory_item_${item.svtId.value}'),
+                                key: Key(
+                                  'bond_advisory_item_${item.svtId.value}',
+                                ),
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
                             ),
@@ -369,10 +369,8 @@ final class _BondOverviewViewState extends State<BondOverviewView> {
                     ? Center(
                         child: Text(
                           '当前筛选条件下无从者记录。',
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: colors.dim,
-                                  ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.dim),
                         ),
                       )
                     : ListView.separated(
@@ -426,7 +424,7 @@ final class _BondFormationWorkbench extends StatelessWidget {
 
     final List<FormationValidationIssue> errors =
         candidateResult?.templateValidation.errors ??
-            const <FormationValidationIssue>[];
+        const <FormationValidationIssue>[];
     final List<CandidateSegment> candidates =
         candidateResult?.candidates ?? const <CandidateSegment>[];
 
@@ -452,9 +450,9 @@ final class _BondFormationWorkbench extends StatelessWidget {
                     Text(
                       '检测到 ${errors.length} 项编队与策略硬约束冲突（已停止生成候选）',
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            color: colors.danger,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        color: colors.danger,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     for (int i = 0; i < errors.length; i++)
@@ -463,10 +461,8 @@ final class _BondFormationWorkbench extends StatelessWidget {
                         child: Text(
                           '• [${errors[i].code}] ${errors[i].summary}',
                           key: Key('bond_conflict_item_${errors[i].code}_$i'),
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: colors.danger,
-                                  ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.danger),
                         ),
                       ),
                   ],
@@ -494,15 +490,28 @@ final class _BondFormationWorkbench extends StatelessWidget {
                       children: [
                         Text(
                           '编队模板 · ${template.name}',
-                          style:
-                              Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
                         ),
                         _TagChip(
                           label: '版本 r${template.revision}',
                           color: colors.accentText,
                           borderColor: colors.edge,
+                        ),
+                        for (final item in state.templates)
+                          ChoiceChip(
+                            key: Key('bond_template_select_${item.templateId}'),
+                            label: Text(item.name),
+                            selected: item.templateId == template.templateId,
+                            onSelected: (_) => controller.setActiveBondTemplate(
+                              item.templateId,
+                            ),
+                          ),
+                        OutlinedButton(
+                          key: const Key('bond_template_add_button'),
+                          onPressed: () =>
+                              controller.duplicateActiveBondTemplate(),
+                          child: const Text('复制模板'),
                         ),
                         if (candidateResult != null)
                           _TagChip(
@@ -528,9 +537,7 @@ final class _BondFormationWorkbench extends StatelessWidget {
                       children: [
                         Text(
                           '队伍 COST 上限：',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
+                          style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colors.dim),
                         ),
                         for (final int cap in const <int>[44, 80, 112, 114])
@@ -544,9 +551,7 @@ final class _BondFormationWorkbench extends StatelessWidget {
                         const SizedBox(width: 8),
                         Text(
                           '基础羁绊：',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
+                          style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colors.dim),
                         ),
                         for (final int baseBond in const <int>[915, 1318, 1800])
@@ -560,9 +565,7 @@ final class _BondFormationWorkbench extends StatelessWidget {
                         const SizedBox(width: 8),
                         ChoiceChip(
                           key: const Key('bond_template_approved_chip'),
-                          label: Text(
-                            template.approved ? '模板已认可' : '认可此模板',
-                          ),
+                          label: Text(template.approved ? '模板已认可' : '认可此模板'),
                           selected: template.approved,
                           onSelected: (approved) =>
                               controller.setBondTemplateApproved(approved),
@@ -570,12 +573,14 @@ final class _BondFormationWorkbench extends StatelessWidget {
                         const SizedBox(width: 8),
                         Text(
                           '降换队损失容差：',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
+                          style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colors.dim),
                         ),
-                        for (final double tol in const <double>[0.0, 0.01, 0.03])
+                        for (final double tol in const <double>[
+                          0.0,
+                          0.01,
+                          0.03,
+                        ])
                           ChoiceChip(
                             key: Key('bond_switch_tol_${(tol * 100).round()}'),
                             label: Text('${(tol * 100).round()}%'),
@@ -586,6 +591,89 @@ final class _BondFormationWorkbench extends StatelessWidget {
                           ),
                       ],
                     ),
+                    if (controller
+                        .activeEventDropResolution
+                        .eligibleQuestProfiles
+                        .isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Divider(height: 1, color: colors.edge),
+                      const SizedBox(height: 8),
+                      Text(
+                        '关卡模板许可',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '勾选表示该关卡可使用此已认可模板；重叠时间窗由求解器联合比较所有合法组合。',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      for (final quest
+                          in controller
+                              .activeEventDropResolution
+                              .eligibleQuestProfiles) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              '${quest.questName}（${quest.questId.value}）',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            for (final item in state.templates)
+                              Builder(
+                                builder: (context) {
+                                  final rawAllowed =
+                                      controller
+                                          .activeEventScopeState
+                                          .approvedTemplatesByQuestId[quest
+                                          .questId];
+                                  final explicit =
+                                      rawAllowed != null &&
+                                      rawAllowed.isNotEmpty;
+                                  final selected = explicit
+                                      ? rawAllowed.contains(item.templateId) ||
+                                            rawAllowed.contains(
+                                              '${item.templateId}@${item.revision}',
+                                            )
+                                      : item.approved;
+                                  return FilterChip(
+                                    key: Key(
+                                      'quest_template_${quest.questId.value}_${item.templateId}',
+                                    ),
+                                    label: Text(item.name),
+                                    selected: selected,
+                                    onSelected: (_) {
+                                      final next = <String>{
+                                        for (final candidate in state.templates)
+                                          if (explicit
+                                              ? rawAllowed.contains(
+                                                      candidate.templateId,
+                                                    ) ||
+                                                    rawAllowed.contains(
+                                                      '${candidate.templateId}@${candidate.revision}',
+                                                    )
+                                              : candidate.approved)
+                                            candidate.templateId,
+                                      };
+                                      if (next.contains(item.templateId)) {
+                                        next.remove(item.templateId);
+                                      } else {
+                                        next.add(item.templateId);
+                                      }
+                                      controller.setQuestApprovedTemplates(
+                                        quest.questId,
+                                        next,
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
                   ],
                 ),
               ),
@@ -601,9 +689,8 @@ final class _BondFormationWorkbench extends StatelessWidget {
                   children: [
                     Text(
                       '6 槽位顺序编队（锁定前排/换人锚点、可调羁绊位与明确留空）',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 10),
                     for (int i = 0; i < template.slots.length; i++)
@@ -630,9 +717,8 @@ final class _BondFormationWorkbench extends StatelessWidget {
                   children: [
                     Text(
                       '从者策略（指定参战 / 优先 / 排除）',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 8),
                     for (final ResolvedServantBond s in overview.servants)
@@ -649,35 +735,34 @@ final class _BondFormationWorkbench extends StatelessWidget {
                               child: Text(
                                 '${s.name} (Lv.${s.rank.valueOrNull ?? '?'})',
                                 overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(fontWeight: FontWeight.w600),
                               ),
                             ),
                             FilterChip(
                               key: Key('bond_policy_req_${s.svtId.value}'),
                               label: const Text('指定'),
-                              selected:
-                                  policy.requiredServants.contains(s.svtId),
+                              selected: policy.requiredServants.contains(
+                                s.svtId,
+                              ),
                               onSelected: (_) =>
                                   controller.toggleBondServantRequired(s.svtId),
                             ),
                             FilterChip(
                               key: Key('bond_policy_pref_${s.svtId.value}'),
                               label: const Text('优先'),
-                              selected:
-                                  policy.preferredServants.contains(s.svtId),
+                              selected: policy.preferredServants.contains(
+                                s.svtId,
+                              ),
                               onSelected: (_) => controller
                                   .toggleBondServantPreferred(s.svtId),
                             ),
                             FilterChip(
                               key: Key('bond_policy_excl_${s.svtId.value}'),
                               label: const Text('排除'),
-                              selected:
-                                  policy.excludedServants.contains(s.svtId),
+                              selected: policy.excludedServants.contains(
+                                s.svtId,
+                              ),
                               onSelected: (_) =>
                                   controller.toggleBondServantExcluded(s.svtId),
                             ),
@@ -700,24 +785,21 @@ final class _BondFormationWorkbench extends StatelessWidget {
                     Text(
                       'Pareto 非支配候选段（${candidates.length} 套）',
                       key: const Key('bond_candidate_count_header'),
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 8),
                     if (errors.isNotEmpty)
                       Text(
                         '存在硬约束冲突，解除上方冲突后将自动刷新候选段。',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colors.danger,
-                            ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colors.danger),
                       )
                     else if (candidates.isEmpty)
                       Text(
                         '当前 COST 或槽位条件下暂无可行候选段。',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colors.dim,
-                            ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colors.dim),
                       )
                     else
                       for (int idx = 0; idx < candidates.length; idx++)
@@ -811,10 +893,11 @@ final class _SlotEditorRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ShebaColors colors = context.shebaColors;
     final int idx = slot.slotIndex;
-    final bool validServantInList = slot.servantId == null ||
+    final bool validServantInList =
+        slot.servantId == null ||
         servants.any((ResolvedServantBond s) => s.svtId == slot.servantId);
-    final bool validCeInList = slot.ceId == null ||
-        ceRules.any((CeRuleSpec c) => c.ceId == slot.ceId);
+    final bool validCeInList =
+        slot.ceId == null || ceRules.any((CeRuleSpec c) => c.ceId == slot.ceId);
 
     return Container(
       key: Key('bond_slot_card_$idx'),
@@ -833,9 +916,8 @@ final class _SlotEditorRow extends StatelessWidget {
             width: 56,
             child: Text(
               '第 ${idx + 1} 位',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
           SizedBox(
@@ -895,10 +977,7 @@ final class _SlotEditorRow extends StatelessWidget {
               label: const Text('换人锚点'),
               selected: slot.isOrderChangeAnchor,
               onSelected: (bool v) => onChanged(
-                slot.copyWith(
-                  isOrderChangeAnchor: v,
-                  lockServant: true,
-                ),
+                slot.copyWith(isOrderChangeAnchor: v, lockServant: true),
               ),
             ),
           ],
@@ -1013,9 +1092,9 @@ final class _CandidateSegmentCard extends StatelessWidget {
               Text(
                 '候选 #${index + 1}',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: colors.accentText,
-                    ),
+                  fontWeight: FontWeight.w700,
+                  color: colors.accentText,
+                ),
               ),
               Text(
                 'COST ${segment.cost}',
@@ -1029,16 +1108,16 @@ final class _CandidateSegmentCard extends StatelessWidget {
                 Text(
                   '掉落 +${segment.materialProfile.eventDropBonusPerStack}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.accentText,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    color: colors.accentText,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               Text(
                 '边界羁绊石 +${segment.projectedQuartzAtBoundary} 石',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.accentText,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  color: colors.accentText,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
@@ -1052,17 +1131,15 @@ final class _CandidateSegmentCard extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               '礼装：${ceLabels.join(' / ')}',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.dim,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: colors.dim),
             ),
           ],
           const SizedBox(height: 2),
           Text(
             '下一边界：${segment.nextBoundary.description}',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.dim,
-                ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: colors.dim),
           ),
         ],
       ),
@@ -1113,23 +1190,21 @@ final class _BondServantRow extends StatelessWidget {
             children: [
               Text(
                 item.name,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.w600),
               ),
               Text(
                 '${item.rarity}★ · ID ${item.svtId.value}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.dim,
-                    ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colors.dim),
               ),
               _TagChip(
                 label: '$rankText / $capText',
                 color: item.isCapped
                     ? colors.warning
                     : item.hasMissingData
-                        ? colors.danger
-                        : colors.accentText,
+                    ? colors.danger
+                    : colors.accentText,
                 borderColor: colors.edge,
               ),
               if (item.instanceCount > 1)
@@ -1154,26 +1229,23 @@ final class _BondServantRow extends StatelessWidget {
                   item.exclusionReason!,
                   key: Key('bond_servant_exclusion_${item.svtId.value}'),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: item.hasMissingData
-                            ? colors.danger
-                            : colors.warning,
-                      ),
+                    color: item.hasMissingData ? colors.danger : colors.warning,
+                  ),
                 )
               else if (nextReward != null)
                 Text(
                   _formatRewardSummary(nextReward),
                   key: Key('bond_servant_next_${item.svtId.value}'),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.ink,
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colors.ink),
                 ),
               if (item.remainingUnlockedQuartz > 0)
                 Text(
                   '已解锁剩余 ${item.remainingUnlockedQuartz} 石',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.accentText,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    color: colors.accentText,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
             ],
           ),
@@ -1205,9 +1277,8 @@ final class _MetricReadout extends StatelessWidget {
       children: [
         Text(
           label,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colors.dim,
-              ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: colors.dim),
         ),
         const SizedBox(height: 2),
         Text(
@@ -1245,10 +1316,8 @@ final class _TagChip extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w600,
-            ),
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: color, fontWeight: FontWeight.w600),
       ),
     );
   }

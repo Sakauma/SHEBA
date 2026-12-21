@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'package:material_ui/material_ui.dart';
+import 'package:sheba_material/sheba_material.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
 
 import '../../design/sheba_components.dart';
@@ -69,8 +70,9 @@ final class PlannerActionStrip extends StatelessWidget {
                     ),
                     _MetricPill(
                       label: '返还 AP',
-                      value:
-                          ShebaFormatters.formatInt(payload!.returnedAppleAp),
+                      value: ShebaFormatters.formatInt(
+                        payload!.returnedAppleAp,
+                      ),
                       colors: colors,
                     ),
                     _MetricPill(
@@ -134,6 +136,14 @@ final class PlannerActionStrip extends StatelessWidget {
               ),
             ],
           ),
+          if (hasPlan) ...[
+            const SizedBox(height: 6),
+            Text(
+              '苹果使用：${AppleKind.values.map((k) => '${k.label}×${payload!.applesUsed[k.code] ?? 0}').join('，')}',
+              key: const Key('planner_apples_used_by_kind'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
         ],
       ),
     );
@@ -163,10 +173,7 @@ final class _MetricPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            '$label ',
-            style: TextStyle(fontSize: 12, color: colors.dim),
-          ),
+          Text('$label ', style: TextStyle(fontSize: 12, color: colors.dim)),
           Text(
             value,
             style: ShebaTypography.numeric(
@@ -184,10 +191,7 @@ final class _MetricPill extends StatelessWidget {
 /// Renders the `beforeSwitchReduction` delta when `switchLoss > 0` actually
 /// reduces team switches.
 final class PlannerSwitchDeltaCard extends StatelessWidget {
-  const PlannerSwitchDeltaCard({
-    super.key,
-    required this.delta,
-  });
+  const PlannerSwitchDeltaCard({super.key, required this.delta});
 
   final PlannerSwitchDelta delta;
 
@@ -202,10 +206,7 @@ final class PlannerSwitchDeltaCard extends StatelessWidget {
         runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text(
-            '减少换队对比',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
+          Text('减少换队对比', style: Theme.of(context).textTheme.titleSmall),
           Text(
             '换队 ${delta.previousSwaps} → ${delta.reducedSwaps} 次（减少 ${delta.swapsSaved} 次）',
             style: ShebaTypography.numeric(
@@ -234,10 +235,7 @@ final class PlannerSwitchDeltaCard extends StatelessWidget {
 /// - Displays [ConflictExplainer] theoretical AP lower bound, deficit, and
 ///   counterfactual unblocking suggestions without mutating user locks.
 final class PlannerConflictPanel extends StatelessWidget {
-  const PlannerConflictPanel({
-    super.key,
-    required this.payload,
-  });
+  const PlannerConflictPanel({super.key, required this.payload});
 
   final PlannerSolverPayload payload;
 
@@ -263,12 +261,10 @@ final class PlannerConflictPanel extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  isUnknown
-                      ? '搜索达到上限（未知是否有解，不可采用）'
-                      : '硬目标与约束冲突（可证明不可行，已禁用采用）',
+                  isUnknown ? '搜索达到上限（未知是否有解，不可采用）' : '硬目标与约束冲突（可证明不可行，已禁用采用）',
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: isUnknown ? colors.warning : colors.danger,
-                      ),
+                    color: isUnknown ? colors.warning : colors.danger,
+                  ),
                 ),
               ),
             ],
@@ -297,7 +293,7 @@ final class PlannerConflictPanel extends StatelessWidget {
                   if (payload.closestMissingByItem.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '仍缺：${payload.closestMissingByItem.entries.map((e) => '${e.key} ${ShebaFormatters.formatDecimal(e.value)}').join('，')}',
+                      '仍缺：${payload.closestMissingByItem.entries.map((e) => '${payload.itemNames[e.key] ?? e.key} ${ShebaFormatters.formatDecimal(e.value)}').join('，')}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -386,12 +382,14 @@ final class PlannerStepDetailList extends StatelessWidget {
     required this.isComputing,
     required this.adoptedSteps,
     required this.onAdoptStep,
+    this.itemNames = const <String, String>{},
   });
 
   final List<PlannerStepBreakdown> steps;
   final bool isComputing;
   final Set<int> adoptedSteps;
   final ValueChanged<int> onAdoptStep;
+  final Map<String, String> itemNames;
 
   @override
   Widget build(BuildContext context) {
@@ -413,6 +411,7 @@ final class PlannerStepDetailList extends StatelessWidget {
               isComputing: isComputing,
               isAdopted: adoptedSteps.contains(steps[i].stepIndex),
               colors: colors,
+              itemNames: itemNames,
               onAdopt: () => onAdoptStep(steps[i].stepIndex),
             ),
             if (i < steps.length - 1) Divider(height: 16, color: colors.edge),
@@ -430,6 +429,7 @@ final class _StepDetailTile extends StatelessWidget {
     required this.isAdopted,
     required this.colors,
     required this.onAdopt,
+    required this.itemNames,
   });
 
   final PlannerStepBreakdown step;
@@ -437,18 +437,34 @@ final class _StepDetailTile extends StatelessWidget {
   final bool isAdopted;
   final ShebaColors colors;
   final VoidCallback onAdopt;
+  final Map<String, String> itemNames;
 
   @override
   Widget build(BuildContext context) {
     final byproductText = step.byproductDeltas.entries
         .map((e) => '${e.key} +${ShebaFormatters.formatDecimal(e.value)}')
         .join('，');
-    final milestoneText = step.crossedStones.map((m) {
-      final dateStr = m.estimatedDateUtc == null
-          ? m.windowId
-          : m.estimatedDateUtc!.toIso8601String().substring(0, 10);
-      return '${m.personName} +${m.stones}石（$dateStr）';
-    }).join('，');
+    final milestoneText = step.crossedStones
+        .map((m) {
+          final dateStr = m.estimatedDateUtc == null
+              ? m.windowId
+              : m.estimatedDateUtc!.toIso8601String().substring(0, 10);
+          return '${m.personName} +${m.stones}石（$dateStr）';
+        })
+        .join('，');
+    final appleText = AppleKind.values
+        .map((k) => '${k.label}×${step.applesUsedDelta[k.code] ?? 0}')
+        .join('，');
+    final returnedAppleText = AppleKind.values
+        .where((k) => (step.applesReturnedDelta[k.code] ?? 0) > 0)
+        .map((k) => '${k.label}×${step.applesReturnedDelta[k.code] ?? 0}')
+        .join('，');
+    final materialDropText = step.materialDeltas.entries
+        .map(
+          (e) =>
+              '${itemNames[e.key] ?? e.key} +${ShebaFormatters.formatDecimal(e.value)}',
+        )
+        .join('，');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -461,9 +477,8 @@ final class _StepDetailTile extends StatelessWidget {
           children: [
             Text(
               '第 ${step.stepIndex + 1} 段 · ${step.windowId} · ${step.questName} · ${step.teamName}${step.tea ? '（茶壶）' : ''} × ${step.runs} 场',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(fontWeight: FontWeight.w600),
             ),
             OutlinedButton(
               key: Key('planner_adopt_step_${step.stepIndex}'),
@@ -477,6 +492,20 @@ final class _StepDetailTile extends StatelessWidget {
           '消耗 ${step.apDelta} AP · 毛苹果 ${step.grossAppleApDelta} · 返还 ${step.returnedAppleApDelta} · 净苹果 ${step.netAppleApDelta} · 羁绊 +${step.totalBondDelta}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
+        const SizedBox(height: 2),
+        Text(
+          '苹果消耗：$appleText${returnedAppleText.isEmpty ? '' : ' · 返还：$returnedAppleText'}',
+          key: Key('planner_step_apples_${step.stepIndex}'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (materialDropText.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            '预计掉落：$materialDropText',
+            key: Key('planner_step_drops_${step.stepIndex}'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
         if (byproductText.isNotEmpty) ...[
           const SizedBox(height: 2),
           Text(
@@ -579,28 +608,60 @@ final class PlannerComparisonPanel extends StatelessWidget {
                   DataColumn(label: Text('对比：${comparisonSnapshot!.label}')),
                 ],
                 rows: [
-                  _row('状态', activeSnapshot!.solverStatus,
-                      comparisonSnapshot!.solverStatus, colors),
-                  _row('总场次', '${activeSnapshot!.runs}',
-                      '${comparisonSnapshot!.runs}', colors),
-                  _row('消耗 AP', '${activeSnapshot!.usedAp}',
-                      '${comparisonSnapshot!.usedAp}', colors),
-                  _row('毛苹果 AP', '${activeSnapshot!.grossAppleAp}',
-                      '${comparisonSnapshot!.grossAppleAp}', colors),
-                  _row('净苹果 AP', '${activeSnapshot!.netAppleAp}',
-                      '${comparisonSnapshot!.netAppleAp}', colors),
-                  _row('换队次数', '${activeSnapshot!.swaps}',
-                      '${comparisonSnapshot!.swaps}', colors),
+                  _row(
+                    '状态',
+                    activeSnapshot!.solverStatus,
+                    comparisonSnapshot!.solverStatus,
+                    colors,
+                  ),
+                  _row(
+                    '总场次',
+                    '${activeSnapshot!.runs}',
+                    '${comparisonSnapshot!.runs}',
+                    colors,
+                  ),
+                  _row(
+                    '消耗 AP',
+                    '${activeSnapshot!.usedAp}',
+                    '${comparisonSnapshot!.usedAp}',
+                    colors,
+                  ),
+                  _row(
+                    '毛苹果 AP',
+                    '${activeSnapshot!.grossAppleAp}',
+                    '${comparisonSnapshot!.grossAppleAp}',
+                    colors,
+                  ),
+                  _row(
+                    '净苹果 AP',
+                    '${activeSnapshot!.netAppleAp}',
+                    '${comparisonSnapshot!.netAppleAp}',
+                    colors,
+                  ),
+                  _row(
+                    '换队次数',
+                    '${activeSnapshot!.swaps}',
+                    '${comparisonSnapshot!.swaps}',
+                    colors,
+                  ),
                   _row(
                     '素材满足率',
                     '${(activeSnapshot!.materialRate * 100).round()}%',
                     '${(comparisonSnapshot!.materialRate * 100).round()}%',
                     colors,
                   ),
-                  _row('总羁绊', '${activeSnapshot!.totalBond}',
-                      '${comparisonSnapshot!.totalBond}', colors),
-                  _row('羁绊石', '${activeSnapshot!.stones}',
-                      '${comparisonSnapshot!.stones}', colors),
+                  _row(
+                    '总羁绊',
+                    '${activeSnapshot!.totalBond}',
+                    '${comparisonSnapshot!.totalBond}',
+                    colors,
+                  ),
+                  _row(
+                    '羁绊石',
+                    '${activeSnapshot!.stones}',
+                    '${comparisonSnapshot!.stones}',
+                    colors,
+                  ),
                 ],
               ),
             ),
@@ -695,8 +756,9 @@ final class PlannerExecutionReplanPanel extends StatelessWidget {
                   ),
                   OutlinedButton(
                     key: const Key('planner_revert_progress_button'),
-                    onPressed:
-                        (!isComputing && canRevert) ? onRevertProgress : null,
+                    onPressed: (!isComputing && canRevert)
+                        ? onRevertProgress
+                        : null,
                     child: const Text('撤销进度'),
                   ),
                   FilledButton.tonal(

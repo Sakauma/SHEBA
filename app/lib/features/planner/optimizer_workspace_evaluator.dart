@@ -93,7 +93,10 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
 
     final filteredRequest = _applySelectedEventsFilter(problem.request, draft);
-    if (filteredRequest.selectedEvents.isEmpty) {
+    if (filteredRequest.selectedEvents.isEmpty ||
+        filteredRequest.targets.isEmpty ||
+        filteredRequest.choices.isEmpty ||
+        filteredRequest.windows.isEmpty) {
       return PlanEvaluationResult(
         stamp: context,
         status: WorkspaceJobStatus.waitingData,
@@ -103,8 +106,9 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
 
     final canonicalJson = filteredRequest.toCanonicalJson();
     final inputHash = _stableHexHash(canonicalJson);
-    final inputMap =
-        Map<String, Object?>.from(jsonDecode(canonicalJson) as Map);
+    final inputMap = Map<String, Object?>.from(
+      jsonDecode(canonicalJson) as Map,
+    );
     final solverMode = toSolverMode(draft.mode);
     final unitAp = math.max(1, problem.appleUnitAp);
     final currentGrossLimit = math.max(0, draft.budgetUnits * unitAp);
@@ -138,6 +142,15 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       ),
     );
 
+    if (solveOutcome.status == SolverOutcomeStatus.staleDiscarded ||
+        solveOutcome.status == SolverOutcomeStatus.canceled) {
+      return PlanEvaluationResult(
+        stamp: context,
+        status: WorkspaceJobStatus.waitingData,
+        targets: draft.targets,
+        discarded: true,
+      );
+    }
     if (solveOutcome.error != null) {
       return PlanEvaluationResult(
         stamp: context,
@@ -153,6 +166,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         stamp: context,
         status: WorkspaceJobStatus.waitingData,
         targets: draft.targets,
+        discarded: true,
       );
     }
 
@@ -265,6 +279,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       curvePoints: curvePoints,
       curveFromCache: curveFromCache,
       conflictAnalysis: conflictAnalysis,
+      solverStamp: response.stamp,
     );
   }
 
@@ -280,7 +295,10 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       return null;
     }
     final filteredRequest = _applySelectedEventsFilter(problem.request, draft);
-    if (filteredRequest.selectedEvents.isEmpty) {
+    if (filteredRequest.selectedEvents.isEmpty ||
+        filteredRequest.targets.isEmpty ||
+        filteredRequest.choices.isEmpty ||
+        filteredRequest.windows.isEmpty) {
       return null;
     }
     final canonicalJson = filteredRequest.toCanonicalJson();
@@ -402,8 +420,9 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     final safeStep = math.max(1, stepUnits);
     final points = <int>{0, safeMax};
     // Keep grid compact (<= 17 discrete points) for fast interactive curves.
-    final effectiveStep =
-        safeMax > safeStep * 16 ? (safeMax / 12).ceil() : safeStep;
+    final effectiveStep = safeMax > safeStep * 16
+        ? (safeMax / 12).ceil()
+        : safeStep;
     for (var b = 0; b <= safeMax; b += effectiveStep) {
       points.add(b);
     }
@@ -459,10 +478,10 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     required List<PlanCurvePoint> curvePoints,
     required bool curveFromCache,
     required ConflictAnalysis? conflictAnalysis,
+    required SolverJobStamp solverStamp,
   }) {
     final plan = response.plan;
-    final naturalApTotal =
-        request.windows.fold<int>(0, (sum, w) => sum + w.ap);
+    final naturalApTotal = request.windows.fold<int>(0, (sum, w) => sum + w.ap);
     final unitAp = math.max(1, problem.appleUnitAp);
 
     final jobStatus = switch (response.status) {
@@ -501,6 +520,14 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         closestMissingByItem: closestMissing,
         conflictAnalysis: conflictAnalysis,
         skipped: response.skipped,
+        solverRequestId: solverStamp.requestId,
+        solverAccountKey: solverStamp.accountKey.value,
+        solverSnapshotId: solverStamp.snapshotId,
+        solverPlanRevision: solverStamp.planRevision,
+        solverDataVersion: solverStamp.dataVersion,
+        solverRuleVersion: solverStamp.ruleVersion,
+        solverInputHash: solverStamp.inputHash,
+        itemNames: problem.itemNames,
       );
       return PlanEvaluationResult(
         stamp: context,
@@ -590,6 +617,14 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       applesUsed: _asIntMap(plan['apples']),
       applesReturned: _asIntMap(plan['returned']),
       skipped: response.skipped,
+      solverRequestId: solverStamp.requestId,
+      solverAccountKey: solverStamp.accountKey.value,
+      solverSnapshotId: solverStamp.snapshotId,
+      solverPlanRevision: solverStamp.planRevision,
+      solverDataVersion: solverStamp.dataVersion,
+      solverRuleVersion: solverStamp.ruleVersion,
+      solverInputHash: solverStamp.inputHash,
+      itemNames: problem.itemNames,
     );
 
     return PlanEvaluationResult(
@@ -840,9 +875,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
 
   static Map<String, int> _asIntMap(Object? value) {
     final map = _asMap(value);
-    return <String, int>{
-      for (final e in map.entries) e.key: _asInt(e.value),
-    };
+    return <String, int>{for (final e in map.entries) e.key: _asInt(e.value)};
   }
 
   static int _asInt(Object? value) => value is num ? value.toInt() : 0;

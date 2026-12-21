@@ -395,7 +395,11 @@ void main() {
     );
     expect(problem.windowDateUtcById.values.single, DateTime.utc(2026, 12, 1));
     expect(problem.request.windows.single.maxRuns, greaterThan(0));
-    expect(assembly.issues.any((i) => i.code == 'current_ap_missing'), isTrue);
+    expect(problem.request.windows.single.ap, 40);
+    expect(
+      assembly.issues.any((i) => i.code == 'current_ap_missing'),
+      isFalse,
+    );
     // ignore: avoid_print
     print(
       'P4.101 firstRequest quest=${choice.quest} team=${choice.team} '

@@ -248,6 +248,31 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 
 **验收实测**：A10 探针从 `draftEvents=[] targets=0 problem=null status=waitingData` 修为 `draftEvents=[8001] targets=1 problem=Instance of 'PlannerProblemContext'`；新增生产控制器组装测试记录首次真实编译 `quest=910101 team=tpl_primary@3 templateApproved=true legalSegments=6 choices=6 issues=[current_ap_missing]`，并验证手填 100/改为 15、活动切换、模板撤回认可后候选清空与原因。`app` 新增 1/1 且 P4.05/P4.07/P3.02/P2.02 受影响 UI 回归 9/9，analyze 0；`bond` 新增 1/1 且全量 15/15，analyze 0。
 
+### P4.102 联算、页面响应与隔离
+
+**落点**：`app/lib/features/planner/planner_problem_assembler.dart`、`app/lib/features/planner/optimizer_workspace_evaluator.dart`、`app/lib/features/planner/planner_models.dart`、`app/lib/features/planner/planner_panels.dart`、`app/lib/shell/workspace_controller.dart`、`app/lib/shell/workspace_view.dart`、`app/lib/shell/workspace_models.dart`、`app/lib/features/bond/bond_template_state.dart`、`app/lib/features/bond/bond_overview_view.dart`。
+
+1. 单一装配器现在遍历 `BondTemplateState.templates` 的每个已认可模板 × 区服有效统计关卡 × 用户开放后排/礼装候选，按关卡许可白名单（`approvedTemplatesByQuestId`）过滤后全部进入同一 `SolverRequest`，由后台 `QuickJsSolverWorker` 单次联合优化；不按关卡先分预算。账户模板列表、许可、锁与修订按 `AccountKey` 持久化在既有 Layer-3，`BondTemplateState` 兼容旧 `template` 字段并新增 `templates` 数组；羁绊页补足复制模板、选择编辑对象与逐关卡勾选许可的真实入口。
+2. 自然 AP 取用户活动奖励配置的 `previewStartingNaturalAp`，同一真实起止时间窗的多个重叠活动合并为一个优化时间窗并只取一份自然 AP（冲突配置取较小值并报告）；`maxRuns` 上界按自然 AP + 四类真实苹果可恢复 AP 计算，避免只算苹果把合法三场方案截成两场。无圣晶石回体输入，苹果种类/库存/AP 上限仍来自账号快照；目标没有任何当前候选来源时写 `target_source_missing`。
+3. 求解请求/结果写入真实后台戳（`solverRequestId/accountKey/snapshotId/planRevision/dataVersion/ruleVersion/inputHash`）供页面与证据核对；`RequestContext` 草稿签名纳入 `baseSnapshotId`。协调器取消/过期响应返回 `discarded`，控制器不写入；`_applyStaleCheckedResult` 同时核对账号、标签、requestId、当前草稿签名与快照；采纳仅接受与当前草稿/账号/快照匹配且带真实求解戳的可执行方案，草稿变化/自动范围变化清除已采纳标记。对比模式结果加 token 与请求版本检查，迟到结果不落入新草稿。
+4. 草稿标识改为扫描已持久化标签后分配不冲突序号（`plan-N/draft-N`）；重启后新建不再与旧 `plan-1/draft-1` 撞号，两个草稿可分别重开、保留各自预算/模板/许可。
+5. 页面结果增加苹果分种类消耗/返还与总使用、每段预计掉落（物品名）、目标未满足剩余量与原因（数据未齐 / 计算中 / 搜索未完成 / 已证明不可行 / 当前方案未覆盖）；冲突最接近缺口的物品也显示名称。`waitingData`（缺活动/目标/合法候选/窗口或仍在等待）与 `conflict`（真实求解 `infeasible` 证明不可行或 `unknown` 达上限）分开显示与禁止采纳。
+
+**验收实测（合成但全走生产响应链）**：
+
+| 变体 | 实际/期望 | 证据 |
+|---|---|---|
+| J0 | 3 个合法 choice 同送一次真实 QuickJS；A×T2×2、B×T1×1；毛苹果 80 + 窗自然 40 = 120 AP；黄金果实 2；有效羁绊 U=100、V=200（总 300）；`provenOptimal` | 页面预算/模板/结果测试 `P4.102 J0 requestChoices=3 steps=910101/T2x2,920201/主力周回编队x1 grossAppleAp=80 totalBond=300` |
+| J1 | 页面上把苹果上限从 2 调到 1 后重新求解：`infeasible`、无方案、采纳禁用且旧采纳徽标消失，不复用 J0 | 同测试 J1 断言与 `planner_conflict_panel` |
+| J2 | 仅快照净增后的重排留给 P4.103（本卡按要求不冒充完成） | — |
+| J3 | 页面羁绊许可将 B 从 T1-only 改为 T2-only，A 与全部模板锁保持不变：A×T1×1、A×T2×1、B×T2×1；120 AP、黄金 2、总羁绊 300，`provenOptimal` | `P4.102 J3 steps=910101/主力周回编队x1,910101/T2x1,920201/T2x1 grossAppleAp=80 totalBond=300` |
+| J4 | 页面取消活动 B：请求 selectedEvents=`[8001]`、choices=2 无 B；Y 仍在目标且 `target_source_missing:6502`；真实求解 `infeasible`；不可采纳；页面显示未满足/素材Y | `P4.102 J4 selected=[8001] choices=2 issues=[target_source_missing:6502] status=infeasible` |
+| 数据未齐 | 清空所有活动后为 `waitingData`、无 conflict/payload，页面显示规划输入待补齐（`events_not_selected`），不误报已证明不可行 | 同测试末尾断言 |
+
+隔离/迟到/重启实测：`P4.102 stale-guard tabs=[A计划:provenOptimal, A计划 副本 2:provenOptimal] A.request=4 B.request=3 workerSolveCalls=6`（切到 B、编辑 A、关闭 C 后释放迟到响应均不覆盖，迟到对比结果清零）；`P4.102 restart drafts=[plan-1/draft-1:旧草稿:budget7, plan-2/draft-2:新草稿:budget3, plan-3/draft-3:重启后新草稿:budget0]`，并验证重启后两模板/关卡许可仍在。
+
+测试：`app` 全量 87/87（新增联算+隔离/重启 3 项；P4.05 四模式真实 QuickJS/P4.07/P3.02/P2.02 回归全过），analyze 0；`bond` 全量 15/15、analyze 0；`check.cjs` 44 步 ID / optimizer 26 / UI 3968 通过。仍未执行 Windows 原生 Release、干净机、真实账号和外部软件独立复验，不将其打勾。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

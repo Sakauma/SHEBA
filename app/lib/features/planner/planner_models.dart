@@ -28,22 +28,26 @@ final class PlannerProblemContext {
     List<RunLockSpec> userLocks = const <RunLockSpec>[],
     List<PlanScriptAttachment> scriptAttachments =
         const <PlanScriptAttachment>[],
-  })  : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
-        itemNames = Map<String, String>.unmodifiable(itemNames),
-        eventNames = Map<String, String>.unmodifiable(eventNames),
-        questNames = Map<String, String>.unmodifiable(questNames),
-        teamNames = Map<String, String>.unmodifiable(teamNames),
-        personNames = Map<String, String>.unmodifiable(personNames),
-        windowDateUtcById =
-            Map<String, DateTime>.unmodifiable(windowDateUtcById),
-        byproducts = List<ByproductProjection>.unmodifiable(byproducts),
-        choiceIdBySignature =
-            Map<String, String>.unmodifiable(choiceIdBySignature),
-        materialBaselines =
-            List<ReplanMaterialBaseline>.unmodifiable(materialBaselines),
-        userLocks = List<RunLockSpec>.unmodifiable(userLocks),
-        scriptAttachments =
-            List<PlanScriptAttachment>.unmodifiable(scriptAttachments);
+  }) : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
+       itemNames = Map<String, String>.unmodifiable(itemNames),
+       eventNames = Map<String, String>.unmodifiable(eventNames),
+       questNames = Map<String, String>.unmodifiable(questNames),
+       teamNames = Map<String, String>.unmodifiable(teamNames),
+       personNames = Map<String, String>.unmodifiable(personNames),
+       windowDateUtcById = Map<String, DateTime>.unmodifiable(
+         windowDateUtcById,
+       ),
+       byproducts = List<ByproductProjection>.unmodifiable(byproducts),
+       choiceIdBySignature = Map<String, String>.unmodifiable(
+         choiceIdBySignature,
+       ),
+       materialBaselines = List<ReplanMaterialBaseline>.unmodifiable(
+         materialBaselines,
+       ),
+       userLocks = List<RunLockSpec>.unmodifiable(userLocks),
+       scriptAttachments = List<PlanScriptAttachment>.unmodifiable(
+         scriptAttachments,
+       );
 
   final SolverRequest request;
 
@@ -154,14 +158,14 @@ final class PlannerStepBreakdown {
     required Map<String, double> byproductDeltas,
     required Map<String, int> bondDeltas,
     required List<PlannerBondStoneCrossing> crossedStones,
-  })  : applesUsedDelta = Map<String, int>.unmodifiable(applesUsedDelta),
-        applesReturnedDelta = Map<String, int>.unmodifiable(applesReturnedDelta),
-        materialDeltas = Map<String, double>.unmodifiable(materialDeltas),
-        byproductDeltas = Map<String, double>.unmodifiable(byproductDeltas),
-        bondDeltas = Map<String, int>.unmodifiable(bondDeltas),
-        crossedStones = List<PlannerBondStoneCrossing>.unmodifiable(
-          crossedStones,
-        );
+  }) : applesUsedDelta = Map<String, int>.unmodifiable(applesUsedDelta),
+       applesReturnedDelta = Map<String, int>.unmodifiable(applesReturnedDelta),
+       materialDeltas = Map<String, double>.unmodifiable(materialDeltas),
+       byproductDeltas = Map<String, double>.unmodifiable(byproductDeltas),
+       bondDeltas = Map<String, int>.unmodifiable(bondDeltas),
+       crossedStones = List<PlannerBondStoneCrossing>.unmodifiable(
+         crossedStones,
+       );
 
   final int stepIndex;
   final String windowId;
@@ -185,8 +189,7 @@ final class PlannerStepBreakdown {
   final Map<String, int> bondDeltas;
   final List<PlannerBondStoneCrossing> crossedStones;
 
-  int get totalBondDelta =>
-      bondDeltas.values.fold<int>(0, (sum, v) => sum + v);
+  int get totalBondDelta => bondDeltas.values.fold<int>(0, (sum, v) => sum + v);
 }
 
 /// Before/after diff shown when `switchLoss > 0` reduces team switches.
@@ -280,13 +283,22 @@ final class PlannerSolverPayload {
     Map<String, int> applesUsed = const <String, int>{},
     Map<String, int> applesReturned = const <String, int>{},
     List<String> skipped = const <String>[],
-  })  : stepBreakdowns = List<PlannerStepBreakdown>.unmodifiable(stepBreakdowns),
-        applesUsed = Map<String, int>.unmodifiable(applesUsed),
-        applesReturned = Map<String, int>.unmodifiable(applesReturned),
-        skipped = List<String>.unmodifiable(skipped),
-        closestMissingByItem = Map<String, double>.unmodifiable(
-          closestMissingByItem,
-        );
+    this.solverRequestId,
+    this.solverAccountKey,
+    this.solverSnapshotId,
+    this.solverPlanRevision,
+    this.solverDataVersion,
+    this.solverRuleVersion,
+    this.solverInputHash,
+    Map<String, String> itemNames = const <String, String>{},
+  }) : stepBreakdowns = List<PlannerStepBreakdown>.unmodifiable(stepBreakdowns),
+       applesUsed = Map<String, int>.unmodifiable(applesUsed),
+       applesReturned = Map<String, int>.unmodifiable(applesReturned),
+       skipped = List<String>.unmodifiable(skipped),
+       itemNames = Map<String, String>.unmodifiable(itemNames),
+       closestMissingByItem = Map<String, double>.unmodifiable(
+         closestMissingByItem,
+       );
 
   final String solverStatus;
   final bool isExhaustive;
@@ -310,6 +322,14 @@ final class PlannerSolverPayload {
   final Map<String, int> applesUsed;
   final Map<String, int> applesReturned;
   final List<String> skipped;
+  final int? solverRequestId;
+  final String? solverAccountKey;
+  final String? solverSnapshotId;
+  final int? solverPlanRevision;
+  final String? solverDataVersion;
+  final String? solverRuleVersion;
+  final String? solverInputHash;
+  final Map<String, String> itemNames;
 
   bool get canAdopt => hasPlan;
 
@@ -368,12 +388,12 @@ final class PlannerCurveCacheKey {
 
   @override
   int get hashCode => Object.hash(
-        inputHash,
-        mode,
-        stonesFirst,
-        switchLoss,
-        beam,
-        maxNodes,
-        budgetsSignature,
-      );
+    inputHash,
+    mode,
+    stonesFirst,
+    switchLoss,
+    beam,
+    maxNodes,
+    budgetsSignature,
+  );
 }
