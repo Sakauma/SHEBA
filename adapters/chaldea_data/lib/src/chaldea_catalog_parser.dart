@@ -256,10 +256,11 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
       questsRaw: merged['quests'],
       eventsById: eventsById,
     );
-    final eventFreeDropsByQuestId = _parseDropData(
+    final dropData = _parseDropData(
       dropDataRaw: merged['dropData'],
-      questsById: warAndQuest.questsById,
+      questVariants: warAndQuest.questVariants,
       dataVersion: manifest.dataVersion,
+      resolutionNotes: warAndQuest.resolutionNotes,
     );
 
     return DataCatalog(
@@ -273,7 +274,11 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
       warsById: warAndQuest.warsById,
       eventsById: eventsById,
       questsById: warAndQuest.questsById,
-      eventFreeDropsByQuestId: eventFreeDropsByQuestId,
+      questVariants: warAndQuest.questVariants,
+      eventFreeDropsByQuestId: dropData.byQuestId,
+      eventFreeDropsByQuestVariant: dropData.byVariant,
+      eventFreeDropsByQuestPhase: dropData.byPhase,
+      questResolutionNotes: warAndQuest.resolutionNotes,
     );
   }
 
@@ -1045,9 +1050,12 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
     }
 
     final warsById = <DecimalId, CatalogWar>{};
-    final questsById = <DecimalId, CatalogQuest>{};
+    final variantsByKey = <String, CatalogQuest>{};
+    final prioritiesByKey = <String, int>{};
+    final originsByKey = <String, String>{};
+    final resolutionNotes = <String>[];
 
-    DecimalId? addQuestMap(
+    CatalogQuest? buildQuestMap(
       Map<String, Object?> map, {
       DecimalId? fallbackWarId,
     }) {
@@ -1066,7 +1074,7 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
           (map['isRepeatableFree'] as bool?) ?? (type == 'free');
       final isRaid =
           (map['isRepeatRaid'] as bool?) ?? (type == 'repeatraid');
-      questsById[questId] = CatalogQuest(
+      return CatalogQuest(
         questId: questId,
         warId: warId,
         eventId: explicitEventId ?? warToEvent[warId],
@@ -1085,7 +1093,54 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
             0,
         runLimit: (map['runLimit'] as num?)?.toInt(),
       );
-      return questId;
+    }
+
+    bool sameQuestBusiness(CatalogQuest a, CatalogQuest b) =>
+        a.questId == b.questId &&
+        a.warId == b.warId &&
+        a.eventId == b.eventId &&
+        a.name == b.name &&
+        a.apCost == b.apCost &&
+        a.isRepeatableFree == b.isRepeatableFree &&
+        a.isRepeatRaid == b.isRepeatRaid &&
+        a.hasNonApEntryCost == b.hasNonApEntryCost &&
+        a.hasSharedRunCap == b.hasSharedRunCap &&
+        a.openedAtUtc == b.openedAtUtc &&
+        a.closedAtUtc == b.closedAtUtc &&
+        a.phase == b.phase &&
+        a.enemyVersion == b.enemyVersion &&
+        a.baseBond == b.baseBond &&
+        a.runLimit == b.runLimit;
+
+    void addVariant(
+      CatalogQuest quest, {
+      required int priority,
+      required String origin,
+    }) {
+      final key = quest.variantKey;
+      final existing = variantsByKey[key];
+      if (existing == null) {
+        variantsByKey[key] = quest;
+        prioritiesByKey[key] = priority;
+        originsByKey[key] = origin;
+        return;
+      }
+      if (sameQuestBusiness(existing, quest)) {
+        return;
+      }
+      final existingPriority = prioritiesByKey[key]!;
+      if (priority > existingPriority) {
+        resolutionNotes.add(
+          'quest_variant_conflict $key: kept $origin over ${originsByKey[key]}',
+        );
+        variantsByKey[key] = quest;
+        prioritiesByKey[key] = priority;
+        originsByKey[key] = origin;
+      } else {
+        resolutionNotes.add(
+          'quest_variant_conflict $key: kept ${originsByKey[key]} over $origin',
+        );
+      }
     }
 
     for (final warMap in _iterEntityMaps(warsRaw)) {
@@ -1093,11 +1148,28 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
           ? DecimalId(warMap['id'].toString())
           : DecimalId('0');
       final warQuestIds = <DecimalId>[];
+      final seenWarQuestIds = <String>{};
+      void recordWarQuest(DecimalId questId) {
+        if (seenWarQuestIds.add(questId.value)) {
+          warQuestIds.add(questId);
+        }
+      }
+
       final quests = warMap['quests'];
       for (final qMap in _iterEntityMaps(quests)) {
-        final qId = addQuestMap(qMap, fallbackWarId: warId);
-        if (qId != null) {
-          warQuestIds.add(qId);
+        final quest = buildQuestMap(qMap, fallbackWarId: warId);
+        if (quest != null) {
+          addVariant(quest, priority: 2, origin: 'war.quests');
+          recordWarQuest(quest.questId);
+        }
+      }
+      for (final spotMap in _iterEntityMaps(warMap['spots'])) {
+        for (final qMap in _iterEntityMaps(spotMap['quests'])) {
+          final quest = buildQuestMap(qMap, fallbackWarId: warId);
+          if (quest != null) {
+            addVariant(quest, priority: 1, origin: 'war.spots.quests');
+            recordWarQuest(quest.questId);
+          }
         }
       }
       final explicitEventId = warMap['eventId'] != null
@@ -1113,25 +1185,78 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
       );
     }
     for (final qMap in _iterEntityMaps(questsRaw)) {
-      addQuestMap(qMap);
+      final quest = buildQuestMap(qMap);
+      if (quest != null) {
+        addVariant(quest, priority: 3, origin: 'quests');
+      }
     }
-    return _WarsAndQuests(warsById: warsById, questsById: questsById);
+
+    final variants = variantsByKey.values.toList()
+      ..sort((a, b) {
+        final byId = a.questId.compareTo(b.questId);
+        if (byId != 0) return byId;
+        final byPhase = a.phase.compareTo(b.phase);
+        if (byPhase != 0) return byPhase;
+        return a.enemyVersion.compareTo(b.enemyVersion);
+      });
+    final variantsByQuestId = <DecimalId, List<CatalogQuest>>{};
+    for (final variant in variants) {
+      variantsByQuestId
+          .putIfAbsent(variant.questId, () => <CatalogQuest>[])
+          .add(variant);
+    }
+    final questsById = <DecimalId, CatalogQuest>{};
+    for (final entry in variantsByQuestId.entries) {
+      questsById[entry.key] = entry.value.first;
+      if (entry.value.length > 1) {
+        resolutionNotes.add(
+          'quest_variants_preserved ${entry.key.value}: '
+          '${entry.value.map((q) => q.variantKey).join(',')} '
+          '(canonical=${entry.value.first.variantKey})',
+        );
+      }
+    }
+    return _WarsAndQuests(
+      warsById: warsById,
+      questsById: questsById,
+      questVariants: variants,
+      resolutionNotes: resolutionNotes,
+    );
   }
 
-  Map<DecimalId, CatalogQuestDropStat> _parseDropData({
+  ({
+    Map<DecimalId, CatalogQuestDropStat> byQuestId,
+    Map<String, CatalogQuestDropStat> byVariant,
+    Map<String, CatalogQuestDropStat> byPhase,
+  }) _parseDropData({
     required Object? dropDataRaw,
-    required Map<DecimalId, CatalogQuest> questsById,
+    required List<CatalogQuest> questVariants,
     required String dataVersion,
+    required List<String> resolutionNotes,
   }) {
+    final emptyResult = (
+      byQuestId: <DecimalId, CatalogQuestDropStat>{},
+      byVariant: <String, CatalogQuestDropStat>{},
+      byPhase: <String, CatalogQuestDropStat>{},
+    );
     if (dropDataRaw is! Map<Object?, Object?>) {
-      return const {};
+      return emptyResult;
     }
     final freeDropsRaw = dropDataRaw['freeDrops'];
     if (freeDropsRaw is! Map<Object?, Object?>) {
-      return const {};
+      return emptyResult;
     }
 
-    final result = <DecimalId, CatalogQuestDropStat>{};
+    final variantsByQuestId = <DecimalId, List<CatalogQuest>>{};
+    for (final quest in questVariants) {
+      variantsByQuestId
+          .putIfAbsent(quest.questId, () => <CatalogQuest>[])
+          .add(quest);
+    }
+
+    final byQuestId = <DecimalId, CatalogQuestDropStat>{};
+    final byVariant = <String, CatalogQuestDropStat>{};
+    final byPhase = <String, CatalogQuestDropStat>{};
     for (final entry in freeDropsRaw.entries) {
       final rawKey = int.tryParse(entry.key.toString());
       if (rawKey == null || entry.value is! Map<Object?, Object?>) {
@@ -1140,24 +1265,54 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
       // Chaldea freeDrops keys are either `questId * 100 + phase` or `questId`.
       final candidateDirect = DecimalId(rawKey.toString());
       final candidateDiv = DecimalId((rawKey ~/ 100).toString());
-      final questId = questsById.containsKey(candidateDirect)
-          ? candidateDirect
-          : candidateDiv;
-
-      final quest = questsById[questId];
-      if (quest != null) {
-        final warNum = int.tryParse(quest.warId.value) ?? 0;
-        // Mirror Chaldea `eventFreeDrops`: exclude permanent story/daily free quests.
-        if (quest.isRepeatableFree &&
-            quest.eventId == null &&
-            (warNum < 2000 || warNum == kDailyWarId)) {
+      final directVariants = variantsByQuestId[candidateDirect];
+      final List<CatalogQuest> matchedVariants;
+      final int matchedPhase;
+      if (directVariants != null) {
+        if (directVariants.length != 1) {
+          resolutionNotes.add(
+            'drop_data_ambiguous_direct_key $rawKey: '
+            '${directVariants.map((q) => q.variantKey).join(',')}',
+          );
+          continue;
+        }
+        matchedVariants = <CatalogQuest>[directVariants.single];
+        matchedPhase = directVariants.single.phase;
+      } else {
+        final phaseVariants = variantsByQuestId[candidateDiv];
+        if (phaseVariants == null) {
+          continue;
+        }
+        matchedPhase = rawKey % 100;
+        matchedVariants = <CatalogQuest>[
+          for (final q in phaseVariants)
+            if (q.phase == matchedPhase) q,
+        ];
+        if (matchedVariants.isEmpty) {
+          resolutionNotes.add(
+            'drop_data_phase_unmatched $rawKey: '
+            'quest=${candidateDiv.value} phase=$matchedPhase',
+          );
           continue;
         }
       }
 
+      final questId = matchedVariants.first.questId;
+      final quest = matchedVariants.first;
+      final warNum = int.tryParse(quest.warId.value) ?? 0;
+      if (matchedVariants.any(
+        (candidate) =>
+            candidate.isRepeatableFree &&
+            candidate.eventId == null &&
+            (warNum < 2000 || warNum == kDailyWarId),
+      )) {
+        // Mirror Chaldea `eventFreeDrops`: exclude permanent story/daily free quests.
+        continue;
+      }
+
       final dropMap =
           Map<String, Object?>.from(entry.value! as Map<Object?, Object?>);
-      final runs = (dropMap['runs'] as int?) ?? 0;
+      final runs = (dropMap['runs'] as num?)?.toInt() ?? 0;
       final itemsRaw = dropMap['items'];
       final groupsRaw = dropMap['groups'];
 
@@ -1198,7 +1353,7 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
         }
       }
 
-      result[questId] = CatalogQuestDropStat(
+      final stat = CatalogQuestDropStat(
         questId: questId,
         runs: runs,
         items: items,
@@ -1207,9 +1362,37 @@ final class ChaldeaCatalogParser implements CatalogParserPort {
         sampleRegion: sampleRegion,
         dataVersion: dataVersion,
         ruleVersion: kChaldeaDropRuleVersion,
+        phase: matchedPhase,
       );
+      for (final variant in matchedVariants) {
+        byVariant[variant.variantKey] = stat;
+      }
+      byPhase['${questId.value}#p$matchedPhase'] = stat;
     }
-    return result;
+
+    final statsByQuestId = <DecimalId, List<CatalogQuestDropStat>>{};
+    for (final quest in questVariants) {
+      final stat = byVariant[quest.variantKey];
+      if (stat == null) {
+        continue;
+      }
+      final list =
+          statsByQuestId.putIfAbsent(quest.questId, () => <CatalogQuestDropStat>[]);
+      if (!list.contains(stat)) {
+        list.add(stat);
+      }
+    }
+    for (final entry in statsByQuestId.entries) {
+      final distinctPhases = entry.value.map((s) => s.phase).toSet();
+      if (distinctPhases.length == 1) {
+        byQuestId[entry.key] = entry.value.first;
+      }
+    }
+    return (
+      byQuestId: byQuestId,
+      byVariant: byVariant,
+      byPhase: byPhase,
+    );
   }
 
   Iterable<Map<String, Object?>> _iterEntityMaps(Object? raw) sync* {
@@ -1255,8 +1438,12 @@ final class _WarsAndQuests {
   const _WarsAndQuests({
     required this.warsById,
     required this.questsById,
+    required this.questVariants,
+    required this.resolutionNotes,
   });
 
   final Map<DecimalId, CatalogWar> warsById;
   final Map<DecimalId, CatalogQuest> questsById;
+  final List<CatalogQuest> questVariants;
+  final List<String> resolutionNotes;
 }

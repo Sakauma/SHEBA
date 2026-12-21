@@ -472,6 +472,9 @@ final class CatalogQuest {
   final int? runLimit;
 
   bool get isRepeatable => isRepeatableFree || isRepeatRaid;
+
+  /// Stable identity for one catalog quest phase/version variant.
+  String get variantKey => '${questId.value}#p$phase#$enemyVersion';
 }
 
 /// Chaldea-derived quest drop statistics preserving exact numerator/denominator
@@ -486,6 +489,7 @@ final class CatalogQuestDropStat {
     required this.dataVersion,
     required this.ruleVersion,
     this.sampleRegion,
+    this.phase,
   })  : items = Map<DecimalId, int>.unmodifiable(items),
         groups = Map<DecimalId, DataPresence<int>>.unmodifiable(groups);
 
@@ -503,6 +507,10 @@ final class CatalogQuestDropStat {
   final Region? sampleRegion;
   final String dataVersion;
   final String ruleVersion;
+
+  /// Quest phase encoded by Chaldea `freeDrops` (`questId * 100 + phase`), or
+  /// `null` for legacy phase-unqualified data.
+  final int? phase;
 
   bool get hasValidPositiveSamples => runs > 0 && source == 'chaldea';
 
@@ -542,6 +550,10 @@ final class DataCatalog {
     Map<DecimalId, CatalogMysticCode> mysticCodesById = const {},
     Map<DecimalId, CatalogClassBoard> classBoardsById = const {},
     Map<DecimalId, CatalogWar> warsById = const {},
+    List<CatalogQuest>? questVariants,
+    Map<String, CatalogQuestDropStat> eventFreeDropsByQuestVariant = const {},
+    Map<String, CatalogQuestDropStat> eventFreeDropsByQuestPhase = const {},
+    List<String> questResolutionNotes = const [],
   })  : servantsById = Map<DecimalId, CatalogServant>.unmodifiable(servantsById),
         craftEssencesById = Map<DecimalId, CatalogCraftEssence>.unmodifiable(
           craftEssencesById,
@@ -559,10 +571,18 @@ final class DataCatalog {
         warsById = Map<DecimalId, CatalogWar>.unmodifiable(warsById),
         eventsById = Map<DecimalId, CatalogEvent>.unmodifiable(eventsById),
         questsById = Map<DecimalId, CatalogQuest>.unmodifiable(questsById),
+        questVariants = List<CatalogQuest>.unmodifiable(
+          questVariants ?? questsById.values,
+        ),
         eventFreeDropsByQuestId =
             Map<DecimalId, CatalogQuestDropStat>.unmodifiable(
           eventFreeDropsByQuestId,
         ),
+        eventFreeDropsByQuestVariant = Map<String, CatalogQuestDropStat>
+            .unmodifiable(eventFreeDropsByQuestVariant),
+        eventFreeDropsByQuestPhase = Map<String, CatalogQuestDropStat>
+            .unmodifiable(eventFreeDropsByQuestPhase),
+        questResolutionNotes = List<String>.unmodifiable(questResolutionNotes),
         svtIdByCollectionNo = Map<int, DecimalId>.unmodifiable({
           for (final svt in servantsById.values)
             if (svt.collectionNo > 0) svt.collectionNo: svt.svtId,
@@ -588,7 +608,11 @@ final class DataCatalog {
   final Map<DecimalId, CatalogWar> warsById;
   final Map<DecimalId, CatalogEvent> eventsById;
   final Map<DecimalId, CatalogQuest> questsById;
+  final List<CatalogQuest> questVariants;
   final Map<DecimalId, CatalogQuestDropStat> eventFreeDropsByQuestId;
+  final Map<String, CatalogQuestDropStat> eventFreeDropsByQuestVariant;
+  final Map<String, CatalogQuestDropStat> eventFreeDropsByQuestPhase;
+  final List<String> questResolutionNotes;
 
   final Map<int, DecimalId> svtIdByCollectionNo;
   final Map<int, DecimalId> ceIdByCollectionNo;
@@ -638,20 +662,66 @@ final class DataCatalog {
   CatalogEvent? findEvent(DecimalId eventId) => eventsById[eventId];
   CatalogQuest? findQuest(DecimalId questId) => questsById[questId];
 
-  List<CatalogQuest> questsForEvent(DecimalId eventId) {
-    final ids = questIdsByEventId[eventId];
-    if (ids == null || ids.isEmpty) {
-      return const [];
+  CatalogQuest? findQuestVariant({
+    required DecimalId questId,
+    int? phase,
+    String? enemyVersion,
+  }) {
+    for (final quest in questVariants) {
+      if (quest.questId == questId &&
+          (phase == null || quest.phase == phase) &&
+          (enemyVersion == null || quest.enemyVersion == enemyVersion)) {
+        return quest;
+      }
     }
-    return [for (final id in ids) ?questsById[id]];
+    return null;
+  }
+
+  CatalogQuestDropStat? dropStatForQuest(CatalogQuest quest) {
+    final exact = eventFreeDropsByQuestVariant[quest.variantKey];
+    if (exact != null) {
+      return exact;
+    }
+    final byPhase =
+        eventFreeDropsByQuestPhase['${quest.questId.value}#p${quest.phase}'];
+    if (byPhase != null) {
+      return byPhase;
+    }
+    final legacy = eventFreeDropsByQuestId[quest.questId];
+    if (legacy == null) {
+      return null;
+    }
+    if (legacy.phase != null) {
+      return legacy.phase == quest.phase ? legacy : null;
+    }
+    final variantCount = questVariants
+        .where((candidate) => candidate.questId == quest.questId)
+        .length;
+    return variantCount <= 1 ? legacy : null;
+  }
+
+  List<CatalogQuest> questsForEvent(DecimalId eventId) {
+    final result = <CatalogQuest>[
+      for (final quest in questVariants)
+        if (quest.eventId == eventId) quest,
+    ]..sort(_compareQuestVariants);
+    return result;
   }
 
   List<CatalogQuest> questsForWar(DecimalId warId) {
-    final ids = questIdsByWarId[warId];
-    if (ids == null || ids.isEmpty) {
-      return const [];
-    }
-    return [for (final id in ids) ?questsById[id]];
+    final result = <CatalogQuest>[
+      for (final quest in questVariants)
+        if (quest.warId == warId) quest,
+    ]..sort(_compareQuestVariants);
+    return result;
+  }
+
+  static int _compareQuestVariants(CatalogQuest a, CatalogQuest b) {
+    final byId = a.questId.compareTo(b.questId);
+    if (byId != 0) return byId;
+    final byPhase = a.phase.compareTo(b.phase);
+    if (byPhase != 0) return byPhase;
+    return a.enemyVersion.compareTo(b.enemyVersion);
   }
 
   static Map<DecimalId, List<DecimalId>> _buildQuestIdsByEvent(
@@ -702,7 +772,7 @@ final class DataCatalog {
         causeCode: 'catalog_insufficient_items',
       );
     }
-    for (final quest in questsById.values) {
+    for (final quest in questVariants) {
       if (quest.eventId != null && !eventsById.containsKey(quest.eventId)) {
         throw ShebaError(
           kind: ShebaFailureKind.invalidInput,
@@ -723,7 +793,12 @@ final class DataCatalog {
         );
       }
     }
-    for (final drop in eventFreeDropsByQuestId.values) {
+    final allDrops = <CatalogQuestDropStat>{
+      ...eventFreeDropsByQuestId.values,
+      ...eventFreeDropsByQuestVariant.values,
+      ...eventFreeDropsByQuestPhase.values,
+    };
+    for (final drop in allDrops) {
       if (drop.runs < 0) {
         throw ShebaError(
           kind: ShebaFailureKind.invalidInput,

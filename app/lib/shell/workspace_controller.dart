@@ -3181,6 +3181,8 @@ final class WorkspaceController extends ChangeNotifier {
     required DecimalId itemId,
     required int editedTotalItems,
     required int editedRuns,
+    int? phase,
+    String? enemyVersion,
     DataPresence<int>? editedTotalGroups,
   }) {
     final key = _activeAccountKey;
@@ -3196,6 +3198,8 @@ final class WorkspaceController extends ChangeNotifier {
         itemId: itemId,
         editedTotalItems: editedTotalItems,
         editedRuns: editedRuns,
+        phase: phase,
+        enemyVersion: enemyVersion,
         editedTotalGroups: editedTotalGroups,
       );
       final current = _eventScopeStates[key] ?? EventScopeState();
@@ -3204,7 +3208,13 @@ final class WorkspaceController extends ChangeNotifier {
           e.key: List<DropStatOverride>.of(e.value),
       };
       final list = nextOverrides.putIfAbsent(questId, () => []);
-      list.removeWhere((o) => o.itemId == itemId);
+      list.removeWhere(
+        (o) =>
+            o.itemId == itemId &&
+            (phase == null && enemyVersion == null
+                ? true
+                : o.phase == phase && o.enemyVersion == enemyVersion),
+      );
       list.add(override);
       _eventScopeError = null;
       _persistEventScopeState(
@@ -3226,6 +3236,8 @@ final class WorkspaceController extends ChangeNotifier {
   void revertDropStatOverride({
     required DecimalId questId,
     required DecimalId itemId,
+    int? phase,
+    String? enemyVersion,
   }) {
     final key = _activeAccountKey;
     if (key == null || _startupError != null) {
@@ -3241,7 +3253,13 @@ final class WorkspaceController extends ChangeNotifier {
     if (list == null) {
       return;
     }
-    list.removeWhere((o) => o.itemId == itemId);
+    list.removeWhere(
+      (o) =>
+          o.itemId == itemId &&
+          (phase == null && enemyVersion == null
+              ? true
+              : o.phase == phase && o.enemyVersion == enemyVersion),
+    );
     if (list.isEmpty) {
       nextOverrides.remove(questId);
     }

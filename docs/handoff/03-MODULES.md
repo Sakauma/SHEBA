@@ -151,6 +151,16 @@
 
 **验收**：A 选中有统计、B 选中无统计、C 未选中有统计，仅 A 可入候选；A 的无统计子关排除。100 场 5400 件、1800 堆，+1 后是 72 件/场；基础 100 点、+50% 后应为 150。改变活动加成礼装会改变此关收益。
 
+### P2.101 真实地图结构与统计准入（存量修复）
+
+**落点**：`adapters/chaldea_data/lib/src/chaldea_catalog_parser.dart`、`packages/game_data/lib/src/{catalog,event_scope}.dart`、`packages/material/lib/src/event_drops.dart`、`app/lib/shell/workspace_controller.dart`、`app/lib/features/events/event_drops_view.dart`。
+
+1. 地图解析同时覆盖 `war.spots[].quests`、既有 `war.quests` 与单独 `quests`；以 `CatalogQuest.variantKey = questId#p{phase}#{enemyVersion}` 去重，重复关卡合为一项，`questsForWar/questsForEvent` 返回全部阶段/版本变体。相同稳定键的冲突按确定性来源优先级 `quests > war.quests > war.spots.quests` 取舍，并把取舍与保留的多阶段说明写入 `DataCatalog.questResolutionNotes`；不静默丢弃可解释差异。
+2. `CatalogQuestDropStat` 记录 Chaldea `freeDrops` 阶段键 `questId * 100 + phase` 的阶段。`DataCatalog` 同时保存按变体/按阶段的掉落索引，`dropStatForQuest` 只匹配同阶段变体；旧 `eventFreeDropsByQuestId` 仅保留单阶段无歧义项，不能用另一阶段或另一区服的统计补齐缺失阶段。无法归属的直接键、未匹配阶段写入解析说明。
+3. `EventScopeFilter` 与 `EventDropEngine` 改为遍历全部任务变体，按变体身份保留候选/排除原因（`excludedQuestVariants`，旧 `excludedQuests` 保持兼容）；只有用户勾选、处于生效区服可刷窗口且具有有效 Chaldea 统计的关卡进入候选。无统计、未勾选、已过期、仅兑换期、未来视无统计、非可重复、无效 AP 都有明确原因。个人掉数修正按阶段/敌人版本限定，不跨阶段生效；未重写求解器。
+
+**验收实测**：A05 探针由 `flat=1 nested=1`（修前 nested=0）通过；新增 parser/engine/生产控制器测试覆盖嵌套/平铺/单独去重、阶段与版本保留、冲突说明、CN/JP 时间窗与统计隔离、同关多阶段掉落/AP/羁绊/样本数不串、全部排除原因及阶段限定修正。`chaldea_data` 新增 2 项且全量 7/7；`game_data` 新增 2 项且全量 15/15；`material` 新增 2 项且全量 18/18；`app` 新增 1 项且受影响事件 UI/控制器回归 7/7，各包 analyze 0 错。
+
 ### P2.04 商店、点数、抽箱与资源返还
 
 **落点**：`packages/material/lib/src/event_rewards/`，对外只暴露 `initialState`、`applyRuns`、`claim` 一类可重放的纯操作。参考 [ItemCenter.calcOneEvent][event-rewards] 的奖励目录，不把上游整场总收益直接赠给计划。

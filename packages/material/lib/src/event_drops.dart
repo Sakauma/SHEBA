@@ -85,6 +85,8 @@ final class DropStatOverride {
     required this.editedAtUtc,
     required this.dataVersion,
     this.unit = 'items_over_runs',
+    this.phase,
+    this.enemyVersion,
   }) {
     if (originalRuns <= 0 || editedRuns <= 0) {
       throw const ShebaError(
@@ -124,6 +126,13 @@ final class DropStatOverride {
   final DateTime editedAtUtc;
   final String dataVersion;
   final String unit;
+  final int? phase;
+  final String? enemyVersion;
+
+  bool appliesTo(CatalogQuest quest) =>
+      quest.questId == questId &&
+      (phase == null || phase == quest.phase) &&
+      (enemyVersion == null || enemyVersion == quest.enemyVersion);
 
   RationalQuantity get originalBasePerRun =>
       RationalQuantity(originalTotalItems, originalRuns);
@@ -155,6 +164,8 @@ final class DropStatOverride {
         'editedAtUtc': editedAtUtc.toUtc().toIso8601String(),
         'dataVersion': dataVersion,
         'unit': unit,
+        'phase': phase,
+        'enemyVersion': enemyVersion,
       };
 
   factory DropStatOverride.fromJson(Map<String, Object?> json) {
@@ -176,6 +187,8 @@ final class DropStatOverride {
       editedAtUtc: DateTime.parse(json['editedAtUtc']! as String).toUtc(),
       dataVersion: (json['dataVersion'] as String?) ?? 'unknown',
       unit: (json['unit'] as String?) ?? 'items_over_runs',
+      phase: (json['phase'] as num?)?.toInt(),
+      enemyVersion: json['enemyVersion'] as String?,
     );
   }
 }
@@ -351,6 +364,7 @@ final class EventDropResolution {
     required List<EventCatalogView> eventViews,
     required Map<DecimalId, EventExclusionReason> excludedEvents,
     required Map<DecimalId, EventExclusionReason> excludedQuests,
+    Map<String, EventExclusionReason> excludedQuestVariants = const {},
   })  : eligibleQuestProfiles = List<QuestProfile>.unmodifiable(
           eligibleQuestProfiles,
         ),
@@ -358,7 +372,11 @@ final class EventDropResolution {
         excludedEvents =
             Map<DecimalId, EventExclusionReason>.unmodifiable(excludedEvents),
         excludedQuests =
-            Map<DecimalId, EventExclusionReason>.unmodifiable(excludedQuests);
+            Map<DecimalId, EventExclusionReason>.unmodifiable(excludedQuests),
+        excludedQuestVariants =
+            Map<String, EventExclusionReason>.unmodifiable(
+          excludedQuestVariants,
+        );
 
   factory EventDropResolution.empty({required Region region}) =>
       EventDropResolution(
@@ -368,6 +386,7 @@ final class EventDropResolution {
         eventViews: const [],
         excludedEvents: const {},
         excludedQuests: const {},
+        excludedQuestVariants: const {},
       );
 
   final Region region;
@@ -376,6 +395,7 @@ final class EventDropResolution {
   final List<EventCatalogView> eventViews;
   final Map<DecimalId, EventExclusionReason> excludedEvents;
   final Map<DecimalId, EventExclusionReason> excludedQuests;
+  final Map<String, EventExclusionReason> excludedQuestVariants;
 }
 
 /// Pure offline event-filtering and rational direct-drop profile engine
@@ -390,15 +410,40 @@ abstract final class EventDropEngine {
     required DecimalId itemId,
     required int editedTotalItems,
     required int editedRuns,
+    int? phase,
+    String? enemyVersion,
     DataPresence<int>? editedTotalGroups,
     DateTime? editedAtUtc,
   }) {
-    final stat = catalog.eventFreeDropsByQuestId[questId];
+    final matchingVariants = catalog.questVariants
+        .where((quest) => quest.questId == questId)
+        .toList(growable: false);
+    final CatalogQuest? questVariant;
+    if (phase != null || enemyVersion != null) {
+      questVariant = catalog.findQuestVariant(
+        questId: questId,
+        phase: phase,
+        enemyVersion: enemyVersion,
+      );
+    } else if (matchingVariants.length == 1) {
+      questVariant = matchingVariants.single;
+    } else {
+      questVariant = null;
+    }
+    final stat =
+        questVariant == null ? null : catalog.dropStatForQuest(questVariant);
     if (stat == null || !stat.hasValidPositiveSamples) {
+      final ambiguous = phase == null &&
+          enemyVersion == null &&
+          matchingVariants.length > 1;
       throw ShebaError(
         kind: ShebaFailureKind.invalidInput,
-        summary: '该关卡缺少有效 Chaldea 掉落统计，不允许手工建关或覆盖。',
-        causeCode: 'event_drops.cannot_override_unrecorded_quest',
+        summary: ambiguous
+            ? '该关卡存在多个阶段，需指定阶段后才能修正掉落。'
+            : '该关卡缺少有效 Chaldea 掉落统计，不允许手工建关或覆盖。',
+        causeCode: ambiguous
+            ? 'event_drops.ambiguous_quest_phase'
+            : 'event_drops.cannot_override_unrecorded_quest',
       );
     }
     if (!stat.items.containsKey(itemId)) {
@@ -423,6 +468,8 @@ abstract final class EventDropEngine {
       editedRuns: editedRuns,
       editedAtUtc: (editedAtUtc ?? DateTime.now().toUtc()).toUtc(),
       dataVersion: catalog.dataVersion,
+      phase: questVariant?.phase,
+      enemyVersion: questVariant?.enemyVersion,
     );
   }
 
@@ -452,8 +499,8 @@ abstract final class EventDropEngine {
       checkFarmingWindowAtUtc: checkFarmingWindowAtUtc,
     );
 
-    final eligibleByQuestId = <DecimalId, EligibleQuestProfile>{
-      for (final eq in eligibility.eligibleQuests) eq.quest.questId: eq,
+    final eligibleByQuestKey = <String, EligibleQuestProfile>{
+      for (final eq in eligibility.eligibleQuests) eq.quest.variantKey: eq,
     };
 
     final allEligibleProfiles = <QuestProfile>[];
@@ -472,19 +519,19 @@ abstract final class EventDropEngine {
           (checkFarmingWindowAtUtc == null ||
               window.isFarmableAt(checkFarmingWindowAtUtc));
 
-      final eventQuests = catalog.questsById.values
+      final eventQuests = catalog.questVariants
           .where(
             (q) =>
                 q.eventId == event.eventId || event.warIds.contains(q.warId),
           )
           .toList()
-        ..sort((a, b) => a.questId.value.compareTo(b.questId.value));
+        ..sort((a, b) => a.variantKey.compareTo(b.variantKey));
 
       var hasAnyValidStats = false;
       final inspections = <EventQuestInspection>[];
 
       for (final quest in eventQuests) {
-        final rawStat = catalog.eventFreeDropsByQuestId[quest.questId];
+        final rawStat = catalog.dropStatForQuest(quest);
         final statValid = rawStat != null &&
             rawStat.hasValidPositiveSamples &&
             quest.isRepeatable &&
@@ -493,7 +540,7 @@ abstract final class EventDropEngine {
           hasAnyValidStats = true;
         }
 
-        final eligibleQuest = eligibleByQuestId[quest.questId];
+        final eligibleQuest = eligibleByQuestKey[quest.variantKey];
         if (eligibleQuest != null) {
           final profile = _buildQuestProfile(
             catalog: catalog,
@@ -510,7 +557,8 @@ abstract final class EventDropEngine {
           allEligibleProfiles.add(profile);
           inspections.add(EventQuestInspection(quest: quest, profile: profile));
         } else {
-          final reason = eligibility.excludedQuests[quest.questId] ??
+          final reason = eligibility.excludedQuestVariants[quest.variantKey] ??
+              eligibility.excludedQuests[quest.questId] ??
               eligibility.excludedEvents[event.eventId] ??
               (statValid
                   ? EventExclusionReason.notSelected
@@ -548,6 +596,7 @@ abstract final class EventDropEngine {
       eventViews: eventViews,
       excludedEvents: eligibility.excludedEvents,
       excludedQuests: eligibility.excludedQuests,
+      excludedQuestVariants: eligibility.excludedQuestVariants,
     );
   }
 
@@ -580,7 +629,7 @@ abstract final class EventDropEngine {
 
     final overrideByItem = <DecimalId, DropStatOverride>{
       for (final o in overrides)
-        if (o.questId == quest.questId && stat.items.containsKey(o.itemId))
+        if (o.appliesTo(quest) && stat.items.containsKey(o.itemId))
           o.itemId: o,
     };
 

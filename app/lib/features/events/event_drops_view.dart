@@ -16,6 +16,13 @@ import '../../shell/workspace_models.dart';
 import 'event_rewards_panel.dart';
 import 'event_scope_state.dart';
 
+String _questUiKeyPart(DecimalId questId, int phase, String enemyVersion) {
+  if (phase == 1 && enemyVersion == 'default') {
+    return questId.value;
+  }
+  return '${questId.value}_p${phase}_$enemyVersion';
+}
+
 /// Desktop Event Selection & Verified Direct-Drop Inspection View (`P2.03`).
 ///
 /// Enforces `eligible = userSelectedEvents ∩ validChaldeaStats ∩ openFarmingWindow`,
@@ -71,14 +78,28 @@ final class _EventDropsViewState extends State<EventDropsView> {
     required String itemName,
   }) async {
     final catalog = _controller.activeRosterCatalog;
-    final rawStat = catalog?.eventFreeDropsByQuestId[profile.questId];
+    final questVariant = catalog?.findQuestVariant(
+      questId: profile.questId,
+      phase: profile.phase,
+      enemyVersion: profile.enemyVersion,
+    );
+    final rawStat = questVariant == null
+        ? null
+        : catalog?.dropStatForQuest(questVariant);
     if (rawStat == null) {
       return;
     }
     final existingOverride = _controller.activeEventScopeState
         .overridesByQuestId[profile.questId]
         ?.cast<DropStatOverride?>()
-        .firstWhere((o) => o?.itemId == rate.itemId, orElse: () => null);
+        .firstWhere(
+          (o) =>
+              o?.itemId == rate.itemId &&
+              (o?.phase == null ||
+                  (o?.phase == profile.phase &&
+                      o?.enemyVersion == profile.enemyVersion)),
+          orElse: () => null,
+        );
 
     final initialItems =
         existingOverride?.editedTotalItems ?? (rawStat.items[rate.itemId] ?? 0);
@@ -104,6 +125,8 @@ final class _EventDropsViewState extends State<EventDropsView> {
       itemId: rate.itemId,
       editedTotalItems: result.editedItems,
       editedRuns: result.editedRuns,
+      phase: profile.phase,
+      enemyVersion: profile.enemyVersion,
       editedTotalGroups: result.editedGroups == null
           ? const DataPresence<int>.missing(reason: 'missing_group_stack_count')
           : DataPresence<int>.present(result.editedGroups!),
@@ -759,6 +782,8 @@ final class _EventDropsViewState extends State<EventDropsView> {
                           _controller.revertDropStatOverride(
                         questId: inspection.profile!.questId,
                         itemId: itemId,
+                        phase: inspection.profile!.phase,
+                        enemyVersion: inspection.profile!.enemyVersion,
                       ),
                     )
                   else
@@ -790,12 +815,17 @@ final class _EligibleQuestCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.shebaColors;
     final prov = profile.dropStatProvenance;
+    final questKey = _questUiKeyPart(
+      profile.questId,
+      profile.phase,
+      profile.enemyVersion,
+    );
     final sampleRegionLabel = prov.sampleRegion == null
         ? '未知样本区服'
         : '样本：${prov.sampleRegion!.displayName}';
 
     return Container(
-      key: Key('event_quest_card_${profile.questId.value}'),
+      key: Key('event_quest_card_$questKey'),
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -851,7 +881,7 @@ final class _EligibleQuestCard extends StatelessWidget {
           const SizedBox(height: 8),
           for (final rate in profile.effectiveRatesByItem.values)
             _DropRateRow(
-              questId: profile.questId,
+              questKey: questKey,
               rate: rate,
               itemName:
                   catalog.findItem(rate.itemId)?.name ?? '道具 #${rate.itemId.value}',
@@ -869,14 +899,14 @@ final class _EligibleQuestCard extends StatelessWidget {
 
 final class _DropRateRow extends StatelessWidget {
   const _DropRateRow({
-    required this.questId,
+    required this.questKey,
     required this.rate,
     required this.itemName,
     required this.onEdit,
     required this.onRevert,
   });
 
-  final DecimalId questId;
+  final String questKey;
   final EffectiveDropRate rate;
   final String itemName;
   final VoidCallback onEdit;
@@ -944,7 +974,7 @@ final class _DropRateRow extends StatelessWidget {
               Text(
                 '期望 $effectiveText/场',
                 key: Key(
-                  'quest_drop_effective_${questId.value}_${rate.itemId.value}',
+                  'quest_drop_effective_${questKey}_${rate.itemId.value}',
                 ),
                 style: TextStyle(
                   fontSize: 13,
@@ -955,7 +985,7 @@ final class _DropRateRow extends StatelessWidget {
               ),
               TextButton(
                 key: Key(
-                  'quest_drop_edit_${questId.value}_${rate.itemId.value}',
+                  'quest_drop_edit_${questKey}_${rate.itemId.value}',
                 ),
                 onPressed: onEdit,
                 style: TextButton.styleFrom(
@@ -967,7 +997,7 @@ final class _DropRateRow extends StatelessWidget {
               if (rate.isUserOverridden)
                 TextButton(
                   key: Key(
-                    'quest_drop_revert_${questId.value}_${rate.itemId.value}',
+                    'quest_drop_revert_${questKey}_${rate.itemId.value}',
                   ),
                   onPressed: onRevert,
                   style: TextButton.styleFrom(
@@ -1010,7 +1040,13 @@ final class _ExcludedQuestCard extends StatelessWidget {
     };
 
     return Container(
-      key: Key('event_excluded_quest_${inspection.quest.questId.value}'),
+      key: Key(
+        'event_excluded_quest_${_questUiKeyPart(
+          inspection.quest.questId,
+          inspection.quest.phase,
+          inspection.quest.enemyVersion,
+        )}',
+      ),
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(

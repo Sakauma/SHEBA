@@ -39,15 +39,21 @@ final class EventEligibilityReport {
     required List<EligibleQuestProfile> eligibleQuests,
     required Map<DecimalId, EventExclusionReason> excludedEvents,
     required Map<DecimalId, EventExclusionReason> excludedQuests,
+    Map<String, EventExclusionReason> excludedQuestVariants = const {},
   })  : eligibleQuests = List<EligibleQuestProfile>.unmodifiable(eligibleQuests),
         excludedEvents =
             Map<DecimalId, EventExclusionReason>.unmodifiable(excludedEvents),
         excludedQuests =
-            Map<DecimalId, EventExclusionReason>.unmodifiable(excludedQuests);
+            Map<DecimalId, EventExclusionReason>.unmodifiable(excludedQuests),
+        excludedQuestVariants =
+            Map<String, EventExclusionReason>.unmodifiable(
+          excludedQuestVariants,
+        );
 
   final List<EligibleQuestProfile> eligibleQuests;
   final Map<DecimalId, EventExclusionReason> excludedEvents;
   final Map<DecimalId, EventExclusionReason> excludedQuests;
+  final Map<String, EventExclusionReason> excludedQuestVariants;
 }
 
 /// Enforces the strict eligibility gate:
@@ -68,6 +74,11 @@ abstract final class EventScopeFilter {
     final eligible = <EligibleQuestProfile>[];
     final excludedEvents = <DecimalId, EventExclusionReason>{};
     final excludedQuests = <DecimalId, EventExclusionReason>{};
+    final excludedQuestVariants = <String, EventExclusionReason>{};
+    void excludeQuest(CatalogQuest quest, EventExclusionReason reason) {
+      excludedQuests[quest.questId] = reason;
+      excludedQuestVariants[quest.variantKey] = reason;
+    }
 
     for (final event in catalog.eventsById.values) {
       if (!selectedEventIds.contains(event.eventId)) {
@@ -88,10 +99,13 @@ abstract final class EventScopeFilter {
         continue;
       }
 
-      final eventQuests = catalog.questsById.values.where(
-        (q) =>
-            q.eventId == event.eventId || event.warIds.contains(q.warId),
-      );
+      final eventQuests = catalog.questVariants
+          .where(
+            (q) =>
+                q.eventId == event.eventId || event.warIds.contains(q.warId),
+          )
+          .toList()
+        ..sort((a, b) => a.variantKey.compareTo(b.variantKey));
 
       var eventHasAnyEligible = false;
       var sawFutureSightNoStats = false;
@@ -103,7 +117,7 @@ abstract final class EventScopeFilter {
         if (selectedQuestIds != null &&
             !selectedQuestIds.contains(quest.questId)) {
           sawDeselectedQuest = true;
-          excludedQuests[quest.questId] = EventExclusionReason.notSelected;
+          excludeQuest(quest, EventExclusionReason.notSelected);
           continue;
         }
         if (checkFarmingWindowAtUtc != null) {
@@ -112,32 +126,28 @@ abstract final class EventScopeFilter {
               (quest.closedAtUtc != null &&
                   !checkFarmingWindowAtUtc.isBefore(quest.closedAtUtc!))) {
             sawQuestOutsideWindow = true;
-            excludedQuests[quest.questId] =
-                EventExclusionReason.outsideFarmingWindow;
+            excludeQuest(quest, EventExclusionReason.outsideFarmingWindow);
             continue;
           }
         }
         if (!quest.isRepeatable) {
-          excludedQuests[quest.questId] =
-              EventExclusionReason.notRepeatableQuest;
+          excludeQuest(quest, EventExclusionReason.notRepeatableQuest);
           continue;
         }
         if (quest.apCost <= 0 && !quest.hasNonApEntryCost) {
-          excludedQuests[quest.questId] = EventExclusionReason.invalidApCost;
+          excludeQuest(quest, EventExclusionReason.invalidApCost);
           continue;
         }
 
-        final stat = catalog.eventFreeDropsByQuestId[quest.questId];
+        final stat = catalog.dropStatForQuest(quest);
         if (stat == null || !stat.hasValidPositiveSamples) {
           if (region == Region.cn &&
               window.evidenceKind == TimeEvidenceKind.estimatedFromJp) {
             sawFutureSightNoStats = true;
-            excludedQuests[quest.questId] =
-                EventExclusionReason.futureSightWithoutStats;
+            excludeQuest(quest, EventExclusionReason.futureSightWithoutStats);
           } else {
             sawMissingStats = true;
-            excludedQuests[quest.questId] =
-                EventExclusionReason.noValidChaldeaStats;
+            excludeQuest(quest, EventExclusionReason.noValidChaldeaStats);
           }
           continue;
         }
@@ -174,10 +184,17 @@ abstract final class EventScopeFilter {
       }
     }
 
+    final eligibleQuestIds = <DecimalId>{
+      for (final entry in eligible) entry.quest.questId,
+    };
+    excludedQuests.removeWhere(
+      (questId, _) => eligibleQuestIds.contains(questId),
+    );
     return EventEligibilityReport(
       eligibleQuests: eligible,
       excludedEvents: excludedEvents,
       excludedQuests: excludedQuests,
+      excludedQuestVariants: excludedQuestVariants,
     );
   }
 }

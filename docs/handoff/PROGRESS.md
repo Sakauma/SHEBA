@@ -48,6 +48,8 @@
 | P1.102 | 账号导入兼容与登录计数缺失（存量修复） | 03 | VERIFIED | `CaptureDecoder` 将大 Base64 字母表校验改为有界线性检查，保留体积/深度/条数及畸形拒绝；仅从唯一同账号 `cache.updated.userLogin` 白名单补齐缺失登录行，主表优先、异账号拒绝、删除/歧义/匿名保持未知、纯增量仍拒绝。登录计数经 `DataPresence`/可空配置传入攒石台账：未知不生成依赖计数的日常/累计收益，保留已知余额、周常/月常与已知来源；补齐未知、确认 0、确认非零及仅连续天数未知四组回归。合成 CN01–08 8/8、原 import_parser_test 7/7、account 全量 26/26 且 analyze 0；quartz 全量 13/13 且 analyze 0；app 新增 3/3、p3_03 与 p3_04 UI 回归 5/5 且 analyze 0。 |
 | P1.103 | 真实导入入口的统一分类投影（存量修复） | 03 | VERIFIED | 新增 `CatalogImportClassifier` 与 `projectSnapshotClassification`，文件/字节/文件桥统一按生效区服已核对目录分类；Layer-2 仍存未分类原始事实，界面/报告/图鉴/羁绊读取动态投影，缺目录保留 ID+未知，目录刷新/切服/回滚后重算且原快照与哈希不变，跨目录状态重复导入去重。A11 入口探针由 `kinds=[unknown, unknown] reportServants=0` 修为 `kinds=[servant, servant] reportServants=2`；新增 4 项生产链路测试覆盖双加载顺序、CN/JP 同 ID 隔离、文件/字节/文件桥三入口、目录更新与回滚、不可变与幂等；account 26/26 且 analyze 0，app analyze 0 且新增+受影响回归 17/17，P1.102 回归 3/3。 |
 
+| P2.101 | 真实地图结构与统计准入（存量修复） | 03 | VERIFIED | `ChaldeaCatalogParser` 同时解析 `war.spots[].quests`、`war.quests` 与单独 `quests`，按 `(questId, phase, enemyVersion)` 稳定身份去重并保留全部变体；冲突按 `quests > war.quests > war.spots.quests` 确定性取舍并写入 `questResolutionNotes`。`freeDrops` 阶段键按任务阶段归属，缺失阶段不借用其他阶段/区服统计；`EventScopeFilter`/`EventDropEngine` 按变体执行用户勾选、可刷窗口、有效 Chaldea 统计三重准入并给出逐项排除原因，个人修正按阶段/版本限定，未改求解器。A05 探针由 nested=0 修为 `flat=1 nested=1` 通过；新增 parser 2/2（全量 7/7）、game_data 2/2（全量 15/15）、material 2/2（全量 18/18）、生产控制器 1/1 且事件 UI/控制器受影响回归 7/7，各包 analyze 0。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。
