@@ -458,9 +458,11 @@ final class WorkspaceController extends ChangeNotifier {
     final resolvedChoiceId =
         explicitChoice ??
         matchedStep?.choiceId ??
-        ((problem?.request.choices.length ?? 0) == 1
-            ? problem!.request.choices.first.id
-            : '');
+        ((problem?.request.choices.any((c) => c.id == stepId) ?? false)
+            ? stepId
+            : ((problem?.request.choices.length ?? 0) == 1
+                  ? problem!.request.choices.first.id
+                  : ''));
     final resolvedLocks = applicableLockIds != null
         ? <String>{
             for (final id in applicableLockIds)

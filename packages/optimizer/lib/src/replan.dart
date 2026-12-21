@@ -510,9 +510,26 @@ abstract final class ExecutionReplanEngine {
     final nextPeople = <SolverPerson>[];
     for (final p in baseRequest.people) {
       final keptStones = <SolverStoneMilestone>[];
+      final claimedRanksForGroup = <int>{
+        for (final id in claimedCanonicalRewardIds)
+          if (RegExp('^bond/${RegExp.escape(p.id)}/(\\d+)\$').firstMatch(id)
+              case final match?)
+            int.parse(match.group(1)!),
+      };
+      var legacyOrdinal = 0;
       for (final ms in p.stones) {
-        final canonicalKey = ms.rewardId ?? 'bond/${p.id}/${ms.at}';
-        if (claimedCanonicalRewardIds.contains(canonicalKey)) {
+        String? canonicalKey = ms.rewardId;
+        if (canonicalKey == null) {
+          final legacyKey = 'bond/${p.id}/${ms.at}';
+          if (claimedCanonicalRewardIds.contains(legacyKey)) {
+            canonicalKey = legacyKey;
+          } else if (claimedRanksForGroup.contains(6 + legacyOrdinal)) {
+            canonicalKey = 'bond/${p.id}/${6 + legacyOrdinal}';
+          }
+          legacyOrdinal++;
+        }
+        if (canonicalKey != null &&
+            claimedCanonicalRewardIds.contains(canonicalKey)) {
           dedupedRewards.add(canonicalKey);
           continue;
         }

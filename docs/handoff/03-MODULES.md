@@ -308,6 +308,17 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 
 测试：`packages/optimizer` Flutter 测试 27/27、analyze 0；`app` 全量 90/90、analyze 0；`account` 26/26、`bond` 15/15（未改）；`check.cjs` 通过（45 步 ID / optimizer 26 Node 例 / UI 3968）。旧 `window_cashflow` 的 10 币分支数断言由完整最大化2分支更新为含少买/不买/混购的5合法分支（不放宽约束）。未执行 Windows Release/干净机/真实账号独立复验。
 
+### P4.105 正式入口联测与批末交付复核
+
+**落点**：`app/lib/shell/workspace_controller.dart`（真实 choice/旧结构发石身份兼容）、`packages/optimizer/lib/src/replan.dart`（旧无 rewardId 的羁绊石门槛兼容）、新增仓库回归 `app/test/account_planner_audit_test.dart`。
+
+1. **A07 真实入口**：`recordActivePlanProgress(stepId:'A')` 当求解尚未完成/无步骤时，直接按请求中真实 choice ID 解析实际选择，再只绑定其适用锁；A/B 各5固定锁下给 A 记2次得 `{A:3,B:5}`，不因缺少显式 actualChoiceId 参数而漏记。
+2. **A09 旧结构兼容**：新编译请求仍必须携带稳定 `bond/<组>/<等级>` rewardId；对旧请求缺 rewardId 的门槛，保留旧 key 兼容，并在同组已领 canonical ID 从6开始的连续等级时，按门槛顺序补认该身份，避免旧数据重排重复预测，同时不误删更高等级。新增的稳定 ID 编译→同步回归仍做主路径。
+3. **批末回归固定**：将任务包提供的 A05、A07–A11 合成审计探针纳入仓库 `app/test/account_planner_audit_test.dart`（仅补类型/忽略 lint，不改断言）；其中 A05/A10/A11 走正式 catalog/import/account 报告入口，A07 走控制器重排入口，A08 走奖励编译器，A09 走重排去重。另有 P4.102–P4.104 的生产页面/依赖测试作为 J0–J4、截断与现金流基线。
+4. **批末基线实测**：`check.cjs` PASS（47 步 ID、optimizer 26 Node 例、UI 3968）；`node packages/optimizer/demo.cjs` 离线样例输出（含 totalBond/weightedBond/stones/lockShortfall）正常退出；optimizer analyze0 + Flutter 27/27；app analyze0 + 全量 96/96（含新增审计6项）；account 26/26、bond 15/15 回归；P4.103 app/optimizer 测试与 P4.104 组件/生产入口测试均通过。J0–J4 实际对照与逐卡 SHA/验证范围、人工复验路径、未测边界见 `artifacts/P4.105/verification.md`。
+
+**边界**：未测独立 Windows 主机/Release 实机、干净机、真实游戏账号、FGOCapture 外部软件、BBChannel/战斗模拟实机；本批目标不含上述外部验证，不将其标为已验。当前无发布阻塞（远端 main 与本地一致，收据齐全）。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界
