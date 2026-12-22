@@ -338,6 +338,15 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 4. **曲线、比较、正式求解与重排口径一致**：预算标签含“枚”时 `PlannerInputIdentity.optionsForDraft` 只设 `appleCountLimit=budgetUnits` 不设 `grossLimit`；`SolverCurveRequest.budgetIsAppleCount` 让 QuickJS 曲线上每个格点覆写 `appleCountLimit` 而非 `grossLimit`；缓存键区分枚数轴/AP 轴。标签为 `AP` 时预算直接作为毛 AP，不再乘以金苹果面额。`actualSpent/remainingBudget` 在枚数预算下按 `apples` 总数计算，AP 预算按 `grossAppleAp`；求解结果仍保留 `grossAppleAp/netAppleAp`、每类 `applesUsed/returned`、库存/预留/分类上限及投入、返还与净额逐项守恒，重放对总枚数、毛 AP 与四类资源分别校验。R7：`actMax=80`、仅两枚银苹果各 40、自然 40、预算 1 枚时三场需 120 判冲突不可采纳；预算 2 枚时 `silver=2,gross=80,returned=0`，曲线 1 枚点也无方案。预算 0 枚不消耗苹果。
 5. **验收实测**：新增仓库回归 `p4_202_window_budget_test.dart` 4/4（复制到基线为 0/4）；app 全量 105/105、app analyze 0；optimizer Dart 27/27、Node 26/26（新增跨种类枚数/曲线用例）、optimizer analyze 0；`node docs/handoff/ops/check.cjs` 通过（27 Node 例、48 step IDs、3968 UI 样例）。原始审计应用探针由基线 `+2 -11`、P4.201 后 `+6 -7` 修到 `+9 -3`：本卡 R1/R3/R7 通过；剩余 R2（P4.203）、R6（P4.206）、R9（P4.204）。未执行 Release 实机/真实账号/外部软件验证。
 
+### P4.203 关卡模板许可空集与跨页失效
+
+**落点**：`app/lib/shell/workspace_controller.dart`、`app/lib/features/bond/bond_overview_view.dart`、`app/lib/features/planner/planner_problem_assembler.dart`、新增回归 `app/test/features/p4_203_template_permission_test.dart`。
+
+1. **三态许可语义**：`approvedTemplatesByQuestId` 中**缺失该关卡键**＝旧存档/未配置，默认允许所有 `approved=true` 且适用该关卡的模板；**存在显式空列表 `[]`**＝用户取消该关卡全部模板许可，不允许任何模板；**存在非空列表**＝白名单子集（支持裸 `templateId` 或精确 `templateId@revision`）。`setQuestApprovedTemplates` 始终写入排序后的列表（空集合写 `[]`，不再删除键）；`EventScopeState.toInputsJson/fromInputsJson` 原样保留存在的空列表并在 SQLite 重启后恢复。
+2. **真页面与空集恢复**：`bond_overview_view.dart` 以 `rawAllowed != null` 判定已配置，仅 `approved` 模板可显示选中/可交互；显式空集时该关全部许可 FilterChip 均未选中，不静默勾回其它 approved 模板。点击取消最后一支写回空列表，候选为 0；重新点击该模板写回 `{templateId}` 并恢复候选。
+3. **组装器与采纳阻断**：`PlannerProblemAssembler` 对 `approvedList != null` 一律按白名单过滤（含空列表），空列表记录 `template_not_approved_for_quest` 并说明显式取消全部模板，候选为空；无硬目标来源时问题无解，评估不得给出可采纳旧方案。模板撤销认可（`approved=false`）、修订后 `@旧revision` 失配、模板重置删除后残留白名单，均不会回退或借用其它模板；裸 id 白名单继续允许该模板后续修订，符合既有许可契约。模板/范围变更经 `_recomputeBondOverview`/`_recomputeEventDrops` → `_markAutoPlannerDirty` 立即清除该账号所有标签的整案与分段采纳并触发当前页重算，非活动页切回按 P4.201 完整指纹过期重算。
+4. **验收实测**：新增回归 `p4_203_template_permission_test.dart` 4/4（真页面取消最后 T1 后 T1/T2 均未选中、B 候选 0、不可采纳，重勾恢复；显式空集 SQLite 重启后仍阻断；缺失键旧存档默认语义保持；修订 token 失配、撤销/恢复认可、双标签切换与重置删除不回退）。复制到基线为 1/4（三项许可修复用例失败）；app 全量 109/109、app analyze 0；原始审计应用探针由 P4.202 后 `+9 -3` 修到 `+10 -2`：R2 通过（取消唯一 T1 后 `Bchoices=0`、`T1selected=false T2selected=false`），剩余 R6（P4.206）、R9（P4.204）。未执行 Release 实机/真实账号/外部软件；未新增模板删除按钮，只验证重置删除后残留许可不回退。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

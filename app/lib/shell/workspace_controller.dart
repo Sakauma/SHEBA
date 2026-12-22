@@ -3594,9 +3594,9 @@ final class WorkspaceController extends ChangeNotifier {
     return newId;
   }
 
-  /// Persists an explicit per-quest template whitelist. An empty whitelist
-  /// means "all approved templates that apply to the quest"; a non-empty list
-  /// limits candidates to those template IDs/revisions.
+  /// Persists an explicit per-quest template whitelist. A missing map key is
+  /// the legacy/unconfigured state ("all approved templates that apply to the
+  /// quest"); an explicit empty list means no template is permitted.
   void setQuestApprovedTemplates(DecimalId questId, Set<String> templateIds) {
     final key = _activeAccountKey;
     if (key == null) {
@@ -3610,11 +3610,7 @@ final class WorkspaceController extends ChangeNotifier {
     };
     final sorted = templateIds.where((id) => id.trim().isNotEmpty).toList()
       ..sort();
-    if (sorted.isEmpty) {
-      nextMap.remove(questId);
-    } else {
-      nextMap[questId] = sorted;
-    }
+    nextMap[questId] = sorted;
     _persistEventScopeState(
       key,
       current.copyWith(approvedTemplatesByQuestId: nextMap),

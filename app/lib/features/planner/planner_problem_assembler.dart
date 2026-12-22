@@ -654,12 +654,13 @@ abstract final class PlannerProblemAssembler {
         final templateRevisionKey =
             '${candidateTemplate.templateId}@${candidateTemplate.revision}';
         if (approvedList != null &&
-            approvedList.isNotEmpty &&
             !approvedList.contains(candidateTemplate.templateId) &&
             !approvedList.contains(templateRevisionKey)) {
           addIssue(
             'template_not_approved_for_quest',
-            '关卡 ${profile.questId.value} 已认可模板列表不包含 ${candidateTemplate.name} r${candidateTemplate.revision}。',
+            approvedList.isEmpty
+                ? '关卡 ${profile.questId.value} 已显式取消全部模板许可，不包含 ${candidateTemplate.name} r${candidateTemplate.revision}。'
+                : '关卡 ${profile.questId.value} 已认可模板列表不包含 ${candidateTemplate.name} r${candidateTemplate.revision}。',
             entityId:
                 '${profile.questId.value}:${candidateTemplate.templateId}',
           );

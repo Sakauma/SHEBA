@@ -629,32 +629,33 @@ final class _BondFormationWorkbench extends StatelessWidget {
                                           .activeEventScopeState
                                           .approvedTemplatesByQuestId[quest
                                           .questId];
-                                  final explicit =
-                                      rawAllowed != null &&
-                                      rawAllowed.isNotEmpty;
-                                  final selected = explicit
-                                      ? rawAllowed.contains(item.templateId) ||
-                                            rawAllowed.contains(
-                                              '${item.templateId}@${item.revision}',
-                                            )
-                                      : item.approved;
+                                  final explicit = rawAllowed != null;
+                                  final selected =
+                                      item.approved &&
+                                      (explicit
+                                          ? rawAllowed.contains(item.templateId) ||
+                                                rawAllowed.contains(
+                                                  '${item.templateId}@${item.revision}',
+                                                )
+                                          : true);
                                   return FilterChip(
                                     key: Key(
                                       'quest_template_${quest.questId.value}_${item.templateId}',
                                     ),
                                     label: Text(item.name),
                                     selected: selected,
-                                    onSelected: (_) {
+                                    onSelected: item.approved ? (_) {
                                       final next = <String>{
                                         for (final candidate in state.templates)
-                                          if (explicit
-                                              ? rawAllowed.contains(
-                                                      candidate.templateId,
-                                                    ) ||
-                                                    rawAllowed.contains(
-                                                      '${candidate.templateId}@${candidate.revision}',
-                                                    )
-                                              : candidate.approved)
+                                          if (candidate.approved &&
+                                              (explicit
+                                                  ? rawAllowed.contains(
+                                                        candidate.templateId,
+                                                      ) ||
+                                                        rawAllowed.contains(
+                                                          '${candidate.templateId}@${candidate.revision}',
+                                                        )
+                                                  : true))
                                             candidate.templateId,
                                       };
                                       if (next.contains(item.templateId)) {
@@ -666,7 +667,7 @@ final class _BondFormationWorkbench extends StatelessWidget {
                                         quest.questId,
                                         next,
                                       );
-                                    },
+                                    } : null,
                                   );
                                 },
                               ),
