@@ -154,6 +154,7 @@ final class AuditCatalog implements CatalogTransportPort {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tmp;
   late AppDependencies deps;
   late AccountKey account;
@@ -226,9 +227,13 @@ void main() {
         ],
       ),
     );
+    final steps =
+        c.activeTab!.evaluation!.solverPayload!.stepBreakdowns;
+    final stepA = steps.firstWhere((step) => step.choiceId == 'A');
     expect(
       await c.recordActivePlanProgress(
-        stepId: 'A',
+        stepId: 'step_${stepA.stepIndex}',
+        actualChoiceId: 'A',
         runsDelta: 2,
         eventId: 'evt',
       ),

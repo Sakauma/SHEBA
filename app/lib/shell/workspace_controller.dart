@@ -302,6 +302,15 @@ final class WorkspaceController extends ChangeNotifier {
   final Map<AccountKey, TemplateInvalidationNotice> _lastInvalidationByAccount =
       {};
   int _execEventSerial = 0;
+  final Map<
+    String,
+    ({String accountKey, String planId, int planRevision, String? inputHash})
+  >
+  _allocatedExecutionOperations =
+      <
+        String,
+        ({String accountKey, String planId, int planRevision, String? inputHash})
+      >{};
 
   bool get comparisonVisible => _comparisonVisible;
   PlannerPreferenceMode? get comparisonMode => _comparisonMode;
@@ -380,7 +389,21 @@ final class WorkspaceController extends ChangeNotifier {
     if (key != null) {
       _hydrateExecutionLedger(key);
     }
-    return 'exec_${++_execEventSerial}';
+    final id = 'exec_${++_execEventSerial}';
+    final tab = activeTab;
+    if (key != null && tab != null && tab.planDraft != null) {
+      final problem = _problemForActiveDraft(key);
+      final inputHash = _currentEffectiveInputHash(tab);
+      if (problem != null) {
+        _allocatedExecutionOperations[id] = (
+          accountKey: key.value,
+          planId: tab.key.instanceUuid,
+          planRevision: problem.planRevision,
+          inputHash: inputHash,
+        );
+      }
+    }
+    return id;
   }
 
   /// Per-lock net completed runs for the active tab, keyed by the lock IDs
@@ -438,10 +461,14 @@ final class WorkspaceController extends ChangeNotifier {
     String? choiceId,
     Iterable<String>? applicableLockIds,
     int? planRevision,
+    String? expectedAccountKey,
+    String? expectedPlanId,
+    String? expectedInputHash,
   }) async {
     final key = _activeAccountKey;
     final tab = activeTab;
-    if (key == null || tab == null || runsDelta <= 0) {
+    final draft = tab?.planDraft;
+    if (key == null || tab == null || draft == null || runsDelta <= 0) {
       return false;
     }
     if (operationId != null &&
@@ -449,124 +476,119 @@ final class WorkspaceController extends ChangeNotifier {
         operationId != eventId) {
       return false;
     }
-    _hydrateExecutionLedger(key);
     final planId = tab.key.instanceUuid;
+    if (expectedAccountKey != null &&
+        expectedAccountKey.isNotEmpty &&
+        expectedAccountKey != key.value) {
+      return false;
+    }
+    if (expectedPlanId != null &&
+        expectedPlanId.isNotEmpty &&
+        expectedPlanId != planId) {
+      return false;
+    }
+    _hydrateExecutionLedger(key);
     final resolvedEventId =
         eventId ?? operationId ?? 'exec_${++_execEventSerial}';
     _noteExecutionSerial(resolvedEventId);
-    final nowUtc = DateTime.now().toUtc();
+    // An already-recorded operation id is always a dedupe/rejection, never a
+    // second row. This check deliberately precedes current-plan validity so a
+    // safe retry of a previously committed operation stays idempotent even
+    // after the plan advanced to a newer revision.
+    if (_executionLedger
+        .listForPlan(accountKey: key, planId: planId)
+        .any((event) => event.eventId == resolvedEventId)) {
+      return false;
+    }
+    final allocation = _allocatedExecutionOperations[resolvedEventId];
+    if (allocation != null &&
+        (allocation.accountKey != key.value ||
+            allocation.planId != planId)) {
+      return false;
+    }
     final problem = _problemForActiveDraft(key);
-    final steps =
-        tab.evaluation?.solverPayload?.stepBreakdowns ??
-        const <PlannerStepBreakdown>[];
-    PlannerStepBreakdown? matchedStep;
+    if (problem == null || problem.hardConstraintError != null) {
+      return false;
+    }
+    final currentInputHash = _currentEffectiveInputHash(tab);
+    if (currentInputHash == null ||
+        draft.effectiveInputHash != currentInputHash) {
+      return false;
+    }
+    if (expectedInputHash != null &&
+        expectedInputHash.isNotEmpty &&
+        expectedInputHash != currentInputHash) {
+      return false;
+    }
+    if (allocation != null &&
+        (allocation.planRevision != problem.planRevision ||
+            (allocation.inputHash != null &&
+                allocation.inputHash != currentInputHash))) {
+      return false;
+    }
+    // Only a current, replay-valid, adoptable result produced for this exact
+    // account/draft/snapshot/request can back a new progress event.
+    if (!_isEvaluationCurrentForTab(tab)) {
+      return false;
+    }
+    final payload = tab.evaluation!.solverPayload!;
+    final steps = payload.stepBreakdowns;
+    if (steps.isEmpty) {
+      return false;
+    }
+    final matchedStep = steps
+        .where((step) => stepId == 'step_${step.stepIndex}')
+        .firstOrNull;
+    if (matchedStep == null) {
+      return false;
+    }
+    final resolvedRevision = planRevision ?? problem.planRevision;
+    if (resolvedRevision < 1 || resolvedRevision != problem.planRevision) {
+      return false;
+    }
     final explicitChoice = actualChoiceId ?? choiceId;
-    final requestChoices = problem?.request.choices ?? const <SolverChoice>[];
-    if (explicitChoice == null) {
-      final trailing = RegExp(r'(\d+)$').firstMatch(stepId)?.group(1);
-      final parsedIndex = trailing == null ? null : int.tryParse(trailing);
-      if (parsedIndex != null &&
-          parsedIndex >= 0 &&
-          parsedIndex < steps.length) {
-        matchedStep = steps[parsedIndex];
-      }
-      matchedStep ??= steps
-          .where((s) => s.choiceId == stepId || s.questId == stepId)
-          .firstOrNull;
-      if (matchedStep == null) {
-        final normalized = stepId.toLowerCase();
-        for (final step in steps) {
-          if ((step.choiceId.isNotEmpty &&
-                  normalized.contains(step.choiceId.toLowerCase())) ||
-              (step.questId.isNotEmpty &&
-                  normalized.contains(step.questId.toLowerCase())) ||
-              (step.teamId.isNotEmpty &&
-                  normalized.contains(step.teamId.toLowerCase()))) {
-            matchedStep = step;
-            break;
-          }
-        }
-      }
-      matchedStep ??= steps.length == 1 ? steps.first : null;
-    }
-    // P4.306: when real plan steps exist, numeric step ids must exist and an
-    // explicit actual choice must be a legal compiled choice compatible with
-    // that step's event/quest/window. step_0 + another stage is rejected.
-    PlannerStepBreakdown? stepForValidation;
-    if (steps.isNotEmpty) {
-      if (explicitChoice != null) {
-        final trailing = RegExp(r'(\d+)$').firstMatch(stepId)?.group(1);
-        final parsedIndex = trailing == null ? null : int.tryParse(trailing);
-        final isIndexedStep =
-            stepId.toLowerCase().startsWith('step_') && parsedIndex != null;
-        if (isIndexedStep) {
-          if (parsedIndex < 0 || parsedIndex >= steps.length) {
-            return false;
-          }
-          stepForValidation = steps[parsedIndex];
-        } else {
-          stepForValidation = steps
-              .where(
-                (s) =>
-                    s.choiceId == stepId ||
-                    s.questId == stepId ||
-                    (s.choiceId.isNotEmpty && stepId.contains(s.choiceId)),
-              )
-              .firstOrNull;
-        }
-      } else {
-        stepForValidation = matchedStep;
-        if (stepForValidation == null) {
-          return false;
-        }
-      }
-    }
-    if (explicitChoice != null && problem != null) {
-      final choice = requestChoices
-          .where((c) => c.id == explicitChoice)
-          .firstOrNull;
-      if (choice == null) {
-        return false;
-      }
-      if (stepForValidation != null) {
-        final stepRef = requestChoices
-            .where((c) => c.id == stepForValidation!.choiceId)
-            .firstOrNull;
-        final expectedWindow = stepForValidation.windowId.isNotEmpty
-            ? stepForValidation.windowId
-            : (stepRef?.window ?? '');
-        final expectedEvent = stepForValidation.eventId.isNotEmpty
-            ? stepForValidation.eventId
-            : (stepRef?.event ?? '');
-        final expectedQuest = stepForValidation.questId.isNotEmpty
-            ? stepForValidation.questId
-            : (stepRef?.quest ?? '');
-        if ((expectedWindow.isNotEmpty && choice.window != expectedWindow) ||
-            (expectedEvent.isNotEmpty && choice.event != expectedEvent) ||
-            (expectedQuest.isNotEmpty && choice.quest != expectedQuest)) {
-          return false;
-        }
-      }
-    }
-    final resolvedChoiceId =
-        explicitChoice ??
-        matchedStep?.choiceId ??
-        ((requestChoices.any((c) => c.id == stepId))
-            ? stepId
-            : (requestChoices.length == 1 ? requestChoices.first.id : ''));
-    if (resolvedChoiceId.isEmpty) {
+    if (explicitChoice == null || explicitChoice.isEmpty) {
       return false;
     }
-    if (problem != null &&
-        requestChoices.isNotEmpty &&
-        !requestChoices.any((c) => c.id == resolvedChoiceId)) {
+    final request = problem.request;
+    final choice = request.choices
+        .where((candidate) => candidate.id == explicitChoice)
+        .firstOrNull;
+    if (choice == null || !choice.approved) {
       return false;
     }
-    // Covering locks are derived from the actual compiled choice; callers may
-    // not inject locks that do not cover that choice.
+    if (!request.selectedEvents.contains(choice.event) ||
+        !request.windows.any((window) => window.id == choice.window)) {
+      return false;
+    }
+    final stepRef = request.choices
+        .where((candidate) => candidate.id == matchedStep.choiceId)
+        .firstOrNull;
+    if (stepRef == null) {
+      return false;
+    }
+    final expectedWindow = matchedStep.windowId.isNotEmpty
+        ? matchedStep.windowId
+        : stepRef.window;
+    final expectedEvent = matchedStep.eventId.isNotEmpty
+        ? matchedStep.eventId
+        : stepRef.event;
+    final expectedQuest = matchedStep.questId.isNotEmpty
+        ? matchedStep.questId
+        : stepRef.quest;
+    if (expectedWindow.isEmpty ||
+        expectedEvent.isEmpty ||
+        expectedQuest.isEmpty ||
+        choice.window != expectedWindow ||
+        choice.event != expectedEvent ||
+        choice.quest != expectedQuest) {
+      return false;
+    }
+    // Covering locks are derived exclusively from the actual compiled choice;
+    // callers may not inject a lock that does not cover that choice.
     final coveringLocks = <String>{
-      for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
-        if (lock.choiceIds.contains(resolvedChoiceId)) lock.lockId,
+      for (final lock in problem.userLocks)
+        if (lock.choiceIds.contains(explicitChoice)) lock.lockId,
     };
     if (applicableLockIds != null) {
       for (final id in applicableLockIds) {
@@ -575,56 +597,75 @@ final class WorkspaceController extends ChangeNotifier {
         }
       }
     }
-    final resolvedLocks = coveringLocks;
-    // A lock's upper bound is a hard user constraint. Never let an event push
-    // actual completed runs beyond it and then clamp the remaining maximum to
-    // zero as if the lock were satisfied.
-    for (final lock in problem?.userLocks ?? const <RunLockSpec>[]) {
-      if (!lock.choiceIds.contains(resolvedChoiceId) ||
+    final completedByLock = _completedRunsByLocks(
+      key,
+      planId,
+      problem.userLocks,
+    );
+    for (final lock in problem.userLocks) {
+      if (!coveringLocks.contains(lock.lockId) ||
           lock.maxTotalRuns == null) {
         continue;
       }
-      final completedByLock = _completedRunsByLocks(
-        key,
-        planId,
-        problem?.userLocks ?? const <RunLockSpec>[],
-      );
       final alreadyCompleted = completedByLock[lock.lockId] ?? 0;
       if (alreadyCompleted + runsDelta > lock.maxTotalRuns!) {
         return false;
       }
     }
-    final resolvedRevision = planRevision ?? problem?.planRevision ?? 1;
-    if (resolvedRevision < 1) {
+    // Recheck the live binding immediately before the synchronous DB write:
+    // account, draft, revision, actual solve input, evaluation and exact step
+    // must all still be the same values captured above.
+    final liveTab = activeTab;
+    if (liveTab == null ||
+        liveTab.key != tab.key ||
+        _activeAccountKey != key ||
+        liveTab.planDraft == null ||
+        liveTab.planDraft!.effectiveInputHash != currentInputHash) {
       return false;
     }
-    if (planRevision != null &&
-        problem != null &&
-        planRevision > problem.planRevision) {
+    final liveProblem = _problemForActiveDraft(key);
+    if (liveProblem == null ||
+        liveProblem.planRevision != problem.planRevision ||
+        liveProblem.hardConstraintError != null ||
+        _currentEffectiveInputHash(liveTab) != currentInputHash ||
+        !_isEvaluationCurrentForTab(liveTab)) {
       return false;
     }
-
-    var inserted = false;
+    final liveSteps =
+        liveTab.evaluation?.solverPayload?.stepBreakdowns ??
+        const <PlannerStepBreakdown>[];
+    final liveStep = liveSteps
+        .where((step) => stepId == 'step_${step.stepIndex}')
+        .firstOrNull;
+    if (liveStep == null || liveStep.choiceId != matchedStep.choiceId) {
+      return false;
+    }
+    final nowUtc = DateTime.now().toUtc();
+    final resolvedLocks = coveringLocks.toList()..sort();
+    final eventRecord = PlanExecutionEventRecord(
+      accountKey: key,
+      planId: planId,
+      stepId: stepId,
+      eventId: resolvedEventId,
+      runsDelta: runsDelta,
+      recordedAtUtc: nowUtc,
+      planRevision: resolvedRevision,
+      actualChoiceId: explicitChoice,
+      applicableLockIds: resolvedLocks,
+    );
     final store = _accountStore;
     if (store != null) {
-      inserted = store.recordExecution(
-        event: PlanExecutionEventRecord(
-          accountKey: key,
-          planId: planId,
-          stepId: stepId,
-          eventId: resolvedEventId,
-          runsDelta: runsDelta,
-          recordedAtUtc: nowUtc,
-          planRevision: resolvedRevision,
-          actualChoiceId: resolvedChoiceId,
-          applicableLockIds: resolvedLocks.toList()..sort(),
-        ),
+      final inserted = store.recordExecution(
+        event: eventRecord,
         requestContext: RequestContext(
           accountKey: key,
           requestId: ++_requestSeq,
           planId: planId,
         ),
       );
+      if (!inserted) {
+        return false;
+      }
     }
     final memInserted = _executionLedger.record(
       ExecutionProgressEvent(
@@ -635,13 +676,14 @@ final class WorkspaceController extends ChangeNotifier {
         runsDelta: runsDelta,
         recordedAtUtc: nowUtc,
         planRevision: resolvedRevision,
-        actualChoiceId: resolvedChoiceId,
-        applicableLockIds: resolvedLocks.toList()..sort(),
+        actualChoiceId: explicitChoice,
+        applicableLockIds: resolvedLocks,
       ),
     );
-    if (!inserted && !memInserted) {
+    if (!memInserted) {
       return false;
     }
+    _allocatedExecutionOperations.remove(resolvedEventId);
     await replanActiveTabFromLatestSnapshot();
     return true;
   }

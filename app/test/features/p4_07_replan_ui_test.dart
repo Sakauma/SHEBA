@@ -155,7 +155,8 @@ void main() {
         await tester.runAsync(() async {
           expect(
             await ctrl.recordActivePlanProgress(
-              stepId: 'step_q1',
+              stepId: 'step_0',
+              actualChoiceId: 'c1',
               runsDelta: 2,
               eventId: 'evt-p407-1',
             ),
@@ -163,7 +164,8 @@ void main() {
           );
           expect(
             await ctrl.recordActivePlanProgress(
-              stepId: 'step_q1',
+              stepId: 'step_0',
+              actualChoiceId: 'c1',
               runsDelta: 2,
               eventId: 'evt-p407-1',
             ),

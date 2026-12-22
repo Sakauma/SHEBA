@@ -3714,6 +3714,9 @@ final class _PrimaryPlanColumn extends StatelessWidget {
                 null) ...[
           PlannerExecutionReplanPanel(
             isComputing: isComputing,
+            accountKey: controller.activeAccountKey?.value ?? '',
+            planId: controller.activeTab?.key.instanceUuid ?? '',
+            inputHash: controller.activeTab?.planDraft?.effectiveInputHash,
             planRevision: controller
                 .plannerProblemForAccount(controller.activeAccountKey!)!
                 .planRevision,
@@ -3739,6 +3742,9 @@ final class _PrimaryPlanColumn extends StatelessWidget {
                   actualChoiceId: submission.actualChoiceId,
                   applicableLockIds: submission.applicableLockIds,
                   planRevision: submission.planRevision,
+                  expectedAccountKey: submission.accountKey,
+                  expectedPlanId: submission.planId,
+                  expectedInputHash: submission.inputHash,
                 ),
             onRevertProgress: () =>
                 unawaited(controller.revertLastActivePlanProgress()),

@@ -660,14 +660,14 @@ void main() {
         findsOneWidget,
       );
 
-      // Choose actual revision v2.
+      // Choose the current actual revision v3.
       final revisionDropdown = find.byKey(
         const Key('planner_progress_revision_dropdown'),
       );
       await tester.ensureVisible(revisionDropdown);
       await tester.tap(revisionDropdown);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('v2').last);
+      await tester.tap(find.text('v3').last);
       await tester.pumpAndSettle();
       // Choose the second actual plan step (never hardcoded step_0).
       final targetIndex = 1;
@@ -697,7 +697,7 @@ void main() {
       );
       expect(events, hasLength(1));
       final event = events.single;
-      expect(event.planRevision, 2);
+      expect(event.planRevision, 3);
       expect(event.stepId, 'step_${chosen.stepIndex}');
       expect(event.stepId, isNot('step_0'));
       expect(event.actualChoiceId, chosen.choiceId);

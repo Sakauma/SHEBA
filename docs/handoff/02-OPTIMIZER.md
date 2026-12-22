@@ -100,6 +100,7 @@ Flutter 经宿主在专用工作线程一次加载固定脚本，调用全局 SH
 ## R4 定向返修登记
 
 - **P4.401（次数锁贯通）**：`PlannerProblemAssembler.assemble` 以当前草稿 `userLocks` 和已完成台账 `completedRunsByLockId` 重新编译剩余 `SolverLock`，供基础 bundle、每个奖励分支、对比/曲线/重排共用；不再沿用上一版 `existing.request.locks`。锁绑定缺失、已完成超上限通过 `PlannerProblemContext.hardConstraintError` 阻断；`CashflowReplayVerifier` 增加逐场锁核对；choice ID 由 `PlannerChoiceIdentity.stableId` 按业务配置确定性生成，禁止使用候选数组下标。详见 `artifacts/P4.401/verification.md`。
+- **P4.402（进度台账准入）**：`WorkspaceController.recordActivePlanProgress` 只接受当前有效结果与当前 `planRevision`、精确 `step_<index>`、当前许可 request 中且与步骤事件/时窗/关卡一致的必填 `actualChoiceId`、由实际选择推导的覆盖锁；同一事件 ID 在 plan 内先做幂等/异载荷拒绝，写 SQLite 前再复核实时账号/草稿/修订/输入指纹，插入成功后才更新内存台账。页面进度提交携带当前账号/草稿/输入指纹。详见 `artifacts/P4.402/verification.md`。
 
 ### 已交付的独立检查（不抵消 P4 接入验收）
 

@@ -30,14 +30,14 @@ PlannerProblemContext _lockProblem({List<BondStoneLike> stones = const []}) {
       ),
     ],
     apples: const <SolverApple>[],
-    windows: <SolverWindow>[SolverWindow(id: 'W', ap: 100, maxRuns: 100)],
+    windows: <SolverWindow>[SolverWindow(id: 'W', ap: 400, maxRuns: 100)],
     choices: <SolverChoice>[
       for (final id in <String>['cA', 'cB', 'cAB'])
         SolverChoice(
           id: id,
           event: 'E',
           window: 'W',
-          quest: 'Q-$id',
+          quest: 'Q',
           team: 'T@r1',
           setup: 'setup-$id',
           approved: true,
@@ -201,7 +201,7 @@ void main() {
         // lockA and lockB, never split 1/1 to all locks.
         expect(
           await ctrl2.recordActivePlanProgress(
-            stepId: 'step_overlap',
+            stepId: 'step_0',
             runsDelta: 2,
             eventId: 'evt-overlap-1',
             actualChoiceId: 'cAB',

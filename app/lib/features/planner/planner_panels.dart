@@ -757,6 +757,9 @@ final class PlannerProgressSubmission {
     required this.actualChoiceId,
     required this.runsDelta,
     required this.applicableLockIds,
+    this.accountKey = '',
+    this.planId = '',
+    this.inputHash,
   });
 
   final String operationId;
@@ -766,6 +769,9 @@ final class PlannerProgressSubmission {
   final String actualChoiceId;
   final int runsDelta;
   final List<String> applicableLockIds;
+  final String accountKey;
+  final String planId;
+  final String? inputHash;
 }
 
 typedef PlannerProgressRecorder = Future<bool> Function(
@@ -815,6 +821,9 @@ final class PlannerExecutionReplanPanel extends StatefulWidget {
     required this.onRevertProgress,
     required this.onReplanSnapshot,
     required this.allocateOperationId,
+    this.accountKey = '',
+    this.planId = '',
+    this.inputHash,
     this.legalChoices = const <PlannerProgressChoiceOption>[],
     this.completedByLock = const <String, int>{},
   });
@@ -832,6 +841,9 @@ final class PlannerExecutionReplanPanel extends StatefulWidget {
   final VoidCallback onRevertProgress;
   final VoidCallback onReplanSnapshot;
   final String Function() allocateOperationId;
+  final String accountKey;
+  final String planId;
+  final String? inputHash;
   /// Full legal choice space of the current compiled problem. When provided,
   /// the team dropdown only offers choices compatible with the selected step.
   final List<PlannerProgressChoiceOption> legalChoices;
@@ -1070,6 +1082,9 @@ final class _PlannerExecutionReplanPanelState
           actualChoiceId: actualChoiceId,
           runsDelta: runs,
           applicableLockIds: _selectedLockIds.toList()..sort(),
+          accountKey: widget.accountKey,
+          planId: widget.planId,
+          inputHash: widget.inputHash,
         ),
       );
       if (!mounted) return;

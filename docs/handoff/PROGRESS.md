@@ -81,6 +81,8 @@
 
 | P4.401 | 次数锁真正参与求解、回放与采用 | 03 | VERIFIED | 根因：`PlannerProblemAssembler` 只把 `preservedLocks` 送入请求而忽略当前草稿 `userLocks`，页面保存的锁只存在上层元数据。修为每次主解/全奖励分支/对比/曲线/重排均从草稿规格+实际完成台账编译剩余 `SolverLock`；删除/编辑立即重建；缺失绑定/完成超上限进入硬阻断（截断缺失不谎报不可行）；按 `actualChoiceId` 计算重叠锁覆盖；`CashflowReplayVerifier` 校验逐场锁 min/max，采用前复核当前指纹与锁满足；choice ID 改为业务配置确定性编码（窗口/阶段/模板修订/槽位从者/礼装/茶），移除 `s:$i`。验证：原样 `audit_lock_test.dart` 业务部分转为 `compiled=({mustB2 min=2 max=2}) status=conflict` 且不可采用（原件仅余 P4.405 计时器清理失败）；新增 `p4_401_run_lock_truth_test.dart` 3/3（J0 页建 B=2 冲突→删锁恢复、A×T2 max1 改队得 200 羁绊、max0 排除；A/B 各5 实记2→请求 3/5、重试/超上限拒写、重叠锁 18、重启/撤销/编辑/删除一致；选择身份单测）；`p4_306` 2/2、关联 11/11、optimizer 7/7、app/optimizer analyze 0。未测：历史损坏库超上限注入、全量回归归 P4.406。证据 `artifacts/P4.401/verification.md`。 |
 
+| P4.402 | 执行台账只接受有依据的操作 | 03 | VERIFIED | 根因：`recordActivePlanProgress` 在 `steps.isEmpty` 时跳过步骤校验，仅凭候选存在/数字后缀/单步猜测/旧修订放行并写 SQLite。修为仅接受当前账号/草稿/快照/有效输入指纹与回放有效结果 `_isEvaluationCurrentForTab`；纯精确 `step_<index>` 与步骤引用必须存在；actualChoice 必填且须在当前许可 request 中、事件/时窗/关卡一致（允许合法同关替代）；应用锁由实际选择推导并禁伪造；仅当前 `problem.planRevision`；操作 ID 全 plan 去重（同载荷幂等 false、异载荷拒绝），写库前二次复核并仅在 SQLite 插入成功后写内存。表单提交携带 accountKey/planId/inputHash 绑定。验证：原样 `audit_empty_test` 由 `accepted=true persisted=1` 修后为 `accepted=false persisted=0` 全绿；新增 `p4_402_progress_truth_test` 2/2（空/冲突/计算中/旧/伪造/跨草稿/跨服同名/许可移除均 0 写，合法同关替代/幂等/同ID异载荷/重启第二操作/撤销一致）；关联 7 文件 19/19、app analyze 0。证据 `artifacts/P4.402/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。
