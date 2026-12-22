@@ -97,6 +97,10 @@ Flutter 经宿主在专用工作线程一次加载固定脚本，调用全局 SH
 
 **合并门槛**：本章任一变更，先跑全部 Node 测试和对应 Flutter 包的测试，再做独立重放；只改 UI 也须保留与正式求解结果一一对应的检查。每个 P4.xx 一次可追踪提交，脚本见 [逐步交付](ops/README.md)。
 
+## R4 定向返修登记
+
+- **P4.401（次数锁贯通）**：`PlannerProblemAssembler.assemble` 以当前草稿 `userLocks` 和已完成台账 `completedRunsByLockId` 重新编译剩余 `SolverLock`，供基础 bundle、每个奖励分支、对比/曲线/重排共用；不再沿用上一版 `existing.request.locks`。锁绑定缺失、已完成超上限通过 `PlannerProblemContext.hardConstraintError` 阻断；`CashflowReplayVerifier` 增加逐场锁核对；choice ID 由 `PlannerChoiceIdentity.stableId` 按业务配置确定性生成，禁止使用候选数组下标。详见 `artifacts/P4.401/verification.md`。
+
 ### 已交付的独立检查（不抵消 P4 接入验收）
 
 在基础 24 项之外，另附 [双窗穷举对照](../../packages/optimizer/test/windows.test.cjs)。仓库根运行 `node docs/handoff/ops/check.cjs` 会同时跑两份测试。第一份含 120 组双关卡独立枚举，第二份固定种子生成 240 组双窗实例：每窗最多 3 次、两队、首窗达标返还、后窗指定队伍有最低次数、跨窗共享羁绊。对照程序不调用求解器的支付与转移代码，直接计算每个次数向量是否有足够启动资金、至少需要的苹果量和相应目标值。首窗同一 AP 成本的返还关卡可前置，所以只要首次奖励前确有两场成本，就可检查返还后的总量；该简化只对这组夹具有效。正式接入后补充多果种、过期茶壶、互斥商店、多石门槛、真实引擎回放和性能检查，不得仅凭这些样例勾掉 P4.06。

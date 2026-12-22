@@ -146,6 +146,9 @@ abstract final class CashflowReplayVerifier {
     final Map<String, int> rewardTriggerCount = <String, int>{
       for (final SolverReward r in req.rewards) r.id: 0,
     };
+    final Map<String, int> lockCounts = <String, int>{
+      for (final SolverLock lock in req.locks) lock.id: 0,
+    };
 
     final Map<DecimalId, RationalQuantity> exactTargeted =
         <DecimalId, RationalQuantity>{};
@@ -304,6 +307,11 @@ abstract final class CashflowReplayVerifier {
         totalApSpent += choice.ap;
         segApSpent += choice.ap;
         totalRuns++;
+        for (final SolverLock lock in req.locks) {
+          if (lock.choices.contains(choiceId)) {
+            lockCounts[lock.id] = (lockCounts[lock.id] ?? 0) + 1;
+          }
+        }
 
         // 3b. Accumulate bond per shared group up to its verified cap.
         for (final SolverPerson p in req.people) {
@@ -536,6 +544,19 @@ abstract final class CashflowReplayVerifier {
     }
 
     final int netAppleAp = grossAppleAp - returnedAppleAp;
+    for (final SolverLock lock in req.locks) {
+      final int count = lockCounts[lock.id] ?? 0;
+      if (count < lock.min) {
+        violations.add(
+          'lock ${lock.id} under-run: replayed $count < min ${lock.min}',
+        );
+      }
+      if (lock.max != null && count > lock.max!) {
+        violations.add(
+          'lock ${lock.id} over-run: replayed $count > max ${lock.max}',
+        );
+      }
+    }
     if (grossLimit != null && grossAppleAp > grossLimit) {
       violations.add(
         'grossAppleAp $grossAppleAp exceeds gross budget limit $grossLimit',

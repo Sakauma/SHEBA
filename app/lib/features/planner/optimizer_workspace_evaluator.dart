@@ -121,6 +121,19 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         targets: draft.targets,
       );
     }
+    final hardConstraintError = problem.hardConstraintError;
+    if (hardConstraintError != null) {
+      final incompleteDomain =
+          hardConstraintError.kind == ShebaFailureKind.noFeasibleFoundYet;
+      return PlanEvaluationResult(
+        stamp: context,
+        status: incompleteDomain
+            ? WorkspaceJobStatus.waitingData
+            : WorkspaceJobStatus.conflict,
+        targets: draft.targets,
+        conflict: incompleteDomain ? null : hardConstraintError,
+      );
+    }
 
     final filteredRequest = PlannerInputIdentity.filterRequestForDraft(
       problem.request,

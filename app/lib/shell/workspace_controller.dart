@@ -394,14 +394,10 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _hydrateExecutionLedger(key);
     final problem = _problemForActiveDraft(key);
-    final lockIds = <String>[
-      for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
-        lock.lockId,
-    ];
-    return _executionLedger.netCompletedRunsByLockId(
-      accountKey: key,
-      planId: tab.key.instanceUuid,
-      lockIds: lockIds,
+    return _completedRunsByLocks(
+      key,
+      tab.key.instanceUuid,
+      problem?.userLocks ?? const <RunLockSpec>[],
     );
   }
 
@@ -580,6 +576,24 @@ final class WorkspaceController extends ChangeNotifier {
       }
     }
     final resolvedLocks = coveringLocks;
+    // A lock's upper bound is a hard user constraint. Never let an event push
+    // actual completed runs beyond it and then clamp the remaining maximum to
+    // zero as if the lock were satisfied.
+    for (final lock in problem?.userLocks ?? const <RunLockSpec>[]) {
+      if (!lock.choiceIds.contains(resolvedChoiceId) ||
+          lock.maxTotalRuns == null) {
+        continue;
+      }
+      final completedByLock = _completedRunsByLocks(
+        key,
+        planId,
+        problem?.userLocks ?? const <RunLockSpec>[],
+      );
+      final alreadyCompleted = completedByLock[lock.lockId] ?? 0;
+      if (alreadyCompleted + runsDelta > lock.maxTotalRuns!) {
+        return false;
+      }
+    }
     final resolvedRevision = planRevision ?? problem?.planRevision ?? 1;
     if (resolvedRevision < 1) {
       return false;
@@ -794,10 +808,10 @@ final class WorkspaceController extends ChangeNotifier {
     }
 
     final completedRuns = activePlanCompletedRuns;
-    final completedByLock = _executionLedger.netCompletedRunsByLockId(
-      accountKey: key,
-      planId: planId,
-      lockIds: <String>[for (final lock in problem.userLocks) lock.lockId],
+    final completedByLock = _completedRunsByLocks(
+      key,
+      planId,
+      problem.userLocks,
     );
     final effectiveClaimedRewardIds = _collectClaimedRewardIds(
       key,
@@ -1228,11 +1242,19 @@ final class WorkspaceController extends ChangeNotifier {
       ceRules: _activeBondCeRules,
       ceStockById: _activeBondCeStockById,
       rewardBaselines: rewardBaselines,
-      preservedLocks:
-          replan?.locks ?? existing?.request.locks ?? const <SolverLock>[],
+      // Auto-assembled problems always recompile their locks from the current
+      // draft specs + actual ledger below. Never carry a previous problem's
+      // compiled locks forward (deleting a lock must remove it immediately,
+      // and editing it must not leave a stale bound behind).
+      preservedLocks: const <SolverLock>[],
       // P4.306: draft-persisted user locks are the source of truth so locks
       // created in the UI survive edits, save/reopen and replans.
       preservedUserLocks: draft.userLocks,
+      completedRunsByLockId: _completedRunsByLockForDraft(
+        key,
+        planId,
+        draft,
+      ),
       preservedScriptAttachments:
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
       runAtUtc: _effectiveEventEvaluationTimeUtc,
@@ -1247,6 +1269,50 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _publishDraftAssembly(key, planId, result);
     return result;
+  }
+
+  Map<String, int> _completedRunsByLockForDraft(
+    AccountKey key,
+    String planId,
+    PlanDraftConfig draft,
+  ) => _completedRunsByLocks(key, planId, draft.userLocks);
+
+  /// Derives completion per current lock from the recorded actual choice of
+  /// each execution event. A lock created/edited after earlier executions
+  /// still covers those real runs when its bound choice list contains the
+  /// executed choice; overlapping locks each receive one full count of the
+  /// same event (never split and never double-counted within a lock).
+  Map<String, int> _completedRunsByLocks(
+    AccountKey key,
+    String planId,
+    List<RunLockSpec> locks,
+  ) {
+    _hydrateExecutionLedger(key);
+    final totals = <String, int>{
+      for (final lock in locks) lock.lockId: 0,
+    };
+    if (locks.isEmpty) {
+      return totals;
+    }
+    for (final event in _executionLedger.listForPlan(
+      accountKey: key,
+      planId: planId,
+    )) {
+      for (final lock in locks) {
+        final coveredByChoice = event.actualChoiceId.isNotEmpty &&
+            lock.choiceIds.contains(event.actualChoiceId);
+        final coveredByStoredLocks =
+            event.applicableLockIds.contains(lock.lockId);
+        if (coveredByChoice || coveredByStoredLocks) {
+          totals[lock.lockId] =
+              (totals[lock.lockId] ?? 0) + event.runsDelta;
+        }
+      }
+    }
+    return <String, int>{
+      for (final entry in totals.entries)
+        entry.key: math.max(0, entry.value),
+    };
   }
 
   void _publishDraftAssembly(
@@ -1584,6 +1650,9 @@ final class WorkspaceController extends ChangeNotifier {
         ? _plannerProblems[key]
         : _ensureDraftAssembly(key, tab.key.instanceUuid, draft).problem;
     if (problem != null) {
+      if (problem.hardConstraintError != null) {
+        return false;
+      }
       if (payload.solverDataVersion != null &&
           payload.solverDataVersion != problem.dataVersion) {
         return false;
@@ -1594,6 +1663,34 @@ final class WorkspaceController extends ChangeNotifier {
       }
       if (payload.solverPlanRevision != null &&
           payload.solverPlanRevision != problem.planRevision) {
+        return false;
+      }
+      if (!_payloadSatisfiesLocks(payload, problem.request.locks)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool _payloadSatisfiesLocks(
+    PlannerSolverPayload payload,
+    List<SolverLock> locks,
+  ) {
+    if (locks.isEmpty) {
+      return true;
+    }
+    final counts = <String, int>{for (final lock in locks) lock.id: 0};
+    for (final step in payload.stepBreakdowns) {
+      for (final lock in locks) {
+        if (lock.choices.contains(step.choiceId)) {
+          counts[lock.id] = (counts[lock.id] ?? 0) + step.runs;
+        }
+      }
+    }
+    for (final lock in locks) {
+      final count = counts[lock.id] ?? 0;
+      if (count < lock.min ||
+          (lock.max != null && count > lock.max!)) {
         return false;
       }
     }

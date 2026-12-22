@@ -130,6 +130,18 @@ abstract final class PlannerInputIdentity {
       'candidateGenerationTruncationReason',
       jsonEncode(problem.candidateGenerationTruncationReason),
     );
+    line(
+      'hardConstraintError',
+      jsonEncode(
+        problem.hardConstraintError == null
+            ? null
+            : <String, Object?>{
+                'kind': problem.hardConstraintError!.kind.name,
+                'causeCode': problem.hardConstraintError!.causeCode,
+                'summary': problem.hardConstraintError!.summary,
+              },
+      ),
+    );
     return stableHexHash(buffer.toString());
   }
 

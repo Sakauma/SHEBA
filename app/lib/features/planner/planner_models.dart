@@ -1,7 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:convert';
+
+import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_material/sheba_material.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
+
+/// Deterministic business identity for one compiled choice. It intentionally
+/// has no candidate-index input: reordering another template/candidate never
+/// rebinds a persisted run lock, while changing its quest/phase/window,
+/// template revision, slot/servant/CE formation or tea binding does.
+abstract final class PlannerChoiceIdentity {
+  static String stableId({
+    required String windowId,
+    required String eventId,
+    required String questId,
+    required int phase,
+    required String enemyVersion,
+    required String templateId,
+    required int templateRevision,
+    required String formationFingerprint,
+    required String? teaBatchId,
+    required int teaMultiplier,
+  }) {
+    final raw = '$formationFingerprint|tea:${teaBatchId ?? ''}x$teaMultiplier';
+    final binding = base64Url.encode(utf8.encode(raw)).replaceAll('=', '');
+    return 'w:$windowId|e:$eventId|q:$questId|p:$phase|v:$enemyVersion'
+        '|t:$templateId@r$templateRevision|b:$binding';
+  }
+}
 
 /// One mutually exclusive reward/shop branch compiled into a full solver
 /// bundle. The production evaluator solves each legal branch and compares
@@ -56,6 +83,7 @@ final class PlannerProblemContext {
     this.restrictedByMissingActMax = false,
     this.candidateGenerationTruncated = false,
     this.candidateGenerationTruncationReason,
+    this.hardConstraintError,
   }) : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
        itemNames = Map<String, String>.unmodifiable(itemNames),
        eventNames = Map<String, String>.unmodifiable(eventNames),
@@ -116,6 +144,13 @@ final class PlannerProblemContext {
   final bool restrictedByMissingActMax;
   final bool candidateGenerationTruncated;
   final String? candidateGenerationTruncationReason;
+  /// A current hard input/lock condition that prevents solving or adoption
+  /// before a worker request can even be constructed. `inputConflict` means
+  /// the persisted lock is definitively unsatisfiable (for example actual
+  /// completed runs already exceeded its upper bound, or its bound choice no
+  /// longer exists); `noFeasibleFoundYet` means the legal domain is incomplete
+  /// because of truncation and must not be reported as proven infeasible.
+  final ShebaError? hardConstraintError;
 
   PlannerProblemContext copyWith({
     SolverRequest? request,
@@ -157,6 +192,7 @@ final class PlannerProblemContext {
       candidateGenerationTruncated: candidateGenerationTruncated,
       candidateGenerationTruncationReason:
           candidateGenerationTruncationReason,
+      hardConstraintError: hardConstraintError,
     );
   }
 

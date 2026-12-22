@@ -79,6 +79,8 @@
 
 | P4.307 | 正式入口收口 | 03 | PARTIAL | 新增 `p4_307_formal_entry_e2e_test.dart`：真实便携空目录+合成原始导出/离线分片+`ShebaApp`，仅页面点击/输入驱动（导入预览确认→报告→硬需求 X=2/Y=1→勾两活动→编队页真实下拉框 T1/U、T2/V、明确留空其余位、认可与关卡许可→建草稿/素材优先/预算 2 枚→J0 A/T2×2+B/T1×1 bond300→页面采用→改 B 仅 T2 得 J3 A/T1×1+A/T2×1+B/T2×1 bond300→保存销毁重开同根目录保持→取消 B 活动 J4 hasPlan=false 未采用）；实跑 PASS（19s），app analyze 0。未完成：J1/J2 页面回归、真实开放后排+礼装+次数锁含重新导入/记账/重启组、双草稿迟到请求与 CN/JP 同名页面专项、全量 app/packages/adapters/Node check+demo/QuickJS/R/P/S 重跑；未测 Release/真实账号/干净机/外部软件。证据 `artifacts/P4.307/verification.md`。 |
 
+| P4.401 | 次数锁真正参与求解、回放与采用 | 03 | VERIFIED | 根因：`PlannerProblemAssembler` 只把 `preservedLocks` 送入请求而忽略当前草稿 `userLocks`，页面保存的锁只存在上层元数据。修为每次主解/全奖励分支/对比/曲线/重排均从草稿规格+实际完成台账编译剩余 `SolverLock`；删除/编辑立即重建；缺失绑定/完成超上限进入硬阻断（截断缺失不谎报不可行）；按 `actualChoiceId` 计算重叠锁覆盖；`CashflowReplayVerifier` 校验逐场锁 min/max，采用前复核当前指纹与锁满足；choice ID 改为业务配置确定性编码（窗口/阶段/模板修订/槽位从者/礼装/茶），移除 `s:$i`。验证：原样 `audit_lock_test.dart` 业务部分转为 `compiled=({mustB2 min=2 max=2}) status=conflict` 且不可采用（原件仅余 P4.405 计时器清理失败）；新增 `p4_401_run_lock_truth_test.dart` 3/3（J0 页建 B=2 冲突→删锁恢复、A×T2 max1 改队得 200 羁绊、max0 排除；A/B 各5 实记2→请求 3/5、重试/超上限拒写、重叠锁 18、重启/撤销/编辑/删除一致；选择身份单测）；`p4_306` 2/2、关联 11/11、optimizer 7/7、app/optimizer analyze 0。未测：历史损坏库超上限注入、全量回归归 P4.406。证据 `artifacts/P4.401/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

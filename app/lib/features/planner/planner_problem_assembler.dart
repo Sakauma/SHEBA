@@ -121,6 +121,7 @@ abstract final class PlannerProblemAssembler {
     Set<String> alreadyClaimedBondRewardIds = const <String>{},
     List<SolverLock> preservedLocks = const <SolverLock>[],
     List<RunLockSpec> preservedUserLocks = const <RunLockSpec>[],
+    Map<String, int>? completedRunsByLockId,
     List<PlanScriptAttachment> preservedScriptAttachments =
         const <PlanScriptAttachment>[],
     DateTime? runAtUtc,
@@ -835,8 +836,23 @@ abstract final class PlannerProblemAssembler {
               }
               trackIncrements[entry.value] = rate.numerator;
             }
-            final choiceId =
-                'w:${window.id}|e:${profile.eventId.value}|q:${profile.questId.value}|p:${profile.phase}|v:${profile.enemyVersion}|t:${segment.templateId}@r${segment.templateRevision}|s:$i';
+            // Business identity, never a candidate-array index: the same
+            // quest/window/template revision/actual formation/tea binding keeps
+            // the same id even if another template or candidate changes the
+            // enumeration order. Changing a slot, servant, CE instance,
+            // template revision, stage or window intentionally changes it.
+            final choiceId = PlannerChoiceIdentity.stableId(
+              windowId: window.id,
+              eventId: profile.eventId.value,
+              questId: profile.questId.value,
+              phase: profile.phase,
+              enemyVersion: profile.enemyVersion,
+              templateId: segment.templateId,
+              templateRevision: segment.templateRevision,
+              formationFingerprint: segment.formationFingerprint,
+              teaBatchId: segment.teaBatchId,
+              teaMultiplier: segment.teaMultiplier,
+            );
             final candidate = CompilerQuestCandidate(
               choiceId: choiceId,
               windowId: window.id,
@@ -945,6 +961,97 @@ abstract final class PlannerProblemAssembler {
       );
     }
 
+    // Every solve path (first solve, edits, snapshot/replan, all reward
+    // branches, comparisons and curves) receives the same remaining locks
+    // derived from the current draft specs and actual completion ledger.
+    // Locks are never silently dropped or narrowed when a bound choice
+    // disappears; that blocks evaluation until the user resolves it.
+    final legalChoiceIds = <String>{
+      for (final candidate in candidates) candidate.choiceId,
+    };
+    final compiledLocks = <SolverLock>[];
+    ShebaError? hardConstraintError;
+    if (preservedUserLocks.isEmpty) {
+      compiledLocks.addAll(preservedLocks);
+    } else {
+      for (final spec in preservedUserLocks) {
+        final completed = completedRunsByLockId == null
+            ? spec.completedRuns
+            : (completedRunsByLockId[spec.lockId] ?? 0);
+        if (spec.maxTotalRuns != null && completed > spec.maxTotalRuns!) {
+          hardConstraintError ??= ShebaError(
+            kind: ShebaFailureKind.inputConflict,
+            summary:
+                '锁「${spec.label ?? spec.lockId}」已完成 $completed 场，已超过上限 ${spec.maxTotalRuns} 场，请核对实际进度或编辑上限。',
+            causeCode: 'optimizer.completed_exceeds_lock_max',
+          );
+          continue;
+        }
+        final missing = <String>[
+          for (final choiceId in spec.choiceIds)
+            if (!legalChoiceIds.contains(choiceId)) choiceId,
+        ];
+        if (missing.isNotEmpty) {
+          if (candidateGenerationTruncated) {
+            hardConstraintError ??= ShebaError(
+              kind: ShebaFailureKind.noFeasibleFoundYet,
+              summary:
+                  '锁「${spec.label ?? spec.lockId}」绑定的候选当前未出现在截断后的候选域中，不能据此证明不可行，请放宽条件重算或重选锁。',
+              causeCode: 'optimizer.lock_choice_unverified_due_truncation',
+              diagnosticDetail: '${spec.lockId}: ${missing.join(', ')}',
+            );
+          } else {
+            hardConstraintError ??= ShebaError(
+              kind: ShebaFailureKind.inputConflict,
+              summary:
+                  '锁「${spec.label ?? spec.lockId}」绑定的配置已不在当前合法候选中，请重新选择锁定的关卡/模板/编成配置。',
+              causeCode: 'optimizer.lock_choice_unavailable',
+              diagnosticDetail: '${spec.lockId}: ${missing.join(', ')}',
+            );
+          }
+          continue;
+        }
+        try {
+          final effective = RunLockSpec(
+            lockId: spec.lockId,
+            choiceIds: spec.choiceIds,
+            minTotalRuns: spec.minTotalRuns,
+            maxTotalRuns: spec.maxTotalRuns,
+            completedRuns: completed,
+            label: spec.label,
+          );
+          compiledLocks.add(effective.toSolverLock());
+        } on ShebaError catch (error) {
+          hardConstraintError ??= error;
+        }
+      }
+    }
+    // Keep locked configurations early in the deterministic request order so
+    // the solver's reconstructed step list presents mandatory segments before
+    // optional filler segments. This changes no feasible solution or score;
+    // it only makes execution progress entry target the user's locked step
+    // first when several equivalent material-producing choices are present.
+    if (compiledLocks.isNotEmpty) {
+      final lockedChoices = <String>{
+        for (final lock in compiledLocks) ...lock.choices,
+      };
+      final originalIndex = <String, int>{
+        for (var i = 0; i < candidates.length; i++)
+          candidates[i].choiceId: i,
+      };
+      candidates.sort((a, b) {
+        final aLocked = lockedChoices.contains(a.choiceId) ? 0 : 1;
+        final bLocked = lockedChoices.contains(b.choiceId) ? 0 : 1;
+        final byLock = aLocked.compareTo(bLocked);
+        if (byLock != 0) {
+          return byLock;
+        }
+        return (originalIndex[a.choiceId] ?? 0).compareTo(
+          originalIndex[b.choiceId] ?? 0,
+        );
+      });
+    }
+
     final compileWindows = <CompilerWindowSpec>[
       for (final window in orderedWindows)
         CompilerWindowSpec(
@@ -972,7 +1079,7 @@ abstract final class PlannerProblemAssembler {
       candidates: candidates,
       tracks: tracksById.values.toList(),
       rewards: rewards,
-      locks: preservedLocks,
+      locks: compiledLocks,
       alreadyClaimedBondRewardIds: alreadyClaimedBondRewardIds,
     );
 
@@ -1081,7 +1188,7 @@ abstract final class PlannerProblemAssembler {
           candidates: branchCandidates,
           tracks: branch.tracks,
           rewards: branch.rewards,
-          locks: preservedLocks,
+          locks: compiledLocks,
           alreadyClaimedBondRewardIds: alreadyClaimedBondRewardIds,
         ),
       );
@@ -1195,6 +1302,7 @@ abstract final class PlannerProblemAssembler {
       restrictedByMissingActMax: !hasActMax && missingActMaxAffectsPlan,
       candidateGenerationTruncated: candidateGenerationTruncated,
       candidateGenerationTruncationReason: candidateGenerationTruncationReason,
+      hardConstraintError: hardConstraintError,
     );
     return result(
       problem: problem,
@@ -1204,4 +1312,5 @@ abstract final class PlannerProblemAssembler {
       windowCount: orderedWindows.length,
     );
   }
+
 }
