@@ -452,6 +452,12 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 6. **验收实测**：`p4_306_run_locks_test.dart` 2/2：真实便携 SQLite+合成目录+QuickJS+`ShebaApp` 页面建 A/B(5/5) 并通过 UI 记 A=2 → SQLite events=1、映射 A=2/B=0、摘要 `剩余 3/5`；同 eventId 重试 false 仍 3/5；编辑备注、保存重启后锁与 3/5 保持、UI 撤销回 5/5、删除 lockB；第二例建重叠 `lockAB` 覆盖 A/B，记 A 2 后 lockA=2、lockAB=2、lockB=0，重开后新操作再记 1 累计 3（events 2 个不同 id），重复 dedupe 仍 3，快照 6501 仍 0。`p4_206_progress_test` 3/3、`p4_103`、`p4_07` 通过；审计 S5 探针通过（`saved=[] inserted=false count=0`）、S6 默认空集通过；规划回归 20 文件 49/49；app analyze 0。证据 `artifacts/P4.306/verification.md`。
 7. **未测**：真实账号/Release/实机；模板/事件变化致锁 choice 失效后重编译排除的专门 E2E；不适用锁的专门 UI 文案（仅控制器拒绝验证）。
 
+### P4.307 正式入口收口（PARTIAL）
+
+**已交付**：`app/test/features/p4_307_formal_entry_e2e_test.dart` 是长期页面回归（真实 `AppDependencies.createPortable` 空临时根目录/合成原始导出与离线分片、`ShebaApp`，无 `setPlannerProblemForAccount`、无 `commitSnapshot`、无假 worker、无预写草稿/控制器替代业务点击）。页面驱动：账号导入预览+确认→报告→手动硬需求 X=2/Y=1→勾选两活动→在编队页用真实下拉框建 T1(固定自有 U，其余 5 位明确留空)、复制为 T2(固定自有 V)，认可模板并按关卡许可取消 B 的 T2→工作区建草稿、模式选“素材优先”、预算加到 2 枚苹果（快照时间 2026-12-05，无手设时钟）→ J0 实测 A/T2×2 + B/T1×1、totalBond=300 → 页面采用→许可区把 B 改为仅 T2 重算 J3 实测 A/T1×1 + A/T2×1 + B/T2×1、totalBond=300 → 保存、销毁依赖、同根目录重开断言预算/模式/许可/J3 分配保持 → 取消勾选活动 B 后 J4 实测 request 无 920201、payload.hasPlan=false、未保持采用。实跑 PASS（1 testWidgets，19s）；app analyze 0。
+
+**未完成（不可标记全过）**：J1/J2 未写成页面回归；真实开放后排+礼装+次数锁一组未含重新导入/页面记账重启全链路（P4.306 锁 UI 用例不等同完成该组 CE/重新导入）；双草稿迟到请求/CN-JP 同名页面专项未补；本卡收尾要求全量 app/packages/adapters/Node check+demo/QuickJS/R/P/S 重跑未全部执行；Release/真实账号/干净机/外部软件未测。证据 `artifacts/P4.307/verification.md`。状态 PARTIAL。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

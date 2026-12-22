@@ -77,6 +77,8 @@
 
 | P4.306 | 真实用户建锁与进度表单步骤/选择约束（S5/S6/R6） | 03 | VERIFIED | `PlanDraftConfig.userLocks` 入序列化/签名/持久化，装配取 draft.userLocks，锁编辑强制重装配；新增 `saveActiveRunLock/deleteActiveRunLock` 与 `PlannerRunLockEditorPanel`（ID/边界/备注/合法 choice chips/编辑/删除/摘要剩余 n/总）；`recordActivePlanProgress` 校验 step_N 存在且 actualChoice 与该步 event/window/quest 兼容、覆盖锁由实际 choice 推导、修订 1..当前；进度表单按步骤禁用不兼容 choice。新增 `p4_306_run_locks_test` 2/2（真实便携 UI 建 A/B 5/5，记 A=2→3/5、重试 dedupe、编辑、重启保持、UI 撤销 5/5、删除；重叠 lockAB 同计、跨重启第二次独立操作累计、事件去重、快照不变）。p4_206 3/3、p4_103/p4_07 通过；审计 S5/S6 通过；规划回归 20 文件 49/49；analyze 0。未测真实账号/Release/实机、锁失效变体专门 E2E 与不适用锁 UI 文案。证据 `artifacts/P4.306/verification.md`。 |
 
+| P4.307 | 正式入口收口 | 03 | PARTIAL | 新增 `p4_307_formal_entry_e2e_test.dart`：真实便携空目录+合成原始导出/离线分片+`ShebaApp`，仅页面点击/输入驱动（导入预览确认→报告→硬需求 X=2/Y=1→勾两活动→编队页真实下拉框 T1/U、T2/V、明确留空其余位、认可与关卡许可→建草稿/素材优先/预算 2 枚→J0 A/T2×2+B/T1×1 bond300→页面采用→改 B 仅 T2 得 J3 A/T1×1+A/T2×1+B/T2×1 bond300→保存销毁重开同根目录保持→取消 B 活动 J4 hasPlan=false 未采用）；实跑 PASS（19s），app analyze 0。未完成：J1/J2 页面回归、真实开放后排+礼装+次数锁含重新导入/记账/重启组、双草稿迟到请求与 CN/JP 同名页面专项、全量 app/packages/adapters/Node check+demo/QuickJS/R/P/S 重跑；未测 Release/真实账号/干净机/外部软件。证据 `artifacts/P4.307/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。
