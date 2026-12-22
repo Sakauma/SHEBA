@@ -393,6 +393,17 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 3. `OptimizerWorkspaceEvaluator` 的 problem provider 改为按 `context.planId` 取该草稿装配；`_evaluateTab` 先编译再计算 `PlannerInputIdentity.fingerprint`；`plannerProblemForAccount`、`_currentEffectiveInputHash`、`_isEvaluationCurrentForTab`、`recordActivePlanProgress`、`replanActiveTabFromLatestSnapshot` 全部读取活动草稿的独立问题。手工 `setPlannerProblemForAccount` 仅保留给旧组件定位测试。
 4. **验收实测**：原始 S 组探针在隔离副本同步当前修复后 S0/S1/S3base/S3 全绿（S1 第二草稿 `selected=[8001] conflict shopItems={} branches=1 canAdopt=false`；S3 Aalone `windows=[40] Bchoices=0 provenOptimal gross=40 bond=200`）；新增长期回归 `p4_301_draft_isolation_test.dart` 2/2（基线副本 0/2），覆盖 B-only 与 A-only 草稿的窗口 AP/choices/商店分支/轨道/可采纳性隔离、标签开关、事件换序 canonical 不变、共享许可收紧与恢复、共享库存变化、显式空集、同原始货币 ID 的 B/C 商店轨道隔离、关闭重启重编译；既有规划回归 11 文件 + 本卡 31/31 通过；app analyze 0。证据 `artifacts/P4.301/verification.md`。
 
+### P4.302 活动时间窗口与苹果预算同步
+
+**范围**：默认规划时点、活动/关卡阶段窗口剪裁与草稿预算范围同步；保留 R1/R3/R7 时窗/缺上限/枚数约束与 P4.301 草稿独立编译。
+
+1. `WorkspaceController` 新增 `_effectiveEventEvaluationTimeUtc = 显式时钟 ?? 快照 serverAtUtc ?? 快照 importedAtUtc ?? 当前 UTC`；`_resolveEventDropResolution`、装配 `runAtUtc`、`PlannerProblemContext.evaluationTimeUtc` 与 `PlannerInputIdentity.fingerprint`（v3）统一用该时点，null 不再放开历史。
+2. `EventScopeFilter.futureFarmingInterval(window, quest, atUtc)`：事件 `[farmingStart,farmingEnd)` 需 `farmingEnd > asOf`（临界秒 end==asOf 已结束）；关卡有效区间取事件窗与关卡 `openedAtUtc/closedAtUtc` 交集后与 `[asOf,∞)` 相交，正时长才准入。已知未来活动/未来阶段允许规划；过期活动、仅兑换期（farming end ≤ asOf < shopClose）与已关闭关卡阶段排除；`EventDropEngine` 保持 exchange-only 视图。
+3. `PlannerProblemAssembler.assemble`：活动剩余窗起点 `max(start, asOf)`；将事件剩余窗与每个合格关卡阶段有效区间并入切点；原子区间仅保留至少一个阶段覆盖者；`activeProfileKeys` 决定各关卡可用窗口/choices（同事件阶段间空档不生成假窗）；自然 AP 仍按共享活动连通分量首窗注入一次，不重复赠送；`windowDateUtcById` 为剩余窗口起点。
+4. `_refreshDraftForEvaluation`：非手工草稿且存在活动快照的“枚”预算，`maxBudgetUnits` 随实时库存 = 四类苹果合计；库存增长只抬高上限、不改已选 `budgetUnits`；库存缩至低于已选时夹紧到新上限；无快照不臆造范围。加/减按钮与滑条沿用该上限自动启用/禁用。
+5. `QuickJsHost` 对已 SHA-256 验证的默认内置脚本按 asset id 缓存（仅默认 bundle/rootBundle 路径），避免取消重建 worker 时重复读取 rootBundle 资产挂起；自定义 loader/bundle 与篡改资产仍重新校验并拒绝。
+6. **验收实测**：原始 S9 探针通过（无 setter：`productionClock=2026-12-05T00:00:00Z eligible=0 adopted=false status=waitingData`；显式同刻 eligible=0）；原始 S7 探针通过（`stock=[5,0,0,0] oldMax=2 newMax=5 selected=2 incrementEnabled=true`）；新增 `p4_302_time_and_budget_test.dart` 4/4（基线 0/4，红为业务断言）：过期/仅兑换/未来活动/阶段切窗 `ap=[40,0]`/临界秒/跨午夜/CN-JP 区服窗、2→5 不改已选、0→有、混合果、减少夹紧、保存重启；既有规划回归+301+302 共 40/40；app analyze 0；game_data 15/15+analyze 0；material 18/18+analyze 0（两处旧“未来窗开始前不可规划”断言按新契约更新）；optimizer Dart 28/28+analyze 0；solver_js 3/3；js_host 4/4+analyze 0。证据 `artifacts/P4.302/verification.md`。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

@@ -343,7 +343,11 @@ _setup(
   );
   ctrl.refreshAccounts();
   ctrl.selectAccount(account.accountKey);
-  ctrl.setEventEvaluationTimeUtc(checkFarmingWindow ? _utc(2026, 12, 5) : null);
+  // Explicit planning instant: Dec 5 filters the live window; Nov 30 keeps all
+  // synthetic Dec windows in the future for pure segmentation checks.
+  ctrl.setEventEvaluationTimeUtc(
+    checkFarmingWindow ? _utc(2026, 12, 5) : _utc(2026, 11, 30),
+  );
   for (var i = 0; i < 6; i++) {
     ctrl.updateBondTemplateSlot(i, _slot(i, fixedServant: DecimalId('1001')));
   }

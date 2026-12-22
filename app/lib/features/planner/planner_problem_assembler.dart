@@ -93,6 +93,12 @@ abstract final class PlannerProblemAssembler {
   static const int maxAutoCandidateCombinations = 8192;
   static const int maxAutoCandidateSegments = 8192;
 
+  static String _profileKey(QuestProfile profile) =>
+      '${profile.eventId.value}|${profile.questId.value}|${profile.phase}|${profile.enemyVersion}';
+
+  static DecimalId _profileEventId(String key) =>
+      DecimalId(key.split('|').first);
+
   static PlannerAssemblyResult assemble({
     required AccountKey accountKey,
     required Region region,
@@ -210,10 +216,11 @@ abstract final class PlannerProblemAssembler {
           return a.enemyVersion.compareTo(b.enemyVersion);
         });
 
-    // Atomic chronological windows from every selected event boundary.
-    // Events may overlap partially/contain/abut; each atomic interval carries
-    // only the events open during that interval, while natural AP is injected
-    // once at the first interval of each connected overlap component.
+    // Atomic chronological windows from every selected event/quest-phase
+    // boundary, clipped to the explicit planning instant. History before the
+    // instant is never farmable; known future events and future quest phases
+    // keep their remaining intervals.
+    final asOfUtc = (runAtUtc ?? DateTime.now()).toUtc();
     final configuredNaturalApByEvent = <DecimalId, int>{};
     final validEventWindows =
         <({DecimalId eventId, DateTime start, DateTime end})>[];
@@ -241,14 +248,52 @@ abstract final class PlannerProblemAssembler {
         );
         continue;
       }
+      final effectiveStart = start.isBefore(asOfUtc) ? asOfUtc : start;
+      if (!end.isAfter(effectiveStart)) {
+        addIssue(
+          'event_window_expired',
+          '活动 ${eventId.value} 的可刷时间窗已在规划时点之前结束。',
+          entityId: eventId.value,
+        );
+        continue;
+      }
       final configuredNaturalAp = eventScopeState
           .rewardConfigFor(eventId)
           .previewStartingNaturalAp;
       configuredNaturalApByEvent[eventId] = math.max(0, configuredNaturalAp);
-      validEventWindows.add((eventId: eventId, start: start, end: end));
+      validEventWindows.add(
+        (eventId: eventId, start: effectiveStart, end: end),
+      );
+    }
+    final questVariantByKey = <String, CatalogQuest>{
+      for (final quest in catalog.questVariants) quest.variantKey: quest,
+    };
+    final questIntervalByProfile = <String, ({DateTime start, DateTime end})>{};
+    for (final profile in selectedProfiles) {
+      final quest =
+          questVariantByKey['${profile.questId.value}#p${profile.phase}#${profile.enemyVersion}'];
+      if (quest == null) {
+        continue;
+      }
+      final interval = EventScopeFilter.futureFarmingInterval(
+        window: profile.window,
+        quest: quest,
+        atUtc: asOfUtc,
+      );
+      if (interval == null) {
+        continue;
+      }
+      questIntervalByProfile[_profileKey(profile)] = (
+        start: interval.startUtc,
+        end: interval.endUtc,
+      );
     }
     final cutTimes = <DateTime>{
       for (final w in validEventWindows) ...<DateTime>[w.start, w.end],
+      for (final interval in questIntervalByProfile.values) ...<DateTime>[
+        interval.start,
+        interval.end,
+      ],
     }.toList()..sort();
     final atomic =
         <
@@ -257,6 +302,7 @@ abstract final class PlannerProblemAssembler {
             DateTime start,
             DateTime end,
             Set<DecimalId> activeEventIds,
+            Set<String> activeProfileKeys,
           })
         >[];
     for (var i = 0; i + 1 < cutTimes.length; i++) {
@@ -265,18 +311,27 @@ abstract final class PlannerProblemAssembler {
       if (!end.isAfter(start)) {
         continue;
       }
-      final active = <DecimalId>{
-        for (final w in validEventWindows)
-          if (!w.start.isAfter(start) && !w.end.isBefore(end)) w.eventId,
-      };
-      if (active.isEmpty) {
+      if (!end.isAfter(asOfUtc)) {
+        continue;
+      }
+      final activeEvents = <DecimalId>{};
+      final activeProfiles = <String>{};
+      for (final entry in questIntervalByProfile.entries) {
+        final interval = entry.value;
+        if (!interval.start.isAfter(start) && !interval.end.isBefore(end)) {
+          activeProfiles.add(entry.key);
+          activeEvents.add(_profileEventId(entry.key));
+        }
+      }
+      if (activeEvents.isEmpty) {
         continue;
       }
       atomic.add((
         id: 'w_${region.code.toLowerCase()}_${atomic.length + 1}',
         start: start,
         end: end,
-        activeEventIds: active,
+        activeEventIds: activeEvents,
+        activeProfileKeys: activeProfiles,
       ));
     }
     final windows = <_WindowGroup>[
@@ -288,9 +343,9 @@ abstract final class PlannerProblemAssembler {
           naturalAp: 0,
         ),
     ];
-    final activeEventsByWindowId = <String, Set<DecimalId>>{
+    final activeProfilesByWindowId = <String, Set<String>>{
       for (final interval in atomic)
-        interval.id: Set<DecimalId>.unmodifiable(interval.activeEventIds),
+        interval.id: Set<String>.unmodifiable(interval.activeProfileKeys),
     };
     if (atomic.isNotEmpty) {
       var componentStart = 0;
@@ -299,8 +354,7 @@ abstract final class PlannerProblemAssembler {
         final sharesActiveEvent = atomic[i - 1].activeEventIds
             .intersection(atomic[i].activeEventIds)
             .isNotEmpty;
-        if (!atomic[i - 1].end.isAtSameMomentAs(atomic[i].start) ||
-            !sharesActiveEvent) {
+        if (!sharesActiveEvent) {
           componentRanges.add((startIndex: componentStart, endIndex: i - 1));
           componentStart = i;
         }
@@ -331,15 +385,17 @@ abstract final class PlannerProblemAssembler {
       }
     }
     final orderedWindows = windows;
-    final windowsByEventId = <DecimalId, List<_WindowGroup>>{
-      for (final eventId in selectedIds)
-        eventId: <_WindowGroup>[
+    final questWindowsByProfileKey = <String, List<_WindowGroup>>{
+      for (final profile in selectedProfiles)
+        _profileKey(profile): <_WindowGroup>[
           for (final window in orderedWindows)
-            if (activeEventsByWindowId[window.id]?.contains(eventId) ?? false)
+            if (activeProfilesByWindowId[window.id]?.contains(
+                  _profileKey(profile),
+                ) ??
+                false)
               window,
         ],
     };
-
     // Every selected event must explain why it contributed zero candidates.
     for (final eventId in selectedIds) {
       if (selectedProfiles.any((p) => p.eventId == eventId)) {
@@ -653,7 +709,8 @@ abstract final class PlannerProblemAssembler {
     var candidateGenerationTruncated = false;
     String? candidateGenerationTruncationReason;
     for (final profile in selectedProfiles) {
-      final eventWindows = windowsByEventId[profile.eventId] ?? const [];
+      final eventWindows =
+          questWindowsByProfileKey[_profileKey(profile)] ?? const [];
       if (eventWindows.isEmpty || bondOverview == null) {
         continue;
       }
@@ -1038,6 +1095,7 @@ abstract final class PlannerProblemAssembler {
       request: rewardBranchOptions.isNotEmpty
           ? rewardBranchOptions.first.bundle.request
           : bundle.request,
+      evaluationTimeUtc: asOfUtc,
       appleUnitAp: appleApValues.apFor(AppleKind.golden),
       beam: 0,
       maxNodes: 100000,

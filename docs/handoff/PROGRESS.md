@@ -67,6 +67,8 @@
 
 | P4.301 | 草稿独立编译与资源隔离 | 03 | VERIFIED | 移除跨标签活动并集编译，新增 `_ensureDraftAssembly` 按每份草稿实际事件选择独立编译时间窗/AP/候选/商店与奖励分支/轨道/目标/锁；按选择签名+事实纪元缓存并在共享事实变更时强制重编译；provider、求值、指纹、采纳、进度与重排统一走当前草稿问题。原始 S 组 S0/S1/S3base/S3 全绿（S1 第二草稿 `conflict shopItems={} branches=1 canAdopt=false`；S3 Aalone `windows=[40] Bchoices=0 provenOptimal gross=40 bond=200`）；新增 `p4_301_draft_isolation_test.dart` 2/2（基线 0/2），覆盖标签开关/换序/重启/共享许可与库存/同原始货币 ID/跨草稿商店轨道隔离；既有规划回归+本卡 31/31；app analyze 0。证据 `artifacts/P4.301/verification.md`。未测真实账号/Release/干净机/外部软件。 |
 
+| P4.302 | 活动时间窗口与苹果预算同步 | 03 | VERIFIED | 默认规划时点=显式时钟??快照serverAtUtc??importedAtUtc??now（纳入指纹 v3），不再 null 放开历史；`EventScopeFilter.futureFarmingInterval` 允许已知未来活动/阶段、排除过期/仅兑换期/已关阶段；`PlannerProblemAssembler` 按活动剩余窗×关卡阶段切原子窗（阶段空档不造窗、自然 AP 不重复赠）；`_refreshDraftForEvaluation` 令“枚”上限随实时四类苹果库存同步、增长不改已选、缩至不足夹紧；`QuickJsHost` 缓存已验默认脚本修复取消重建时 rootBundle 挂起。原始 S9 `eligible=0 adopted=false waitingData`、S7 `oldMax=2 newMax=5 selected=2 incrementEnabled=true` 通过；新增 `p4_302_time_and_budget_test.dart` 4/4（基线 0/4）覆盖过期/兑换期/未来窗、阶段切窗 `[40,0]`、临界秒、跨午夜、CN/JP、2→5、0→有、混合果、减少夹紧、重启；规划回归+301+302 40/40；app/game_data/material/optimizer/js_host/solver_js 测试与 analyze 通过。证据 `artifacts/P4.302/verification.md`。未测真实账号/Release/实机。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

@@ -45,6 +45,12 @@ abstract interface class JsHostPort {
 final class QuickJsHost implements JsHostPort {
   QuickJsHost({this.stackSizeBytes = 4 * 1024 * 1024});
 
+  // Verified script text is immutable for a pinned asset id/digest. Keeping it
+  // process-wide avoids re-reading (and racing) the Flutter asset channel on
+  // every worker recycle after cancellation.
+  static final Map<String, String> _verifiedScriptTextByAssetId =
+      <String, String>{};
+
   final int stackSizeBytes;
 
   Isolate? _isolate;
@@ -122,34 +128,49 @@ final class QuickJsHost implements JsHostPort {
       );
     }
 
-    final String scriptText;
-    try {
-      if (assetLoader != null) {
-        scriptText = await assetLoader(asset.assetKey);
-      } else {
-        final AssetBundle effectiveBundle = bundle ?? rootBundle;
-        scriptText = await _loadBundleString(effectiveBundle, asset.assetKey);
-      }
-    } catch (e) {
-      throw ShebaError(
-        kind: ShebaFailureKind.missingData,
-        summary: 'Built-in JS asset missing: ${asset.assetKey}.',
-        diagnosticDetail: '$e',
-        causeCode: 'js_host.asset_missing',
-      );
+    final bool allowStaticCache =
+        assetLoader == null && (bundle == null || identical(bundle, rootBundle));
+    String? scriptText = allowStaticCache
+        ? _verifiedScriptTextByAssetId[asset.id]
+        : null;
+    if (scriptText != null &&
+        sha256.convert(utf8.encode(scriptText)).toString() !=
+            pinned.expectedSha256) {
+      _verifiedScriptTextByAssetId.remove(asset.id);
+      scriptText = null;
     }
+    if (scriptText == null) {
+      try {
+        if (assetLoader != null) {
+          scriptText = await assetLoader(asset.assetKey);
+        } else {
+          final AssetBundle effectiveBundle = bundle ?? rootBundle;
+          scriptText = await _loadBundleString(effectiveBundle, asset.assetKey);
+        }
+      } catch (e) {
+        throw ShebaError(
+          kind: ShebaFailureKind.missingData,
+          summary: 'Built-in JS asset missing: ${asset.assetKey}.',
+          diagnosticDetail: '$e',
+          causeCode: 'js_host.asset_missing',
+        );
+      }
 
-    final List<int> utf8Bytes = utf8.encode(scriptText);
-    final String actualSha256 = sha256.convert(utf8Bytes).toString();
-    if (actualSha256 != pinned.expectedSha256) {
-      throw ShebaError(
-        kind: ShebaFailureKind.versionMismatch,
-        summary: 'SHA-256 digest mismatch for JS asset ${asset.id}.',
-        nextAction: 'Rebuild bundles with adapters/js_host/tool/build_bundles.cjs.',
-        diagnosticDetail:
-            'expected=${pinned.expectedSha256}, actual=$actualSha256',
-        causeCode: 'js_host.digest_mismatch',
-      );
+      final String actualSha256 =
+          sha256.convert(utf8.encode(scriptText)).toString();
+      if (actualSha256 != pinned.expectedSha256) {
+        throw ShebaError(
+          kind: ShebaFailureKind.versionMismatch,
+          summary: 'SHA-256 digest mismatch for JS asset ${asset.id}.',
+          nextAction: 'Rebuild bundles with adapters/js_host/tool/build_bundles.cjs.',
+          diagnosticDetail:
+              'expected=${pinned.expectedSha256}, actual=$actualSha256',
+          causeCode: 'js_host.digest_mismatch',
+        );
+      }
+      if (allowStaticCache) {
+        _verifiedScriptTextByAssetId[asset.id] = scriptText;
+      }
     }
 
     final SendPort port = await _ensureWorker();

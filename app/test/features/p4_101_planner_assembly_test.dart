@@ -393,7 +393,7 @@ void main() {
           .stock,
       2,
     );
-    expect(problem.windowDateUtcById.values.single, DateTime.utc(2026, 12, 1));
+    expect(problem.windowDateUtcById.values.single, DateTime.utc(2026, 12, 5));
     expect(problem.request.windows.single.maxRuns, greaterThan(0));
     expect(problem.request.windows.single.ap, 40);
     expect(

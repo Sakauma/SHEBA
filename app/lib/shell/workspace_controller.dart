@@ -1011,7 +1011,7 @@ final class WorkspaceController extends ChangeNotifier {
       catalog: catalog,
       region: region,
       selectedEventIds: selectedEventIds,
-      checkFarmingWindowAtUtc: _eventEvaluationTimeUtc,
+      checkFarmingWindowAtUtc: _effectiveEventEvaluationTimeUtc,
       bonusesByEventId: scope.bonusesByEventId,
       bonusesByQuestId: scope.bonusesByQuestId,
       overridesByQuestId: scope.overridesByQuestId,
@@ -1152,7 +1152,7 @@ final class WorkspaceController extends ChangeNotifier {
       preservedUserLocks: existing?.userLocks ?? const <RunLockSpec>[],
       preservedScriptAttachments:
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
-      runAtUtc: _eventEvaluationTimeUtc,
+      runAtUtc: _effectiveEventEvaluationTimeUtc,
     );
     _draftAssembliesByPlanId[planId] = result;
     _draftSelectionByPlanId[planId] = selectionSignature;
@@ -1311,10 +1311,30 @@ final class WorkspaceController extends ChangeNotifier {
     if (!manual) {
       final events = _refreshEventToggleMetadata(draft.events);
       final targets = _planTargetsFromDemand();
+      var maxBudget = draft.maxBudgetUnits;
+      var budget = draft.budgetUnits;
+      // Piece budget selectable range follows live account inventory. Growth
+      // only raises the ceiling (never silently raises the chosen budget);
+      // a shrinking inventory clamps an out-of-range choice down.
+      if (draft.budgetUnitLabel.contains('枚') &&
+          _activeAccountSnapshot != null) {
+        maxBudget = _totalAppleStock();
+        if (maxBudget < 0) {
+          maxBudget = 0;
+        }
+        if (budget < 0) {
+          budget = 0;
+        }
+        if (budget > maxBudget) {
+          budget = maxBudget;
+        }
+      }
       next = draft.copyWith(
         events: events,
         targets: targets,
         baseSnapshotId: currentSnapshotId ?? draft.baseSnapshotId,
+        maxBudgetUnits: maxBudget,
+        budgetUnits: budget,
       );
     }
     return next;
@@ -1775,7 +1795,17 @@ final class WorkspaceController extends ChangeNotifier {
   EventDropResolution get activeEventDropResolution =>
       _activeEventDropResolution;
   ShebaError? get eventScopeError => _eventScopeError;
-  DateTime? get eventEvaluationTimeUtc => _eventEvaluationTimeUtc;
+
+  /// Explicit planning instant, or the authoritative snapshot clock. Never
+  /// null: missing clocks fall back to the import instant, so historic expired
+  /// activities can never be treated as farmable by default.
+  DateTime get _effectiveEventEvaluationTimeUtc =>
+      _eventEvaluationTimeUtc ??
+      _activeAccountSnapshot?.serverAtUtc ??
+      _activeAccountSnapshot?.importedAtUtc ??
+      DateTime.now().toUtc();
+
+  DateTime get eventEvaluationTimeUtc => _effectiveEventEvaluationTimeUtc;
   LazyImageCache? get imageCache => _imageCache;
   ImageFetchPort get imageFetcher => _imageFetcher;
   bool get canRollbackCatalog => _canRollbackCatalog;

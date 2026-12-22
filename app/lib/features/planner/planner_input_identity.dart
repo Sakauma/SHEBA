@@ -83,10 +83,13 @@ abstract final class PlannerInputIdentity {
         },
     ];
     final payload = <String, Object?>{
-      'version': 2,
+      'version': 3,
       'accountKey': accountKey.value,
       'planId': planId,
       'snapshotId': snapshotId,
+      'evaluationTimeUtc': problem.evaluationTimeUtc
+          ?.toUtc()
+          .toIso8601String(),
       'request': jsonDecode(request.toCanonicalJson()),
       'options': options.toJson(),
       'appleUnitAp': problem.appleUnitAp,

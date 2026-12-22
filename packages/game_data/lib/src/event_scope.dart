@@ -64,6 +64,42 @@ final class EventEligibilityReport {
 abstract final class EventScopeFilter {
   static const int smallSampleThreshold = 10;
 
+  /// Remaining farming interval of [quest] inside [window], optionally clipped
+  /// to the planning instant [atUtc].
+  ///
+  /// A quest is future-plannable when its effective interval still has
+  /// positive duration at/after [atUtc]. This allows known future events and
+  /// future quest phases while excluding expired events, quests already
+  /// closed, and exchange-only (post-farming) periods.
+  static ({DateTime startUtc, DateTime endUtc})? futureFarmingInterval({
+    required CatalogEventWindow window,
+    required CatalogQuest quest,
+    DateTime? atUtc,
+  }) {
+    final windowStart = window.farmingStartUtc;
+    final windowEnd = window.farmingEndUtc;
+    if (windowStart == null || windowEnd == null) {
+      return null;
+    }
+    var start = windowStart;
+    var end = windowEnd;
+    final opened = quest.openedAtUtc;
+    if (opened != null && opened.isAfter(start)) {
+      start = opened;
+    }
+    final closed = quest.closedAtUtc;
+    if (closed != null && closed.isBefore(end)) {
+      end = closed;
+    }
+    if (atUtc != null && atUtc.isAfter(start)) {
+      start = atUtc;
+    }
+    if (!end.isAfter(start)) {
+      return null;
+    }
+    return (startUtc: start, endUtc: end);
+  }
+
   static EventEligibilityReport resolve({
     required DataCatalog catalog,
     required Region region,
@@ -92,11 +128,15 @@ abstract final class EventScopeFilter {
             EventExclusionReason.outsideFarmingWindow;
         continue;
       }
-      if (checkFarmingWindowAtUtc != null &&
-          !window.isFarmableAt(checkFarmingWindowAtUtc)) {
-        excludedEvents[event.eventId] =
-            EventExclusionReason.outsideFarmingWindow;
-        continue;
+      if (checkFarmingWindowAtUtc != null) {
+        final windowEnd = window.farmingEndUtc;
+        if (window.farmingStartUtc == null ||
+            windowEnd == null ||
+            !windowEnd.isAfter(checkFarmingWindowAtUtc)) {
+          excludedEvents[event.eventId] =
+              EventExclusionReason.outsideFarmingWindow;
+          continue;
+        }
       }
 
       final eventQuests = catalog.questVariants
@@ -120,15 +160,16 @@ abstract final class EventScopeFilter {
           excludeQuest(quest, EventExclusionReason.notSelected);
           continue;
         }
-        if (checkFarmingWindowAtUtc != null) {
-          if ((quest.openedAtUtc != null &&
-                  checkFarmingWindowAtUtc.isBefore(quest.openedAtUtc!)) ||
-              (quest.closedAtUtc != null &&
-                  !checkFarmingWindowAtUtc.isBefore(quest.closedAtUtc!))) {
-            sawQuestOutsideWindow = true;
-            excludeQuest(quest, EventExclusionReason.outsideFarmingWindow);
-            continue;
-          }
+        if (checkFarmingWindowAtUtc != null &&
+            futureFarmingInterval(
+                  window: window,
+                  quest: quest,
+                  atUtc: checkFarmingWindowAtUtc,
+                ) ==
+                null) {
+          sawQuestOutsideWindow = true;
+          excludeQuest(quest, EventExclusionReason.outsideFarmingWindow);
+          continue;
         }
         if (!quest.isRepeatable) {
           excludeQuest(quest, EventExclusionReason.notRepeatableQuest);

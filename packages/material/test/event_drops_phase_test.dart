@@ -256,10 +256,11 @@ void main() {
         selectedEventIds: {DecimalId('8001')},
         checkFarmingWindowAtUtc: DateTime.utc(2024, 12, 10),
       );
-      expect(jpBeforeWindow.eligibleQuestProfiles, isEmpty);
+      // A known future farming window is plannable before it opens.
+      expect(jpBeforeWindow.eligibleQuestProfiles, isNotEmpty);
       expect(
         jpBeforeWindow.excludedEvents[DecimalId('8001')],
-        EventExclusionReason.outsideFarmingWindow,
+        isNot(EventExclusionReason.outsideFarmingWindow),
       );
 
       final phase1Override = EventDropEngine.createOverride(
@@ -378,10 +379,11 @@ void main() {
         selectedEventIds: {DecimalId('8001')},
         checkFarmingWindowAtUtc: DateTime.utc(2025, 12, 10),
       );
-      expect(cnAtJpDate.eligibleQuestProfiles, isEmpty);
+      // CN's own confirmed window is still in the future at that instant.
+      expect(cnAtJpDate.eligibleQuestProfiles, isNotEmpty);
       expect(
         cnAtJpDate.excludedEvents[DecimalId('8001')],
-        EventExclusionReason.outsideFarmingWindow,
+        isNot(EventExclusionReason.outsideFarmingWindow),
       );
 
       expect(

@@ -27,6 +27,7 @@ final class PlannerRewardBranchOption {
 final class PlannerProblemContext {
   PlannerProblemContext({
     required this.request,
+    this.evaluationTimeUtc,
     this.appleUnitAp = 1,
     this.beam = 0,
     this.maxNodes = 100000,
@@ -78,6 +79,9 @@ final class PlannerProblemContext {
        );
 
   final SolverRequest request;
+  /// Explicit planning instant (UTC) used to clip windows/eligibility. Part of
+  /// the effective input identity; never an implicit "open all history".
+  final DateTime? evaluationTimeUtc;
 
   /// AP represented by 1 slider/stepper budget unit (e.g. `1` when budget is in
   /// AP, or `140` / `120` when budget is in golden apple equivalents).
@@ -115,6 +119,7 @@ final class PlannerProblemContext {
   }) {
     return PlannerProblemContext(
       request: request ?? this.request,
+      evaluationTimeUtc: evaluationTimeUtc,
       appleUnitAp: appleUnitAp,
       beam: beam,
       maxNodes: maxNodes,
