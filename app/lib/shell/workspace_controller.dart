@@ -2941,6 +2941,9 @@ final class WorkspaceController extends ChangeNotifier {
       ceRules: ceRules,
       ceStockById: ceStock,
       runAtUtc: DateTime.now().toUtc(),
+      maxCombinations: PlannerProblemAssembler.maxAutoCandidateCombinations,
+      maxCandidateSegments:
+          PlannerProblemAssembler.maxAutoCandidateSegments,
     );
     _recomputeQuartzLedger();
     _markAutoPlannerDirty(acct.accountKey);

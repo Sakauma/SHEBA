@@ -177,12 +177,19 @@ final class CandidateGenerationResult {
     required this.templateValidation,
     required List<CandidateSegment> candidates,
     required List<FormationValidationIssue> diagnostics,
+    this.truncated = false,
+    this.truncationReason,
   })  : candidates = List<CandidateSegment>.unmodifiable(candidates),
         diagnostics = List<FormationValidationIssue>.unmodifiable(diagnostics);
 
   final FormationValidationResult templateValidation;
   final List<CandidateSegment> candidates;
   final List<FormationValidationIssue> diagnostics;
+  /// True when an explicit resource bound, pool bound, or cancellation stopped
+  /// exhaustive candidate enumeration. Callers may only present feasible
+  /// candidates as provisional, never proven-optimal or proven-infeasible.
+  final bool truncated;
+  final String? truncationReason;
 
   bool get hasValidCandidates =>
       templateValidation.isValid && candidates.isNotEmpty;
@@ -277,6 +284,9 @@ final class CandidateSegmentGenerator {
     List<TeaBatch> teaBatches = const <TeaBatch>[],
     int maxRunsInWindow = 50,
     int? maxCandidateServantsPool,
+    int? maxCombinations,
+    int? maxCandidateSegments,
+    bool Function()? shouldCancel,
   }) {
     if (!runAtUtc.isUtc) {
       throw const FormatException('runAtUtc must be UTC');
@@ -417,52 +427,50 @@ final class CandidateSegmentGenerator {
       return a.svtId.compareTo(b.svtId);
     });
 
+    final bool poolTruncated =
+        maxCandidateServantsPool != null &&
+        optionalPool.length > maxCandidateServantsPool;
+    bool truncated = poolTruncated;
+    String? truncationReason = poolTruncated ? 'servant_pool_limit' : null;
+    bool stopBuilding = false;
+    int processedCombinations = 0;
     final List<DecimalId> boundedOptionalIds = (maxCandidateServantsPool == null
             ? optionalPool
             : optionalPool.take(maxCandidateServantsPool))
         .map((ResolvedServantBond s) => s.svtId)
         .toList(growable: false);
 
-    // Enumerate valid adjustable servant combinations (maintaining required).
+    // Stream valid adjustable combinations through one processor instead of
+    // materializing every combination first. Required servants stay in the
+    // configured adjustable positions; only open adjustable slots are searched.
     final int remainingFillSlots =
         adjustableSlotIndices.length - requiredUnlocked.length;
-    final List<List<DecimalId?>> adjustableCombos = <List<DecimalId?>>[];
-    if (remainingFillSlots <= 0) {
-      adjustableCombos.add(
-        requiredUnlocked.take(adjustableSlotIndices.length).toList(),
-      );
-    } else {
-      _enumerateServantCombos(
-        pool: boundedOptionalIds,
-        start: 0,
-        choose: remainingFillSlots,
-        prefix: requiredUnlocked,
-        out: adjustableCombos,
-      );
-      // Also allow partial fill (if fewer eligible servants exist than slots).
-      if (adjustableCombos.isEmpty) {
-        final List<DecimalId?> partial = <DecimalId?>[
-          ...requiredUnlocked,
-          ...boundedOptionalIds.take(remainingFillSlots),
-        ];
-        while (partial.length < adjustableSlotIndices.length) {
-          partial.add(null);
-        }
-        adjustableCombos.add(partial);
-      }
-    }
-
-    // Compute effective max cost cap for CE loadout budgeting.
     final int effectiveMaxCost = template.maxPartyCost < quest.maxCost
         ? template.maxPartyCost
         : quest.maxCost;
-
     final List<CandidateSegment> rawCandidates = <CandidateSegment>[];
     final List<FormationValidationIssue> diagnostics =
         <FormationValidationIssue>[];
     int serial = 0;
+    final Map<String, List<List<CePlacement>>> loadoutCache =
+        <String, List<List<CePlacement>>>{};
 
-    for (final List<DecimalId?> adjCombo in adjustableCombos) {
+    void processAdjustableCombo(List<DecimalId?> adjCombo) {
+      if (stopBuilding) return;
+      if (shouldCancel?.call() == true) {
+        truncated = true;
+        truncationReason = 'cancelled';
+        stopBuilding = true;
+        return;
+      }
+      if (maxCombinations != null &&
+          processedCombinations >= maxCombinations) {
+        truncated = true;
+        truncationReason = 'combination_limit';
+        stopBuilding = true;
+        return;
+      }
+      processedCombinations++;
       final List<DecimalId?> members = List<DecimalId?>.filled(
         template.slots.length,
         null,
@@ -507,19 +515,39 @@ final class CandidateSegmentGenerator {
       }
       final int remainingCeBudget =
           effectiveMaxCost - memberCost - baseOwnedCeCost;
+      if (remainingCeBudget < 0) {
+        // Preserve the validator's actionable cost diagnostic without doing
+        // useless CE-loadout search for an already over-budget servant combo.
+        final FormationValidationResult invalidCost =
+            validator.validateMaterializedTeam(
+          template: template,
+          policy: policy,
+          members: members,
+          cePlacements: baseCePlacements,
+          catalog: catalog,
+          overview: overview,
+          ceRules: ceRules,
+          ceStockById: ceStockById,
+          quest: quest,
+        );
+        diagnostics.addAll(invalidCost.errors);
+        return;
+      }
 
-      // Build distinct CE loadout profiles for active free owned CE slots:
-      // (a) bond-maximizing CE assignment within COST budget,
-      // (b) event-drop-maximizing CE assignment (including 0-bond event CEs!) within COST budget,
-      // (c) template's unlocked pre-filled CEs (if any),
-      // (d) zero-extra-CE budget-cost assignment.
-      final List<List<CePlacement>> ceLoadouts = _buildDistinctCeLoadouts(
-        freeSlots: activeFreeCeSlots,
-        basePlacements: baseCePlacements,
-        template: template,
-        remainingCostBudget: remainingCeBudget < 0 ? 0 : remainingCeBudget,
-        ceRules: ceRules,
-        ceStockById: ceStockById,
+      // CE loadouts depend only on the active free slot geometry and remaining
+      // CE COST budget. Reuse the identical subproblem across servant combos.
+      final String loadoutCacheKey =
+          '${activeFreeCeSlots.join(',')}|$remainingCeBudget';
+      final List<List<CePlacement>> ceLoadouts = loadoutCache.putIfAbsent(
+        loadoutCacheKey,
+        () => _buildDistinctCeLoadouts(
+          freeSlots: activeFreeCeSlots,
+          basePlacements: baseCePlacements,
+          template: template,
+          remainingCostBudget: remainingCeBudget,
+          ceRules: ceRules,
+          ceStockById: ceStockById,
+        ),
       );
 
       for (final List<CePlacement> cePlacements in ceLoadouts) {
@@ -565,10 +593,49 @@ final class CandidateSegmentGenerator {
             maxRunsInWindow: maxRunsInWindow,
           );
           if (seg != null) {
+            if (maxCandidateSegments != null &&
+                rawCandidates.length >= maxCandidateSegments) {
+              truncated = true;
+              truncationReason = 'candidate_segment_limit';
+              stopBuilding = true;
+              return;
+            }
             rawCandidates.add(seg);
           }
         }
       }
+    }
+
+    if (remainingFillSlots <= 0) {
+      processAdjustableCombo(
+        requiredUnlocked.take(adjustableSlotIndices.length).toList(),
+      );
+    } else if (boundedOptionalIds.length < remainingFillSlots) {
+      final List<DecimalId?> partial = <DecimalId?>[
+        ...requiredUnlocked,
+        ...boundedOptionalIds,
+      ];
+      while (partial.length < adjustableSlotIndices.length) {
+        partial.add(null);
+      }
+      processAdjustableCombo(partial);
+    } else {
+      final List<DecimalId> chosen = <DecimalId>[...requiredUnlocked];
+      void visit(int start, int left) {
+        if (stopBuilding) return;
+        if (left == 0) {
+          processAdjustableCombo(chosen);
+          return;
+        }
+        for (int i = start; i <= boundedOptionalIds.length - left; i++) {
+          chosen.add(boundedOptionalIds[i]);
+          visit(i + 1, left - 1);
+          chosen.removeLast();
+          if (stopBuilding) break;
+        }
+      }
+
+      visit(0, remainingFillSlots);
     }
 
     final List<CandidateSegment> frontier =
@@ -578,60 +645,81 @@ final class CandidateSegmentGenerator {
       templateValidation: preValidation,
       candidates: frontier,
       diagnostics: diagnostics,
+      truncated: truncated,
+      truncationReason: truncationReason,
     );
   }
 
-  /// Retains all candidates not strictly dominated on `(effectiveBondPerRun,
-  /// projectedQuartzAtBoundary, dropBonusPerStack, pointBonusPercent, -cost)`
-  /// while keeping tea vs non-tea options separated for P4 scheduling.
+  /// Retains all feasible candidates whose continuation state is distinct.
+  ///
+  /// Two teams may have the same current total bond yet different beneficiary
+  /// groups, remaining room, reward thresholds, CE identities or future switch
+  /// fingerprints. They are therefore NOT interchangeable for later runs.
+  /// Dominance is only evaluated inside a proven continuation-equivalence
+  /// class (same ordered formation/CE instances/tea/bond-group vector/boundary);
+  /// across classes every candidate is retained and the discrete optimizer
+  /// decides using the account's real remaining caps, weights and locks.
   static List<CandidateSegment> filterParetoUndominated(
     List<CandidateSegment> candidates,
   ) {
-    final List<CandidateSegment> kept = <CandidateSegment>[];
-    final Set<String> seenKeys = <String>{};
-
+    final List<CandidateSegment> unique = <CandidateSegment>[];
+    final Set<String> seenExact = <String>{};
     for (final CandidateSegment cand in candidates) {
-      final String dedupKey =
-          '${cand.formationFingerprint}|${cand.teaBatchId ?? 'no_tea'}';
-      if (!seenKeys.add(dedupKey)) {
+      if (seenExact.add(_exactCandidateKey(cand))) {
+        unique.add(cand);
+      }
+    }
+    final Map<String, List<CandidateSegment>> equivalenceGroups =
+        <String, List<CandidateSegment>>{};
+    for (final CandidateSegment cand in unique) {
+      equivalenceGroups
+          .putIfAbsent(_continuationEquivalenceKey(cand),
+              () => <CandidateSegment>[])
+          .add(cand);
+    }
+    final List<CandidateSegment> kept = <CandidateSegment>[];
+    for (final List<CandidateSegment> group in equivalenceGroups.values) {
+      if (group.length == 1) {
+        kept.add(group.first);
         continue;
       }
-
-      bool dominated = false;
-      for (final CandidateSegment other in candidates) {
-        if (identical(cand, other)) continue;
-        // Compare within same tea usage class so P4 always gets both tea and
-        // non-tea frontier options.
-        if ((cand.teaBatchId == null) != (other.teaBatchId == null)) continue;
-
-        final bool otherAtLeastAsGood =
-            other.totalEffectiveBondPerRun >= cand.totalEffectiveBondPerRun &&
-                other.projectedQuartzAtBoundary >=
-                    cand.projectedQuartzAtBoundary &&
-                other.materialProfile.eventDropBonusPerStack >=
-                    cand.materialProfile.eventDropBonusPerStack &&
-                other.materialProfile.eventPointBonusPercent >=
-                    cand.materialProfile.eventPointBonusPercent &&
-                other.cost <= cand.cost;
-
-        final bool otherStrictlyBetter =
-            other.totalEffectiveBondPerRun > cand.totalEffectiveBondPerRun ||
-                other.projectedQuartzAtBoundary >
-                    cand.projectedQuartzAtBoundary ||
-                other.materialProfile.eventDropBonusPerStack >
-                    cand.materialProfile.eventDropBonusPerStack ||
-                other.materialProfile.eventPointBonusPercent >
-                    cand.materialProfile.eventPointBonusPercent ||
-                other.cost < cand.cost;
-
-        if (otherAtLeastAsGood && otherStrictlyBetter) {
-          dominated = true;
-          break;
+      for (int i = 0; i < group.length; i++) {
+        final CandidateSegment cand = group[i];
+        bool dominated = false;
+        for (int j = 0; j < group.length; j++) {
+          if (i == j) continue;
+          final CandidateSegment other = group[j];
+          if (j < i && _sameContinuationMetrics(other, cand)) {
+            // Identical future state and metrics: keep the deterministic first.
+            dominated = true;
+            break;
+          }
+          final bool otherAtLeastAsGood =
+              other.totalEffectiveBondPerRun >= cand.totalEffectiveBondPerRun &&
+                  other.projectedQuartzAtBoundary >=
+                      cand.projectedQuartzAtBoundary &&
+                  other.materialProfile.eventDropBonusPerStack >=
+                      cand.materialProfile.eventDropBonusPerStack &&
+                  other.materialProfile.eventPointBonusPercent >=
+                      cand.materialProfile.eventPointBonusPercent &&
+                  other.cost <= cand.cost;
+          final bool otherStrictlyBetter =
+              other.totalEffectiveBondPerRun > cand.totalEffectiveBondPerRun ||
+                  other.projectedQuartzAtBoundary >
+                      cand.projectedQuartzAtBoundary ||
+                  other.materialProfile.eventDropBonusPerStack >
+                      cand.materialProfile.eventDropBonusPerStack ||
+                  other.materialProfile.eventPointBonusPercent >
+                      cand.materialProfile.eventPointBonusPercent ||
+                  other.cost < cand.cost;
+          if (otherAtLeastAsGood && otherStrictlyBetter) {
+            dominated = true;
+            break;
+          }
         }
-      }
-
-      if (!dominated) {
-        kept.add(cand);
+        if (!dominated) {
+          kept.add(cand);
+        }
       }
     }
 
@@ -650,6 +738,59 @@ final class CandidateSegmentGenerator {
 
     return List<CandidateSegment>.unmodifiable(kept);
   }
+
+  static String _bondMapKey(Map<DecimalId, int> map) {
+    final List<MapEntry<DecimalId, int>> entries =
+        map.entries.where((e) => e.value != 0).toList()
+          ..sort((a, b) => a.key.value.compareTo(b.key.value));
+    return entries.map((e) => '${e.key.value}=${e.value}').join(',');
+  }
+
+  static String _exactCandidateKey(CandidateSegment c) {
+    final SegmentBoundary b = c.nextBoundary;
+    return <Object?>[
+      c.formationFingerprint,
+      c.teaBatchId ?? '<no_tea>',
+      c.teaMultiplier,
+      c.cost,
+      _bondMapKey(c.bondByGroup),
+      _bondMapKey(c.overflowBondByGroup),
+      c.materialProfile.eventDropBonusPerStack,
+      c.materialProfile.eventPointBonusPercent,
+      b.kind.name,
+      b.runsUntilBoundary,
+      b.triggerServantId?.value ?? '',
+      b.triggerRank ?? '',
+      c.projectedQuartzAtBoundary,
+      c.crossedRewardIdsAtBoundary.join(','),
+      c.questRef,
+    ].join('|');
+  }
+
+  static String _continuationEquivalenceKey(CandidateSegment c) {
+    final SegmentBoundary b = c.nextBoundary;
+    return <Object?>[
+      c.questRef,
+      c.formationFingerprint,
+      c.teaBatchId ?? '<no_tea>',
+      c.teaMultiplier,
+      _bondMapKey(c.bondByGroup),
+      _bondMapKey(c.overflowBondByGroup),
+      b.kind.name,
+      b.runsUntilBoundary,
+      b.triggerServantId?.value ?? '',
+      b.triggerRank ?? '',
+    ].join('|');
+  }
+
+  static bool _sameContinuationMetrics(CandidateSegment a, CandidateSegment b) =>
+      a.totalEffectiveBondPerRun == b.totalEffectiveBondPerRun &&
+      a.projectedQuartzAtBoundary == b.projectedQuartzAtBoundary &&
+      a.materialProfile.eventDropBonusPerStack ==
+          b.materialProfile.eventDropBonusPerStack &&
+      a.materialProfile.eventPointBonusPercent ==
+          b.materialProfile.eventPointBonusPercent &&
+      a.cost == b.cost;
 
   /// Applies [runs] executions of [segment] onto [state], advancing shared bond
   /// points/ranks, consuming tea if used, and recording canonical `rewardId`s
@@ -773,28 +914,6 @@ final class CandidateSegmentGenerator {
       quartzEarned: sqEarned,
       newlyClaimedRewards: newlyClaimed,
     );
-  }
-
-  void _enumerateServantCombos({
-    required List<DecimalId> pool,
-    required int start,
-    required int choose,
-    required List<DecimalId> prefix,
-    required List<List<DecimalId?>> out,
-  }) {
-    if (choose == 0) {
-      out.add(List<DecimalId?>.from(prefix));
-      return;
-    }
-    for (int i = start; i <= pool.length - choose; i++) {
-      _enumerateServantCombos(
-        pool: pool,
-        start: i + 1,
-        choose: choose - 1,
-        prefix: <DecimalId>[...prefix, pool[i]],
-        out: out,
-      );
-    }
   }
 
   List<List<CePlacement>> _buildDistinctCeLoadouts({
@@ -989,6 +1108,28 @@ final class CandidateSegmentGenerator {
       boundaryDesc = '茶壶批次 ${tea.batchId} 余量用尽（${tea.quantity} 场）';
     }
 
+    // Multiple members may share one bondGroupId. Their per-run gains belong
+    // to that single shared group and are summed before applying the group's
+    // remaining cap and boundary, never counted as independent resources.
+    final Map<
+      DecimalId,
+      List<
+        ({
+          DecimalId svtId,
+          BondServantCatalog meta,
+          ResolvedServantBond bond,
+        })
+      >
+    > membersByGroup = <
+      DecimalId,
+      List<
+        ({
+          DecimalId svtId,
+          BondServantCatalog meta,
+          ResolvedServantBond bond,
+        })
+      >
+    >{};
     for (final DecimalId? svtId in members) {
       if (svtId == null) continue;
       final BondServantCatalog? meta = catalog.servantsById[svtId];
@@ -996,22 +1137,52 @@ final class CandidateSegmentGenerator {
       if (meta == null || resolved == null || resolved.hasMissingData) {
         continue;
       }
-      final DecimalId groupId = resolved.bondGroupId;
+      membersByGroup
+          .putIfAbsent(
+            resolved.bondGroupId,
+            () => <
+              ({
+                DecimalId svtId,
+                BondServantCatalog meta,
+                ResolvedServantBond bond,
+              })
+            >[],
+          )
+          .add((svtId: svtId, meta: meta, bond: resolved));
+    }
+    for (final MapEntry<
+          DecimalId,
+          List<
+            ({
+              DecimalId svtId,
+              BondServantCatalog meta,
+              ResolvedServantBond bond,
+            })
+          >
+        >
+        entry in membersByGroup.entries) {
+      final DecimalId groupId = entry.key;
+      final DecimalId svtId = entry.value.first.svtId;
+      final BondServantCatalog meta = entry.value.first.meta;
       final int? pts = state.pointsByGroup[groupId];
       final int? rnk = state.rankByGroup[groupId];
       final int? unlockedCap = state.unlockedCapByGroup[groupId];
       if (pts == null || rnk == null || unlockedCap == null) continue;
-
       final int? unlockedThresh = meta.thresholdForRank(unlockedCap);
       if (unlockedThresh == null) continue;
 
-      final int? personalCap = policy.personalTargetRanks[svtId] ??
-          policy.personalTargetRanks[groupId];
-      if (personalCap != null) {
-        final int? existingCap = personalCapByGroup[groupId];
-        if (existingCap == null || personalCap < existingCap) {
-          personalCapByGroup[groupId] = personalCap;
+      int? personalCap;
+      for (final member in entry.value) {
+        final int? candidateCap =
+            policy.personalTargetRanks[member.svtId] ??
+            policy.personalTargetRanks[groupId];
+        if (candidateCap != null &&
+            (personalCap == null || candidateCap < personalCap)) {
+          personalCap = candidateCap;
         }
+      }
+      if (personalCap != null) {
+        personalCapByGroup[groupId] = personalCap;
       }
       final int effectiveCap =
           (personalCap != null && personalCap < unlockedCap)
@@ -1019,21 +1190,23 @@ final class CandidateSegmentGenerator {
               : unlockedCap;
       final int effectiveThresh =
           meta.thresholdForRank(effectiveCap) ?? unlockedThresh;
-
-      final int remEffective = effectiveThresh > pts ? effectiveThresh - pts : 0;
+      final int remEffective =
+          effectiveThresh > pts ? effectiveThresh - pts : 0;
       final int remUnlocked = unlockedThresh > pts ? unlockedThresh - pts : 0;
+      final int groupGainPerRun = perServantGain * entry.value.length;
 
       if (remEffective > 0) {
         final int effGain =
-            perServantGain > remEffective ? remEffective : perServantGain;
+            groupGainPerRun > remEffective ? remEffective : groupGainPerRun;
         effectiveBondByGroup[groupId] = effGain;
 
-        if (perServantGain > 0) {
+        if (groupGainPerRun > 0) {
           // Check next rank crossing strictly within effectiveCap.
           for (int r = rnk + 1; r <= effectiveCap; r++) {
             final int? mark = meta.thresholdForRank(r);
             if (mark != null && mark > pts) {
-              final int runsToRank = (mark - pts + perServantGain - 1) ~/ perServantGain;
+              final int runsToRank =
+                  (mark - pts + groupGainPerRun - 1) ~/ groupGainPerRun;
               if (runsToRank < minBoundaryRuns) {
                 minBoundaryRuns = runsToRank;
                 boundaryKind = r == effectiveCap
@@ -1049,10 +1222,11 @@ final class CandidateSegmentGenerator {
             }
           }
         }
-      } else if (remUnlocked > 0 && perServantGain > 0) {
-        // Core locked servant past personal target keeps slot; overflow tracked separately.
+      } else if (remUnlocked > 0 && groupGainPerRun > 0) {
+        // Core locked servant past personal target keeps slot; overflow is
+        // tracked separately from effective bond at group granularity.
         overflowBondByGroup[groupId] =
-            perServantGain > remUnlocked ? remUnlocked : perServantGain;
+            groupGainPerRun > remUnlocked ? remUnlocked : groupGainPerRun;
       }
     }
 

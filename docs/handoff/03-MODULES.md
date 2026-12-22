@@ -347,6 +347,16 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 3. **组装器与采纳阻断**：`PlannerProblemAssembler` 对 `approvedList != null` 一律按白名单过滤（含空列表），空列表记录 `template_not_approved_for_quest` 并说明显式取消全部模板，候选为空；无硬目标来源时问题无解，评估不得给出可采纳旧方案。模板撤销认可（`approved=false`）、修订后 `@旧revision` 失配、模板重置删除后残留白名单，均不会回退或借用其它模板；裸 id 白名单继续允许该模板后续修订，符合既有许可契约。模板/范围变更经 `_recomputeBondOverview`/`_recomputeEventDrops` → `_markAutoPlannerDirty` 立即清除该账号所有标签的整案与分段采纳并触发当前页重算，非活动页切回按 P4.201 完整指纹过期重算。
 4. **验收实测**：新增回归 `p4_203_template_permission_test.dart` 4/4（真页面取消最后 T1 后 T1/T2 均未选中、B 候选 0、不可采纳，重勾恢复；显式空集 SQLite 重启后仍阻断；缺失键旧存档默认语义保持；修订 token 失配、撤销/恢复认可、双标签切换与重置删除不回退）。复制到基线为 1/4（三项许可修复用例失败）；app 全量 109/109、app analyze 0；原始审计应用探针由 P4.202 后 `+9 -3` 修到 `+10 -2`：R2 通过（取消唯一 T1 后 `Bchoices=0`、`T1selected=false T2selected=false`），剩余 R6（P4.206）、R9（P4.204）。未执行 Release 实机/真实账号/外部软件；未新增模板删除按钮，只验证重置删除后残留许可不回退。
 
+### P4.204 羁绊候选正确性与规模性能
+
+**落点**：`packages/bond/lib/src/candidate_segment.dart`、`app/lib/features/planner/{planner_models,planner_problem_assembler,planner_input_identity,optimizer_workspace_evaluator}.dart`、`app/lib/shell/workspace_controller.dart`、`app/lib/features/bond/bond_overview_view.dart`、新增回归 `packages/bond/test/p4_204_candidate_exact_test.dart` 与 `app/test/features/p4_204_truncation_test.dart`。
+
+1. **安全剪枝（R9）**：`filterParetoUndominated` 不再用当前单场总羁绊/石/掉落/Cost 跨不同阵容直接删候选。只有未来等价类（questRef、完整有序 `formationFingerprint`、茶批次与倍率、有效/溢出 `bondByGroup` 完整向量、边界类型/剩余场次/触发者/触发等级）内部才做严格支配；跨 beneficiary 组、剩余空间、目标权重、等级/石门槛、礼装实例和真实换队身份全部保留，交给离散求解器按账号真实剩余上限与权重求解。U/V 同场收益 100 但余量 100/200、Cost 1/2 两个候选均保留；R9 从只留 U 得 `bond=100` 修复为 U 一场 + V 两场达到 300，两关 `remainingChoices=4`。
+2. **共享羁绊组与合法性边界**：`_buildSegment` 先按 `bondGroupId` 汇总成员数量再计算每场增益 `perServantGain * memberCount`，统一按该组有效剩余空间裁剪并用组级增益推进等级边界，核心溢出单独记录；个人目标取成员/组约束最小值。固定槽/助战/明确留空/换人锚点、保管室排除、重复从者、Cost、职业限制、礼装锁、实例级 MLB/非 MLB 库存、公开过期茶与零收益不耗茶均继续由原校验/生成路径执行，未以任意 Top-K 或缩池替代。
+3. **流式与复用**：移除 `adjustableCombos` 全量列表，改为递归流式枚举直接处理成员组合；按“活跃自由礼装槽几何 + 剩余 CE COST 预算”缓存并复用 CE loadout 子问题。为保证“前 24 全非法后续有解”，超预算组合仍调用 validator 产出 `formation.cost_exceeded` 进入 diagnostics，不提前静默丢弃。
+4. **显式资源护栏与截断贯穿**：新增可选 `maxCombinations`/`maxCandidateSegments`/`shouldCancel`，结果新增 `truncated`/`truncationReason`（含既有 `maxCandidateServantsPool` 的 `servant_pool_limit`）。自动组装与羁绊预览显式设置 8192 组合/8192 候选段护栏，截断写入 `candidate_generation_truncated` 问题/`PlannerProblemContext.candidateGenerationTruncated` 并进入完整指纹；评估器对截断有解把 `optimal` 降级 `candidate/currentBest`、`isExhaustive=false`，截断无解返回 `waitingData` 而非证明冲突，奖励分支同步；控制器预览结果在 `bond_overview_view.dart` 展示 `bond_candidate_truncated_notice`。取消回调返回 `cancelled` 截断，调用方不得当完备证明；求解/重放继续按实际请求约束逐场复核。
+5. **验收实测**：`p4_204_candidate_exact_test.dart` 6/6（U/V、共享组 200/5 场、独立小规模穷举 cost/storage/required/excluded/full、池/组合/段/取消四种截断、礼装锁/单份实例、n=60 四槽护栏 128 候选 20ms）；bond 全量 21/21、analyze 0；`p4_204_truncation_test.dart` 1/1、app 全量 110/110、analyze 0；原始审计应用探针 `+11 -1`：R9/R9base 通过（`bond=300`），剩余仅 R6（P4.206）。同环境审计性能探针 n=10/14/18/22 候选数 210/1001/3060/7315 不变，wallMs `99/331/1784/10072` → `52/75/92/116`（单次本机对照，不作跨机器门槛）；n=60 四槽护栏 20ms/128 候选/`combination_limit`。未执行 Release 实机/真实账号/外部软件，未单独测峰值内存。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

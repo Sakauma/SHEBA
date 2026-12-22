@@ -51,6 +51,8 @@ final class PlannerProblemContext {
         const <PlannerRewardBranchOption>[],
     this.rewardBranchesTruncated = false,
     this.restrictedByMissingActMax = false,
+    this.candidateGenerationTruncated = false,
+    this.candidateGenerationTruncationReason,
   }) : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
        itemNames = Map<String, String>.unmodifiable(itemNames),
        eventNames = Map<String, String>.unmodifiable(eventNames),
@@ -100,6 +102,8 @@ final class PlannerProblemContext {
   final List<PlannerRewardBranchOption> rewardBranches;
   final bool rewardBranchesTruncated;
   final bool restrictedByMissingActMax;
+  final bool candidateGenerationTruncated;
+  final String? candidateGenerationTruncationReason;
 
   PlannerProblemContext copyWith({
     SolverRequest? request,
@@ -136,6 +140,9 @@ final class PlannerProblemContext {
           ? false
           : rewardBranchesTruncated,
       restrictedByMissingActMax: restrictedByMissingActMax,
+      candidateGenerationTruncated: candidateGenerationTruncated,
+      candidateGenerationTruncationReason:
+          candidateGenerationTruncationReason,
     );
   }
 

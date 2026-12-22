@@ -185,7 +185,9 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         discarded: true,
       );
     }
-    if (problem.restrictedByMissingActMax && response.plan == null) {
+    if ((problem.restrictedByMissingActMax ||
+            problem.candidateGenerationTruncated) &&
+        response.plan == null) {
       return PlanEvaluationResult(
         stamp: context,
         status: WorkspaceJobStatus.waitingData,
@@ -402,7 +404,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     );
     final selected = selectedOutcome.selected;
     if (selected == null) {
-      if (problem.restrictedByMissingActMax) {
+      if (problem.restrictedByMissingActMax ||
+          problem.candidateGenerationTruncated) {
         return PlanEvaluationResult(
           stamp: context,
           status: WorkspaceJobStatus.waitingData,
@@ -735,11 +738,15 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     final plan = response.plan;
     final naturalApTotal = request.windows.fold<int>(0, (sum, w) => sum + w.ap);
     final isRestricted = problem.restrictedByMissingActMax;
-    final effectiveSolverStatus = isRestricted && response.status == 'optimal'
+    final isCandidateTruncated = problem.candidateGenerationTruncated;
+    final effectiveSolverStatus =
+        (isRestricted || isCandidateTruncated) && response.status == 'optimal'
         ? 'candidate'
         : response.status;
     final effectiveExhaustive =
-        response.exhaustive && !(isRestricted && response.status == 'optimal');
+        response.exhaustive &&
+        !((isRestricted || isCandidateTruncated) &&
+            response.status == 'optimal');
 
     final jobStatus = switch (effectiveSolverStatus) {
       'optimal' => WorkspaceJobStatus.provenOptimal,

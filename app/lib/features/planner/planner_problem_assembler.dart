@@ -87,6 +87,12 @@ final class _WindowGroup {
 /// It never invents stages, templates, AP, apple stock, bond caps or reward
 /// baselines. Missing prerequisites are returned as [PlannerAssemblyIssue]s.
 abstract final class PlannerProblemAssembler {
+  /// Explicit per quest/template/window resource guard for the interactive
+  /// planner. Exhaustive enumeration remains available in the pure bond API;
+  /// reaching this bound is always surfaced as provisional/truncated.
+  static const int maxAutoCandidateCombinations = 8192;
+  static const int maxAutoCandidateSegments = 8192;
+
   static PlannerAssemblyResult assemble({
     required AccountKey accountKey,
     required Region region,
@@ -638,6 +644,8 @@ abstract final class PlannerProblemAssembler {
           })
         >[];
     var generatedSegmentCount = 0;
+    var candidateGenerationTruncated = false;
+    String? candidateGenerationTruncationReason;
     for (final profile in selectedProfiles) {
       final eventWindows = windowsByEventId[profile.eventId] ?? const [];
       if (eventWindows.isEmpty || bondOverview == null) {
@@ -704,6 +712,8 @@ abstract final class PlannerProblemAssembler {
                 1,
                 bondOverview.servants.length,
               ),
+              maxCombinations: maxAutoCandidateCombinations,
+              maxCandidateSegments: maxAutoCandidateSegments,
             );
           } catch (error) {
             addIssue(
@@ -720,12 +730,25 @@ abstract final class PlannerProblemAssembler {
               entityId: templateEntity,
             );
           }
-          if (generated.candidates.isEmpty) {
+          if (generated.truncated) {
+            candidateGenerationTruncated = true;
+            candidateGenerationTruncationReason ??=
+                generated.truncationReason ??
+                'candidate_generation_truncated';
             addIssue(
-              'no_legal_team_for_quest',
-              '关卡 ${profile.questId.value} / ${currentTemplate.name} 没有满足锁定/Cost/礼装/羁绊硬约束的合法组合。',
+              'candidate_generation_truncated',
+              '关卡 ${profile.questId.value} / ${currentTemplate.name} 的编队候选达到资源上限（${generated.truncationReason ?? 'resource_limit'}），仅保留部分可行候选，不能视为已证明最优或不可行。',
               entityId: templateEntity,
             );
+          }
+          if (generated.candidates.isEmpty) {
+            if (!generated.truncated) {
+              addIssue(
+                'no_legal_team_for_quest',
+                '关卡 ${profile.questId.value} / ${currentTemplate.name} 没有满足锁定/Cost/礼装/羁绊硬约束的合法组合。',
+                entityId: templateEntity,
+              );
+            }
             continue;
           }
           generatedSegmentCount += generated.candidates.length;
@@ -1028,6 +1051,8 @@ abstract final class PlannerProblemAssembler {
       rewardBranches: rewardBranchOptions,
       rewardBranchesTruncated: rewardBranchesTruncated,
       restrictedByMissingActMax: !hasActMax && missingActMaxAffectsPlan,
+      candidateGenerationTruncated: candidateGenerationTruncated,
+      candidateGenerationTruncationReason: candidateGenerationTruncationReason,
     );
     return result(
       problem: problem,

@@ -427,10 +427,22 @@ final class _BondFormationWorkbench extends StatelessWidget {
         const <FormationValidationIssue>[];
     final List<CandidateSegment> candidates =
         candidateResult?.candidates ?? const <CandidateSegment>[];
+    final bool candidateTruncated = candidateResult?.truncated == true;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (candidateTruncated) ...[
+          ShebaSurfacePanel(
+            key: const Key('bond_candidate_truncated_notice'),
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              '编队候选达到显式资源上限（${candidateResult?.truncationReason ?? 'resource_limit'}），当前只列出部分可行候选，不表示已证明最优或不可行。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         // Pinned Explicit Hard-Constraint & Policy Conflict Banner (zero silent override)
         if (errors.isNotEmpty) ...[
           Container(

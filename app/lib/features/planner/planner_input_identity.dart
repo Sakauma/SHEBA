@@ -96,6 +96,9 @@ abstract final class PlannerInputIdentity {
       'rewardBranches': branches,
       'rewardBranchesTruncated': problem.rewardBranchesTruncated,
       'restrictedByMissingActMax': problem.restrictedByMissingActMax,
+      'candidateGenerationTruncated': problem.candidateGenerationTruncated,
+      'candidateGenerationTruncationReason':
+          problem.candidateGenerationTruncationReason,
     };
     final canonical = jsonEncode(canonicalizeJsonValue(payload));
     return stableHexHash(canonical);
