@@ -29,6 +29,21 @@ abstract final class PlannerInputIdentity {
       for (final id in request.selectedEvents)
         if (selectedSet.contains(id)) id,
     ];
+    if (filteredSelected.length == request.selectedEvents.length) {
+      var identicalSelection = true;
+      for (var i = 0; i < filteredSelected.length; i++) {
+        if (filteredSelected[i] != request.selectedEvents[i]) {
+          identicalSelection = false;
+          break;
+        }
+      }
+      if (identicalSelection) {
+        // Reuse the identical request object so its canonical JSON cache and
+        // value identity survive filtering for a draft that selects the same
+        // events.
+        return request;
+      }
+    }
     return SolverRequest(
       version: request.version,
       selectedEvents: filteredSelected,
@@ -70,52 +85,65 @@ abstract final class PlannerInputIdentity {
     final request =
         filteredRequest ?? filterRequestForDraft(problem.request, draft);
     final options = optionsForDraft(problem: problem, draft: draft);
-    final branches = <Map<String, Object?>>[
-      for (final option in problem.rewardBranches)
-        <String, Object?>{
-          'branchId': option.branch.branchId,
-          'request': jsonDecode(
-            filterRequestForDraft(
-              option.bundle.request,
-              draft,
-            ).toCanonicalJson(),
-          ),
-        },
-    ];
-    final payload = <String, Object?>{
-      'version': 3,
-      'accountKey': accountKey.value,
-      'planId': planId,
-      'snapshotId': snapshotId,
-      'evaluationTimeUtc': problem.evaluationTimeUtc
-          ?.toUtc()
-          .toIso8601String(),
-      'request': jsonDecode(request.toCanonicalJson()),
-      'options': options.toJson(),
-      'appleUnitAp': problem.appleUnitAp,
-      'dataVersion': problem.dataVersion,
-      'ruleVersion': problem.ruleVersion,
-      'planRevision': problem.planRevision,
-      'rewardBranches': branches,
-      'rewardBranchesTruncated': problem.rewardBranchesTruncated,
-      'restrictedByMissingActMax': problem.restrictedByMissingActMax,
-      'candidateGenerationTruncated': problem.candidateGenerationTruncated,
-      'candidateGenerationTruncationReason':
-          problem.candidateGenerationTruncationReason,
-    };
-    final canonical = jsonEncode(canonicalizeJsonValue(payload));
-    return stableHexHash(canonical);
+    // Build a canonical, length-safe text envelope directly from the already
+    // canonical JSON strings. The previous implementation decoded a huge
+    // request into a map, re-canonicalized the whole payload and re-encoded
+    // it just to hash it; that dominated draft creation for thousands of
+    // candidate choices.
+    final buffer = StringBuffer('sheba.planner.input.v4\n');
+    void line(String key, String value) {
+      buffer
+        ..write(key)
+        ..write('=')
+        ..write(value)
+        ..write('\n');
+    }
+
+    line('accountKey', jsonEncode(accountKey.value));
+    line('planId', jsonEncode(planId));
+    line('snapshotId', jsonEncode(snapshotId));
+    line(
+      'evaluationTimeUtc',
+      jsonEncode(problem.evaluationTimeUtc?.toUtc().toIso8601String()),
+    );
+    line('request', request.toCanonicalJson());
+    line('options', jsonEncode(canonicalizeJsonValue(options.toJson())));
+    line('appleUnitAp', '${problem.appleUnitAp}');
+    line('dataVersion', jsonEncode(problem.dataVersion));
+    line('ruleVersion', jsonEncode(problem.ruleVersion));
+    line('planRevision', '${problem.planRevision}');
+    line('rewardBranchCount', '${problem.rewardBranches.length}');
+    for (final option in problem.rewardBranches) {
+      line('branchId', jsonEncode(option.branch.branchId));
+      line(
+        'branchRequest',
+        filterRequestForDraft(option.bundle.request, draft).toCanonicalJson(),
+      );
+    }
+    line('rewardBranchesTruncated', '${problem.rewardBranchesTruncated}');
+    line('restrictedByMissingActMax', '${problem.restrictedByMissingActMax}');
+    line(
+      'candidateGenerationTruncated',
+      '${problem.candidateGenerationTruncated}',
+    );
+    line(
+      'candidateGenerationTruncationReason',
+      jsonEncode(problem.candidateGenerationTruncationReason),
+    );
+    return stableHexHash(buffer.toString());
   }
 
   static String stableHexHash(String canonicalJson) {
     final bytes = utf8.encode(canonicalJson);
-    var hash = BigInt.parse('cbf29ce484222325', radix: 16);
-    final prime = BigInt.parse('100000001b3', radix: 16);
-    final mask = BigInt.parse('ffffffffffffffff', radix: 16);
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
     for (final b in bytes) {
-      hash = ((hash ^ BigInt.from(b)) * prime) & mask;
+      h1 = ((h1 ^ b) * 0x01000193) & 0xffffffff;
+      h2 = ((h2 + b) * 0x85ebca6b) & 0xffffffff;
+      h2 = (h2 ^ (h2 >>> 13)) & 0xffffffff;
     }
-    return hash.toRadixString(16).padLeft(16, '0');
+    return h1.toRadixString(16).padLeft(8, '0') +
+        h2.toRadixString(16).padLeft(8, '0');
   }
 
   static SolverMode _toSolverMode(PlannerPreferenceMode mode) {

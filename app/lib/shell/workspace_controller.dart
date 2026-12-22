@@ -5530,6 +5530,13 @@ final class WorkspaceController extends ChangeNotifier {
     notifyListeners();
 
     final PlanEvaluationResult result;
+    if (_evaluator is OptimizerWorkspaceEvaluator) {
+      // A new evaluation supersedes any curve still being computed for the
+      // previous draft/budget; stale curve work must stop.
+      unawaited(
+        _evaluator.cancelCurveActive(),
+      );
+    }
     try {
       result = await _evaluator.evaluate(
         context: stamp,
@@ -5567,6 +5574,63 @@ final class WorkspaceController extends ChangeNotifier {
       expectedStamp: stamp,
       result: result,
     );
+    if (!result.discarded &&
+        result.curve.isEmpty &&
+        result.solverPayload != null &&
+        _evaluator is OptimizerWorkspaceEvaluator) {
+      await _attachLazyCurve(
+        tabKey: tabKey,
+        stamp: stamp,
+        draft: draft,
+        result: result,
+      );
+    }
+  }
+
+  /// Lazily computes the budget curve after the first replay-valid current
+  /// plan is already visible. Results only merge when the tab still belongs
+  /// to the same request/stamp; superseded or discarded curve work is dropped.
+  Future<void> _attachLazyCurve({
+    required WorkspaceTabKey tabKey,
+    required RequestContext stamp,
+    required PlanDraftConfig draft,
+    required PlanEvaluationResult result,
+  }) async {
+    final evaluator = _evaluator;
+    if (evaluator is! OptimizerWorkspaceEvaluator) {
+      return;
+    }
+    final curve = await evaluator.evaluateCurve(
+      context: stamp,
+      draft: draft,
+    );
+    if (_disposed || curve == null) {
+      return;
+    }
+    final bucket = _buckets[tabKey.accountKey];
+    if (bucket == null) {
+      return;
+    }
+    final idx = bucket.tabs.indexWhere((t) => t.key == tabKey);
+    if (idx < 0) {
+      return;
+    }
+    final tab = bucket.tabs[idx];
+    final evaluation = tab.evaluation;
+    if (tab.activeRequestId != stamp.requestId ||
+        evaluation == null ||
+        evaluation.discarded ||
+        evaluation.stamp.requestId != stamp.requestId ||
+        evaluation.stamp.inputHash != stamp.inputHash) {
+      return;
+    }
+    bucket.tabs[idx] = tab.copyWith(
+      evaluation: evaluation.withCurve(
+        curve.points,
+        curveFromCache: curve.fromCache,
+      ),
+    );
+    notifyListeners();
   }
 
   /// Drops late/stale async results whenever the active account changed,

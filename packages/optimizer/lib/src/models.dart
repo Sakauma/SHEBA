@@ -373,8 +373,23 @@ final class SolverRequest {
 
   /// Canonical JSON string with recursively sorted object keys and preserved
   /// business array order for deterministic SHA-256 `inputHash`.
-  String toCanonicalJson() => jsonEncode(canonicalizeJsonValue(toJson()));
+  String toCanonicalJson() {
+    final String? cached = _solverRequestCanonicalJsonCache[this];
+    if (cached != null) {
+      return cached;
+    }
+    final String encoded = jsonEncode(canonicalizeJsonValue(toJson()));
+    _solverRequestCanonicalJsonCache[this] = encoded;
+    return encoded;
+  }
 }
+
+/// A SolverRequest is immutable, so its canonical JSON string can be reused
+/// across identity hashing, curve keys and worker serialization. This keeps
+/// large (thousands of choices) requests from being re-sorted/re-encoded for
+/// every fingerprint computation.
+final Expando<String> _solverRequestCanonicalJsonCache =
+    Expando<String>('solverRequestCanonicalJson');
 
 /// Per-item fixed-point scaling record tracking exactness vs rounding error bound.
 final class FixedScaleEntry {

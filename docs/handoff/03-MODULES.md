@@ -415,6 +415,20 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 5. 曲线：`_computeUnifiedCurve` 逐预算格点调用 `_resolveSolve`（同模式同回放，回放失败/不可行格点记零）；缓存键 `_curveInputIdentity`（数据/规则版本、revision、规划时点、请求、分支身份/immediate、截断标志）+ 模式/权重/轴/网格；多分支主评估暂不计算曲线（不做虚假可行结论），多分支/惰性曲线归 P4.304。删除旧 `_mapCurvePoints` 与 `_evaluateRewardBranches`。
 6. **验收实测**：`review_shop_test.dart` S0/S1/S2 全过（S2 `original/sameModeDirect: provenOptimal {6502:1,6503:1} branches=12 canAdopt=true`，`comparison=optimal hasPlan=true`；S1 第二草稿 conflict；S0 conflict）；新增 `p4_303_unified_solve_test.dart` 3/3（基线副本 0/3）：16 币四模式主=对比全字段一致且各买 1；10 币无兑换来源时四模式主/对比均无方案且曲线不出现正产出；少买/重复购/不买三场景主=对比；回放违规分支剔除、全违规 `replay_invalid` 不入方案/对比/曲线、单支违规、`rewardBranchesTruncated` 双方均 `candidate`；规划回归 17 文件（含 301/302/303）43/43；app analyze 0。
 
+### P4.304 S8 端到端性能与最优性
+
+**范围**：按 DESIGN 第二节先分段测量后优化；保持候选集合、求解结果、回放门槛与截断诚实，不改固定截断/超时/合法变体。
+
+1. **JS 安全终态检查**（`packages/optimizer/src/sheba.js`）：预计算 `variantWindows`；每个状态在遍历 variants 前按窗口检查剩余可扩展性（当前窗 `s.turn < periods[w].count` 或未来窗 `enter(s,w)` 非空且可跑）；无可用窗口即跳过该状态。S8 n=24 去除约 6700 万次终态×全变体无效检查；`visited=8193` 不变，结果一致。
+2. **JS 热路径**：`int()` 仅在失败时拼错误消息；`key(s)` 手写整数向量 `join` + JSON 引号 setup（替代嵌套 `JSON.stringify`）；`sumVec/dot/apply` 用 for 循环内联安全检查。内嵌 bundle/manifest/摘要已用 `build_bundles.cjs` 重建，Node 与 QuickJS 对照测试通过。
+3. **Dart 身份/序列化复用**：`SolverRequest.toCanonicalJson` Expando 缓存；`filterRequestForDraft` 选择未变时返回原对象；`PlannerInputIdentity.fingerprint` 直接对 canonical 字符串构建信封 + 快速 64-bit 哈希（v4）；evaluator 探针/曲线键复用快速哈希；`OptimizerInputBuilder` 恒等奖励分支复用 base bundle（`PlannerProblemAssembler.compileRewardBranch`）。
+4. **首方案优先、曲线惰性**：小问题（choices ≤ 2000 且 rewardBranches ≤ 1）内联曲线保持确定性；大候选只求当前预算并立即回传首方案，控制器在应用后 `_attachLazyCurve` 用独立曲线协调器/worker 计算，按 activeRequestId/stamp/inputHash 校验后 `withCurve` 合并；新评估 `cancelCurveActive()` 取消旧曲线；当前预算格点复用已回放主结果；被取消/取代的格点返回 null 不入缓存。
+5. **实测（同宿主，最终 `p4_304_scale_test.dart` / `p4304-targeted.log`）**：
+   - S8 n=12：首方案 333ms（首次）/117–139ms（三次热跑），draft 调用 32–194ms，对比 83–121ms；`provenOptimal`、1 场 40AP、0 苹果、羁绊 400。
+   - S8 n=24：修前新建 4260ms、107.658s 仍 computing；修后 draft 553–742ms、首方案 2184–2506ms、对比 1618–1701ms（首次+三次热跑均得合法 1 场 40AP 0 苹果方案）；8192 候选 truncated → `currentBest/candidate` 不伪证 optimal，对比同样非 optimal；RSS 实测 278→468MiB 范围。
+   - 100 人压力：8192 候选 truncated；draft 639ms；立即改 mode 取消并重算累计 5851ms；再改 AP 预算并延迟曲线累计 17333ms；`candidate`、runs=1；切走并丢弃新草稿不复活、迟到结果不覆盖、最终签名与当前草稿一致；RSS 289→375MiB。
+6. **回归**：Node optimizer+windows 27/27（含 120 seeded 独立整数穷举）；Dart optimizer 28/28、solver_js 3/3、js_host 4/4；app 规划回归 18 文件 45/45；app analyze 0。未新增 S8 专门的第二窗口/返还/锁/CE/低 Cost/R9 变体端到端用例（由既有 optimizer 套件覆盖），未测真实账号/Release/实机。证据 `artifacts/P4.304/verification.md`。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

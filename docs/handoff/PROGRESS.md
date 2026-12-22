@@ -71,6 +71,8 @@
 
 | P4.303 | 主求解、模式对比与回放语义统一（S2、R5） | 03 | VERIFIED | `OptimizerWorkspaceEvaluator` 新增统一 `_resolveSolve`（多支逐支求解+回放验证，违规分支排除后统一排名，全违规→`replay_invalid`，截断→`candidate`；单支/手工用题目请求并同回放）；`evaluateModeForComparison` 仅换 mode 走同一入口并用 `payload.toComparisonSnapshot`，对比/曲线用独立辅助协调器/worker 不取消主求解；单支曲线逐预算格点同回放、缓存键含分支/时点身份，多支曲线暂空。S0/S1/S2 审计探针全过（S2 主=对比 `optimal {}`、`{6502:1,6503:1}` branches=12）；新增 `p4_303_unified_solve_test.dart` 3/3（基线 0/3）覆盖 16 币四模式主=对比、10 币不虚构、少买/重复/不买、违规剔除/全违规/单支/截断；规划回归 43/43；analyze 0。证据 `artifacts/P4.303/verification.md`。未测真实账号/Release/实机；多支曲线与性能归 P4.304。 |
 
+| P4.304 | S8 端到端性能与最优性 | 03 | VERIFIED | 先分段测量后优化：JS 安全终态检查（跳过无剩余窗口状态，消除 n=24 layer2 约 6700 万次无效变体扫描）+ `key/int/sumVec/dot/apply` 热路径优化并重建 bundle/manifest/摘要；Dart `SolverRequest.toCanonicalJson` 缓存、筛选返回原对象、快速指纹 v4、装配恒等分支复用 base bundle；大候选首方案立即返回、曲线/对比独立 coordinator/worker 惰性且可取消、当前预算点复用主结果、迟到按 requestId/stamp/inputHash 拒绝。修后 S8 n=24 draft 553–742ms、首方案 2184–2506ms（修前 4260ms/107.658s 仍 computing），n=12 首方案 117–333ms；均得合法 1 场 40AP 0 苹果计划，n=24 截断诚实标 candidate 且对比非 optimal；100 人压力覆盖取消/改 mode/改预算/切走丢弃/迟到拒绝，candidate runs=1，RSS 289→375MiB。Node optimizer+windows 27/27、Dart optimizer 28/28、solver_js 3/3、js_host 4/4、app 规划回归 18 文件 45/45、analyze 0。证据 `artifacts/P4.304/verification.md`。未新增 S8 第二窗口/返还/锁/CE/低 Cost/R9 专门变体用例（既有套件覆盖）；未测真实账号/Release/实机。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

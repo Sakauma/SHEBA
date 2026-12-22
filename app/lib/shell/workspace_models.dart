@@ -321,6 +321,25 @@ final class PlanEvaluationResult {
   int get totalRuns => rows.fold<int>(0, (sum, row) => sum + row.runs);
   int get totalAp => rows.fold<int>(0, (sum, row) => sum + row.apCost);
   int get totalBond => rows.fold<int>(0, (sum, row) => sum + row.effectiveBond);
+
+  PlanEvaluationResult withCurve(
+    List<PlanCurvePoint> curve, {
+    bool? curveFromCache,
+  }) => PlanEvaluationResult(
+    stamp: stamp,
+    status: status,
+    curve: List<PlanCurvePoint>.unmodifiable(curve),
+    rows: rows,
+    targets: targets,
+    naturalAp: naturalAp,
+    actualSpent: actualSpent,
+    remainingBudget: remainingBudget,
+    conflict: conflict,
+    solverPayload: curveFromCache == null
+        ? solverPayload
+        : solverPayload?.withCurveFromCache(curveFromCache),
+    discarded: discarded,
+  );
 }
 
 /// Deeply immutable configuration of a single workspace plan draft tab.

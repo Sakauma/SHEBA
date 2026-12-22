@@ -33,8 +33,8 @@ final class TrustedJsAssets {
   static const TrustedJsAsset optimizer = TrustedJsAsset(
     id: 'sheba_optimizer',
     assetKey: 'packages/sheba_adapter_js_host/assets/bundles/sheba_optimizer.js',
-    expectedSha256: '3af4fb1fdd5ff4de61ca3ebaeac701516e2f47cb58fce3d2a459f0b3e1634364',
-    expectedBytes: 22980,
+    expectedSha256: '02565c93086eaa798a303b601db17a3e94acd1fbbe4f570bf2e45b333341e075',
+    expectedBytes: 25362,
     license: 'AGPL-3.0-only',
     sourceCommit: 'workspace',
   );

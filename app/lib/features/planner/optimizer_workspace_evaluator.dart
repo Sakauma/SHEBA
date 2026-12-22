@@ -49,6 +49,10 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   SolverJobCoordinator? _coordinator;
   SolverWorkerPort? _auxWorker;
   SolverJobCoordinator? _auxCoordinator;
+  SolverWorkerPort? _curveWorker;
+  SolverJobCoordinator? _curveCoordinator;
+  final Map<String, ({String inputHash, _ResolvedSolve resolved})>
+  _mainResolvedByPlan = <String, ({String inputHash, _ResolvedSolve resolved})>{};
   final Map<PlannerCurveCacheKey, List<PlanCurvePoint>> _curveCache =
       <PlannerCurveCacheKey, List<PlanCurvePoint>>{};
 
@@ -83,6 +87,16 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
     final worker = _injectedWorker ?? (_auxWorker ??= QuickJsSolverWorker());
     return _auxCoordinator = SolverJobCoordinator(worker: worker);
+  }
+
+  /// Curve points run on their own coordinator/worker so they never block or
+  /// cancel the current-budget solve or a user-requested mode comparison.
+  SolverJobCoordinator _ensureCurveCoordinator() {
+    if (_curveCoordinator != null) {
+      return _curveCoordinator!;
+    }
+    final worker = _injectedWorker ?? (_curveWorker ??= QuickJsSolverWorker());
+    return _curveCoordinator = SolverJobCoordinator(worker: worker);
   }
 
   static SolverMode toSolverMode(PlannerPreferenceMode mode) {
@@ -224,31 +238,46 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
 
     // 4. Budget curve through the exact same solve + replay + branch choice.
-    final ({List<PlanCurvePoint> points, bool fromCache}) curve;
-    if (problem.rewardBranches.length > 1) {
-      // Multi-branch curve points are produced by the same unified resolver on
-      // the auxiliary coordinator; the main evaluation stays focused on the
-      // current budget point and never blocks on curve work.
-      curve = (points: const <PlanCurvePoint>[], fromCache: false);
-    } else {
-      curve = await _computeUnifiedCurve(
+    _mainResolvedByPlan['${context.accountKey.value}|${context.planId ?? ''}'] = (
+      inputHash: effectiveInputHash,
+      resolved: resolved,
+    );
+    // Small problems finish their curve inline on the already-warm main
+    // worker. Large candidate spaces return the first replay-valid plan
+    // immediately and compute the curve lazily on its own coordinator/worker.
+    var inlineCurve = const <PlanCurvePoint>[];
+    var inlineCurveFromCache = false;
+    if (_shouldComputeCurveInline(problem, filteredRequest)) {
+      final inline = await _computeUnifiedCurve(
         context: context,
         draft: draft,
         problem: problem,
         baseRequest: filteredRequest,
         baseOptions: options,
         effectiveInputHash: effectiveInputHash,
+        mainResolved: resolved,
+        coordinatorOverride: coordinator,
       );
+      if (inline == null) {
+        return PlanEvaluationResult(
+          stamp: context,
+          status: WorkspaceJobStatus.waitingData,
+          targets: draft.targets,
+          discarded: true,
+        );
+      }
+      inlineCurve = inline.points;
+      inlineCurveFromCache = inline.fromCache;
     }
 
-    return _buildEvaluationResult(
+    final built = _buildEvaluationResult(
       context: context,
       draft: draft,
       problem: problem,
       request: filteredRequest,
       response: response,
-      curvePoints: curve.points,
-      curveFromCache: curve.fromCache,
+      curvePoints: inlineCurve,
+      curveFromCache: inlineCurveFromCache,
       conflictAnalysis: conflictAnalysis,
       solverStamp: response.stamp,
       rewardBranchId: resolved.branchId,
@@ -259,6 +288,76 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       rewardBranchesEvaluated: resolved.branchesEvaluated,
       rewardBranchWasTruncated: resolved.branchSpaceTruncated,
     );
+    return built;
+  }
+
+  static bool _shouldComputeCurveInline(
+    PlannerProblemContext problem,
+    SolverRequest request,
+  ) {
+    // Small deterministic problems keep the eager curve; thousands of
+    // candidate choices defer the curve so the first usable plan is never
+    // blocked by marginal-chart work.
+    return request.choices.length <= 2000 && problem.rewardBranches.length <= 1;
+  }
+
+  /// Computes the budget curve for the same draft on a dedicated coordinator.
+  /// The first current-budget point reuses the already replayed main result;
+  /// all other points go through the same solve + replay + branch selection.
+  /// Returns null when the problem is incomplete or the work was superseded.
+  Future<({List<PlanCurvePoint> points, bool fromCache})?> evaluateCurve({
+    required RequestContext context,
+    required PlanDraftConfig draft,
+  }) async {
+    final problem = _problemProvider?.call(context, draft);
+    if (problem == null) {
+      return null;
+    }
+    final filteredRequest = PlannerInputIdentity.filterRequestForDraft(
+      problem.request,
+      draft,
+    );
+    if (filteredRequest.selectedEvents.isEmpty ||
+        filteredRequest.targets.isEmpty ||
+        filteredRequest.choices.isEmpty ||
+        filteredRequest.windows.isEmpty) {
+      return null;
+    }
+    final options = PlannerInputIdentity.optionsForDraft(
+      problem: problem,
+      draft: draft,
+    );
+    final effectiveInputHash = PlannerInputIdentity.fingerprint(
+      accountKey: context.accountKey,
+      planId: context.planId ?? '',
+      snapshotId: context.snapshotId,
+      problem: problem,
+      draft: draft,
+      filteredRequest: filteredRequest,
+    );
+    final key = '${context.accountKey.value}|${context.planId ?? ''}';
+    final cachedMain = _mainResolvedByPlan[key];
+    final mainResolved = cachedMain != null &&
+            cachedMain.inputHash == effectiveInputHash
+        ? cachedMain.resolved
+        : null;
+    return _computeUnifiedCurve(
+      context: context,
+      draft: draft,
+      problem: problem,
+      baseRequest: filteredRequest,
+      baseOptions: options,
+      effectiveInputHash: effectiveInputHash,
+      mainResolved: mainResolved,
+    );
+  }
+
+  /// Stops only in-flight curve work; the main solve and comparison stay
+  /// untouched.
+  Future<void> cancelCurveActive() async {
+    if (_curveCoordinator?.activeStamp != null) {
+      await _curveCoordinator!.cancelActive();
+    }
   }
 
   /// Single semantic solver entry shared by the main result, mode comparison,
@@ -599,13 +698,16 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     return _stableHexHash(parts.join('\u0001'));
   }
 
-  Future<({List<PlanCurvePoint> points, bool fromCache})> _computeUnifiedCurve({
+  Future<({List<PlanCurvePoint> points, bool fromCache})?>
+  _computeUnifiedCurve({
     required RequestContext context,
     required PlanDraftConfig draft,
     required PlannerProblemContext problem,
     required SolverRequest baseRequest,
     required SolverOptions baseOptions,
     required String effectiveInputHash,
+    _ResolvedSolve? mainResolved,
+    SolverJobCoordinator? coordinatorOverride,
   }) async {
     final budgetsUnits = _buildBudgetGridUnits(
       maxBudgetUnits: draft.maxBudgetUnits,
@@ -629,7 +731,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       return (points: cached, fromCache: true);
     }
     _curveCacheMisses++;
-    final aux = _ensureAuxCoordinator();
+    final aux = coordinatorOverride ?? _ensureCurveCoordinator();
     final points = <PlanCurvePoint>[];
     for (final budget in budgetsUnits) {
       final pointOptions = SolverOptions(
@@ -642,15 +744,27 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         maxNodes: baseOptions.maxNodes,
         weights: baseOptions.weights,
       );
-      final resolved = await _resolveSolve(
-        context: context,
-        draft: draft,
-        problem: problem,
-        baseRequest: baseRequest,
-        options: pointOptions,
-        coordinator: aux,
-        effectiveInputHash: effectiveInputHash,
-      );
+      // The current budget point was already solved and replayed for the main
+      // result; reuse that evidence instead of paying for an identical solve.
+      final resolved =
+          mainResolved != null &&
+              mainResolved.kind == 'resolved' &&
+              _sameSolverOptions(pointOptions, baseOptions)
+          ? mainResolved
+          : await _resolveSolve(
+              context: context,
+              draft: draft,
+              problem: problem,
+              baseRequest: baseRequest,
+              options: pointOptions,
+              coordinator: aux,
+              effectiveInputHash: effectiveInputHash,
+            );
+      if (resolved.kind == 'discarded') {
+        // Superseded/cancelled curve work must never be recorded as a zero
+        // (infeasible) point or cached.
+        return null;
+      }
       final plan = resolved.kind == 'resolved'
           ? resolved.response?.plan
           : null;
@@ -680,6 +794,25 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
     _curveCache[cacheKey] = points;
     return (points: points, fromCache: false);
+  }
+
+  static bool _sameSolverOptions(SolverOptions a, SolverOptions b) {
+    if (a.mode != b.mode ||
+        a.beam != b.beam ||
+        a.maxNodes != b.maxNodes ||
+        a.grossLimit != b.grossLimit ||
+        a.appleCountLimit != b.appleCountLimit ||
+        a.stonesFirst != b.stonesFirst ||
+        a.switchLoss != b.switchLoss ||
+        a.weights.length != b.weights.length) {
+      return false;
+    }
+    for (var i = 0; i < a.weights.length; i++) {
+      if (a.weights[i] != b.weights[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Map<String, Object?> _includeImmediateRewardsInPlan({
@@ -852,10 +985,21 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     if (_auxCoordinator?.activeStamp != null) {
       await _auxCoordinator!.cancelActive();
     }
+    if (_curveCoordinator?.activeStamp != null) {
+      await _curveCoordinator!.cancelActive();
+    }
   }
 
   Future<void> dispose() async {
     _curveCache.clear();
+    _mainResolvedByPlan.clear();
+    if (_curveCoordinator != null) {
+      await _curveCoordinator!.dispose();
+      _curveCoordinator = null;
+    } else if (_curveWorker != null) {
+      await _curveWorker!.dispose();
+    }
+    _curveWorker = null;
     if (_auxCoordinator != null) {
       await _auxCoordinator!.dispose();
       _auxCoordinator = null;
@@ -1344,14 +1488,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   /// Deterministic FNV-1a 64-bit hex digest over UTF-8 canonical JSON so
   /// `app/` needs zero runtime `crypto` dependency.
   static String _stableHexHash(String canonicalJson) {
-    final bytes = utf8.encode(canonicalJson);
-    var hash = BigInt.parse('cbf29ce484222325', radix: 16);
-    final prime = BigInt.parse('100000001b3', radix: 16);
-    final mask = BigInt.parse('ffffffffffffffff', radix: 16);
-    for (final b in bytes) {
-      hash = ((hash ^ BigInt.from(b)) * prime) & mask;
-    }
-    return hash.toRadixString(16).padLeft(16, '0');
+    return PlannerInputIdentity.stableHexHash(canonicalJson);
   }
 
   /// Verification-only bundle for single-branch/manual problems whose original

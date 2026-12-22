@@ -7,7 +7,11 @@
   'use strict';
   function check(ok, message) { if (!ok) throw new Error('SHEBA: ' + message); }
   function int(v, name, min = 0) {
-    check(Number.isSafeInteger(v) && v >= min, name + ' must be an integer >= ' + min);
+    // Keep the hot path free of message string building; the readable error
+    // is only assembled when the invariant actually fails.
+    if (!Number.isSafeInteger(v) || v < min) {
+      check(false, name + ' must be an integer >= ' + min);
+    }
     return v;
   }
   function add(a, b) { return int(a + b, 'sum'); }
@@ -29,9 +33,30 @@
   }
   function bool(x, name) { check(x === undefined || typeof x === 'boolean', name + ' must be boolean'); return !!x; }
   const zeros = n => Array(n).fill(0);
-  const dot = (a, b) => a.reduce((s, x, i) => add(s, x * b[i]), 0);
+  const dot = (a, b) => {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) {
+      const term = a[i] * b[i];
+      if (!Number.isSafeInteger(term)) add(term, 0);
+      s += term;
+      if (!Number.isSafeInteger(s)) add(s, 0);
+      if (s < 0) add(s, 0);
+    }
+    return s;
+  };
   const named = (xs, ns) => Object.fromEntries(xs.map((x, i) => [x.id, ns[i]]));
-  const sumVec = (a, b, k = 1) => a.map((x, i) => add(x, b[i] * k));
+  const sumVec = (a, b, k = 1) => {
+    const out = new Array(a.length);
+    for (let i = 0; i < a.length; i++) {
+      const term = b[i] * k;
+      if (!Number.isSafeInteger(term)) add(term, 0);
+      const value = a[i] + term;
+      if (!Number.isSafeInteger(value)) add(value, 0);
+      if (value < 0) add(value, 0);
+      out[i] = value;
+    }
+    return out;
+  };
   // Fixed 12-decimal score grid: e.g. a permutation of 10%,20%,30% cannot buy an extra apple.
   const grid = x => Math.round(x * 1e12) / 1e12;
   const cmp = (a, b) => {
@@ -238,7 +263,13 @@
           refunded = sumVec(refunded,r.apples,times);
         }
       }
-      const bond = s.bond.map((x,i) => Math.min(caps[i], add(x,v.bond[i])));
+      const bond = new Array(caps.length);
+      for (let i = 0; i < caps.length; i++) {
+        const value = s.bond[i] + v.bond[i];
+        if (!Number.isSafeInteger(value)) add(value, 0);
+        if (value < 0) add(value, 0);
+        bond[i] = value < caps[i] ? value : caps[i];
+      }
       return {w:v.w, turn:s.turn+1, ap:p.ap-v.cost, tea, items, bond, stock, used:p.used, refunded, flags, tracks:track,
         winUsed:p.winUsed, gross:p.gross, spentAP:add(s.spentAP,v.cost), swaps:s.swaps + +(s.last !== null && s.last !== v.setup),
         last:v.setup, runs:s.runs+1, prev, action:v};
@@ -301,11 +332,21 @@
     }
     function key(s) {
       // Same continuation and economic state; history is needed only for switch count and replay.
-      const parts = [s.w,s.turn,s.ap,s.tea,s.items,s.bond,s.stock,s.used,s.refunded,s.flags,s.tracks,s.last,s.spentAP];
-      if (hasSegApple) parts.push(s.winUsed);
-      return JSON.stringify(parts);
+      // Manual numeric-vector join avoids JSON.stringify walking deeply nested
+      // arrays for every candidate state. All vectors are integer arrays; the
+      // only string (setup id) is JSON-quoted so delimiters cannot collide.
+      let k = s.w + '|' + s.turn + '|' + s.ap + '|' + s.tea.join(',') + '|' +
+        s.items.join(',') + '|' + s.bond.join(',') + '|' + s.stock.join(',') +
+        '|' + s.used.join(',') + '|' + s.refunded.join(',') + '|' +
+        s.flags.join(',') + '|' + s.tracks.join(',') + '|' +
+        (s.last === null ? 'n' : 's' + JSON.stringify(s.last)) + '|' + s.spentAP;
+      if (hasSegApple) k += '|' + s.winUsed.join(',');
+      return k;
     }
     let layer = [score(start)];
+    // Destination windows a variant can actually be run in. Used below for
+    // the safe terminal-state check before scanning every variant.
+    const variantWindows = [...new Set(variants.map(v => v.w))].sort((a,b) => a-b);
     const horizon = periods.reduce((n,p) => add(n,p.count),0);
     let width = beam;
     const alternatives = [];
@@ -315,6 +356,23 @@
       const startVisited = visited;
       search: for (const {s} of layer) {
         const timeline = new Map(), payments = new Map();
+        // DESIGN 2.2: if the current window has no turns left and no later
+        // window can be entered with a remaining turn (nor a reachable free
+        // refill that changes that), this state is terminal for expansion.
+        // Checking window boundaries here is O(#windows), not O(#variants).
+        let expandable = false;
+        for (const w of variantWindows) {
+          if (w < s.w) continue;
+          if (w === s.w) {
+            timeline.set(w, s);
+            if (s.turn < periods[w].count) { expandable = true; break; }
+          } else {
+            const entered = enter(s, w);
+            timeline.set(w, entered);
+            if (entered && entered.turn < periods[w].count) { expandable = true; break; }
+          }
+        }
+        if (!expandable) continue;
         for (const v of variants) {
           if (v.w < s.w || v.room.some(i => s.bond[i] >= caps[i]) || v.before.some(([i,n])=>s.bond[i]>=n) ||
               v.minBond.some((x,i) => s.bond[i] < x)) continue;

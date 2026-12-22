@@ -405,6 +405,47 @@ final class PlannerSolverPayload {
   /// an adoptable ordinary candidate.
   bool get canAdopt => hasPlan && replayViolations.isEmpty;
 
+  PlannerSolverPayload withCurveFromCache(bool curveFromCache) =>
+      PlannerSolverPayload(
+        solverStatus: solverStatus,
+        isExhaustive: isExhaustive,
+        hasPlan: hasPlan,
+        grossAppleAp: grossAppleAp,
+        returnedAppleAp: returnedAppleAp,
+        netAppleAp: netAppleAp,
+        leftAp: leftAp,
+        swaps: swaps,
+        totalBond: totalBond,
+        weightedBond: weightedBond,
+        stones: stones,
+        materialRate: materialRate,
+        curveFromCache: curveFromCache,
+        closestRuns: closestRuns,
+        closestUsedAp: closestUsedAp,
+        closestMissingByItem: closestMissingByItem,
+        conflictAnalysis: conflictAnalysis,
+        switchDelta: switchDelta,
+        stepBreakdowns: stepBreakdowns,
+        applesUsed: applesUsed,
+        applesReturned: applesReturned,
+        skipped: skipped,
+        solverRequestId: solverRequestId,
+        solverAccountKey: solverAccountKey,
+        solverSnapshotId: solverSnapshotId,
+        solverPlanRevision: solverPlanRevision,
+        solverDataVersion: solverDataVersion,
+        solverRuleVersion: solverRuleVersion,
+        solverInputHash: solverInputHash,
+        itemNames: itemNames,
+        rewardBranchId: rewardBranchId,
+        rewardBranchDescription: rewardBranchDescription,
+        immediateShopItems: immediateShopItems,
+        immediateShopApples: immediateShopApples,
+        replayViolations: replayViolations,
+        rewardBranchesEvaluated: rewardBranchesEvaluated,
+        rewardBranchWasTruncated: rewardBranchWasTruncated,
+      );
+
   PlannerComparisonSnapshot toComparisonSnapshot(String label) {
     final runs = stepBreakdowns.fold<int>(0, (s, b) => s + b.runs);
     final usedAp = stepBreakdowns.fold<int>(0, (s, b) => s + b.apDelta);

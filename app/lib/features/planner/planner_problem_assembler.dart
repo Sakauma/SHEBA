@@ -933,6 +933,21 @@ abstract final class PlannerProblemAssembler {
     }
 
     CompiledSolverBundle compileRewardBranch(CompiledRewardBranch branch) {
+      final identityImmediateItems = branch.immediateShopItems.entries.every(
+        (e) => e.value == 0,
+      );
+      final identityImmediateApples = branch.immediateShopApples.entries.every(
+        (e) => e.value == 0,
+      );
+      if (branch.tracks.isEmpty &&
+          branch.rewards.isEmpty &&
+          identityImmediateItems &&
+          identityImmediateApples) {
+        // An identity reward branch compiles to exactly the base request
+        // (same targets, budgets and candidates). Reuse the already compiled
+        // base bundle instead of rebuilding thousands of choices twice.
+        return bundle;
+      }
       final branchTrackMap = branch.trackIdByItemId;
       final branchCandidates = <CompilerQuestCandidate>[
         for (final entry in candidateMeta)
