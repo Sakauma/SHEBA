@@ -179,8 +179,9 @@ void _loadRaw(
   WorkspaceController ctrl,
   String dirPath,
   String userId,
-  int sampleSize,
-) {
+  int sampleSize, {
+  int goldApples = 0,
+}) {
   final file = File('$dirPath/raw-$userId-$sampleSize.json');
   file.writeAsStringSync(
     jsonEncode(<String, Object?>{
@@ -200,7 +201,7 @@ void _loadRaw(
             for (final e in <String, int>{
               '6501': 0,
               '6502': 0,
-              '100': 0,
+              '100': goldApples,
               '101': 0,
               '102': 0,
               '104': 0,
@@ -265,6 +266,8 @@ Future<_Env> _prepare(
   WidgetTester tester, {
   required int sampleSize,
   required String userId,
+  int goldApples = 0,
+  bool registerDispose = true,
 }) async {
   final tempDir = Directory.systemTemp.createTempSync('sheba_p4304_');
   addTearDown(() {
@@ -276,7 +279,9 @@ Future<_Env> _prepare(
     databasePath: '${tempDir.path}/userdata/sheba.db',
     catalogTransport: _ScaleCatalogTransport(sampleSize),
   );
-  addTearDown(deps.dispose);
+  if (registerDispose) {
+    addTearDown(deps.dispose);
+  }
   final ctrl = deps.workspaceController;
   final account = ctrl.registerAccount(
     region: Region.cn,
@@ -287,7 +292,7 @@ Future<_Env> _prepare(
   await tester.runAsync(() async {
     expect(await ctrl.refreshCatalog(), isTrue);
   });
-  _loadRaw(ctrl, tempDir.path, userId, sampleSize);
+  _loadRaw(ctrl, tempDir.path, userId, sampleSize, goldApples: goldApples);
   ctrl.refreshAccounts();
   ctrl.selectAccount(account.accountKey);
   ctrl.setEventEvaluationTimeUtc(DateTime.utc(2026, 12, 5));
@@ -540,6 +545,112 @@ void main() {
           'rssAfterMiB=${(rssAfter / 1048576).round()}',
         );
       });
+    },
+  );
+
+  testWidgets(
+    'P4.404 owning one golden apple at budget 0 keeps 12/24-person first plan at one run, zero apples used and seconds-level across first + hot runs',
+    (tester) async {
+      for (final sampleSize in <int>[12, 24]) {
+        for (var run = 0; run < 4; run++) {
+          final env = await _prepare(
+            tester,
+            sampleSize: sampleSize,
+            userId: '4404$sampleSize$run',
+            goldApples: 1,
+            registerDispose: false,
+          );
+          final ctrl = env.ctrl;
+          try {
+          await tester.runAsync(() async {
+            ctrl.updateBondTemplateSlot(
+              0,
+              TeamSlotSpec(
+                slotIndex: 0,
+                role: SlotRole.fixedOwned,
+                lockServant: true,
+                servantId: DecimalId('1003'),
+              ),
+            );
+            expect(
+              ctrl.activeBondCandidateResult!.candidates.length,
+              sampleSize == 12 ? 495 : 8192,
+            );
+            ctrl.setQuestApprovedTemplates(
+              DecimalId('910101'),
+              const <String>{'tpl_primary'},
+            );
+            expect(ctrl.setEventSelected(DecimalId('8001'), true), isTrue);
+            expect(
+              ctrl.upsertManualDemandLine(
+                itemId: DecimalId('6501'),
+                requested: 1,
+                hard: true,
+              ),
+              isTrue,
+            );
+          });
+          final taskWatch = Stopwatch()..start();
+          int? firstPlanMs;
+          await tester.runAsync(() async {
+            ctrl.createBlankPlanDraft();
+            final draftCallMs = taskWatch.elapsedMilliseconds;
+            expect(ctrl.activeTab!.planDraft!.budgetUnits, 0);
+            for (var i = 0; i < 450; i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+              final tab = ctrl.activeTab;
+              if (tab != null &&
+                  tab.jobStatus != WorkspaceJobStatus.computing &&
+                  tab.evaluation != null &&
+                  tab.planDraft != null &&
+                  tab.evaluation!.stamp.inputHash ==
+                      tab.planDraft!.computeInputSignature()) {
+                firstPlanMs = taskWatch.elapsedMilliseconds;
+                final payload = tab.evaluation!.solverPayload!;
+                expect(payload.hasPlan, isTrue);
+                expect(payload.stepBreakdowns, hasLength(1));
+                expect(payload.stepBreakdowns.single.runs, 1);
+                expect(
+                  payload.stepBreakdowns.single.applesUsedDelta.values
+                      .every((v) => v == 0),
+                  isTrue,
+                );
+                expect(payload.grossAppleAp, 0);
+                expect(payload.netAppleAp, 0);
+                if (sampleSize == 12) {
+                  expect(payload.solverStatus, 'optimal');
+                  expect(payload.isExhaustive, isTrue);
+                } else {
+                  expect(payload.solverStatus, 'candidate');
+                  expect(payload.isExhaustive, isFalse);
+                }
+                // ignore: avoid_print
+                print(
+                  'P4.404 S8+ n=$sampleSize run=${run == 0 ? 'first' : 'hot$run'} '
+                  'draftCallMs=$draftCallMs firstPlanMs=$firstPlanMs '
+                  'solverStatus=${payload.solverStatus} '
+                  'rssMiB=${(ProcessInfo.currentRss / 1048576).round()}',
+                );
+                break;
+              }
+            }
+          });
+          expect(
+            firstPlanMs,
+            isNotNull,
+            reason: 'first plan must arrive without waiting for curve/other modes',
+          );
+          expect(firstPlanMs!, lessThan(9000));
+          } finally {
+            env.deps.dispose();
+          }
+          // P4.405 owns QuickJS dispose-timer cleanup; drain nested guards here.
+          for (var drain = 0; drain < 3; drain++) {
+            await tester.pump();
+            await tester.pump(const Duration(seconds: 3));
+          }
+        }
+      }
     },
   );
 }

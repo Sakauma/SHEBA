@@ -102,6 +102,7 @@ Flutter 经宿主在专用工作线程一次加载固定脚本，调用全局 SH
 - **P4.401（次数锁贯通）**：`PlannerProblemAssembler.assemble` 以当前草稿 `userLocks` 和已完成台账 `completedRunsByLockId` 重新编译剩余 `SolverLock`，供基础 bundle、每个奖励分支、对比/曲线/重排共用；不再沿用上一版 `existing.request.locks`。锁绑定缺失、已完成超上限通过 `PlannerProblemContext.hardConstraintError` 阻断；`CashflowReplayVerifier` 增加逐场锁核对；choice ID 由 `PlannerChoiceIdentity.stableId` 按业务配置确定性生成，禁止使用候选数组下标。详见 `artifacts/P4.401/verification.md`。
 - **P4.402（进度台账准入）**：`WorkspaceController.recordActivePlanProgress` 只接受当前有效结果与当前 `planRevision`、精确 `step_<index>`、当前许可 request 中且与步骤事件/时窗/关卡一致的必填 `actualChoiceId`、由实际选择推导的覆盖锁；同一事件 ID 在 plan 内先做幂等/异载荷拒绝，写 SQLite 前再复核实时账号/草稿/修订/输入指纹，插入成功后才更新内存台账。页面进度提交携带当前账号/草稿/输入指纹。详见 `artifacts/P4.402/verification.md`。
 - **P4.403（规划时钟）**：默认规划时间改为可前进生产时钟（`setEvaluationClock` 注入点），不再回退到快照 `serverAtUtc/importedAtUtc`；显式 `setEventEvaluationTimeUtc` 优先。`PlannerProblemContext` 保存锚定 `evaluationTimeUtc` 与 `planningValidUntilUtc`（最早未来活动/关卡边界与区服 04:00 日切），并纳入输入指纹。缓存有效期内不因时钟秒/毫秒变化重算；跨边界或重开使旧评价/采用失效并重建。`EventScopeFilter` 对整窗未开始的活动最终原因优先 `outsideFarmingWindow`，未来已确认有统计仍可规划。详见 `artifacts/P4.403/verification.md`。
+- **P4.404（零预算性能与曲线隔离）**：`sheba.js` 在扩展状态前计算当前预算点的安全乐观 AP 上界（当前 AP + 未来各窗口自然 AP + 当前库存及全部可达奖励/返还苹果 AP，分别受 `appleCountLimit`、`grossLimit`、每类苹果 `limit` 和库存/储备约束）；仅当该上界小于全局最低单场 AP 时跳过该状态。编译器保留库存 horizon 上界，不删除其他预算点库存/变体。`OptimizerWorkspaceEvaluator` 只对候选数≤200 且候选×预算格点≤4000 的小问题同步内联曲线，其余先发布当前预算方案再惰性附加曲线。bundle 与摘要由 `build_bundles.cjs` 重建。详见 `artifacts/P4.404/verification.md`。
 
 ### 已交付的独立检查（不抵消 P4 接入验收）
 

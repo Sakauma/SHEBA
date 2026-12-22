@@ -260,7 +260,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     // immediately and compute the curve lazily on its own coordinator/worker.
     var inlineCurve = const <PlanCurvePoint>[];
     var inlineCurveFromCache = false;
-    if (_shouldComputeCurveInline(problem, filteredRequest)) {
+    if (_shouldComputeCurveInline(problem, filteredRequest, draft)) {
       final inline = await _computeUnifiedCurve(
         context: context,
         draft: draft,
@@ -307,11 +307,17 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   static bool _shouldComputeCurveInline(
     PlannerProblemContext problem,
     SolverRequest request,
+    PlanDraftConfig draft,
   ) {
-    // Small deterministic problems keep the eager curve; thousands of
-    // candidate choices defer the curve so the first usable plan is never
-    // blocked by marginal-chart work.
-    return request.choices.length <= 2000 && problem.rewardBranches.length <= 1;
+    // Small deterministic problems keep the eager curve. Larger candidate
+    // spaces or many budget grid points defer marginal-chart work so the
+    // first usable plan at the *current* budget is never blocked by solving
+    // every other budget point on the main path.
+    final step = math.max(1, draft.budgetStep);
+    final gridPoints = (math.max(0, draft.maxBudgetUnits) ~/ step) + 1;
+    return request.choices.length <= 200 &&
+        problem.rewardBranches.length <= 1 &&
+        request.choices.length * gridPoints <= 4000;
   }
 
   /// Computes the budget curve for the same draft on a dedicated coordinator.

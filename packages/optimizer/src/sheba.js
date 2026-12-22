@@ -346,6 +346,67 @@
     // the safe terminal-state check before scanning every variant.
     const variantWindows = [...new Set(variants.map(v => v.w))].sort((a,b) => a-b);
     const horizon = periods.reduce((n,p) => add(n,p.count),0);
+    const minVariantCost = variants.reduce(
+      (m, v) => Math.min(m, v.cost), Number.MAX_SAFE_INTEGER);
+    // Safe optimistic AP upper bound for *this state and this budget point*.
+    // It counts current AP, all future natural AP, and the maximum AP from
+    // apples currently held plus every still-possible reward/refund payout,
+    // respecting apple count/AP limits and per-apple limits. It intentionally
+    // ignores locks, segment rules and track-completion requirements so it can
+    // only over-estimate future spendable AP; it can never prune a payable
+    // continuation. In particular, owning an apple with budget 0 contributes
+    // 0 AP here instead of making every window scan another layer.
+    function optimisticFutureAp(s) {
+      let futureWindowAp = 0;
+      for (let w = s.w + 1; w < periods.length; w++) {
+        futureWindowAp = add(futureWindowAp, periods[w].ap);
+      }
+      const usedCount = s.used.reduce((a, b) => a + b, 0);
+      let usesLeft = appleCountLimit === Number.MAX_SAFE_INTEGER
+        ? Number.MAX_SAFE_INTEGER : Math.max(0, appleCountLimit - usedCount);
+      let grossRemaining = grossLimit === Number.MAX_SAFE_INTEGER
+        ? Number.MAX_SAFE_INTEGER : Math.max(0, grossLimit - s.gross);
+      let appleAp = 0;
+      if (usesLeft > 0 && grossRemaining > 0) {
+        const available = s.stock.slice();
+        for (const r of payouts) {
+          for (let a = 0; a < available.length; a++) {
+            if (r.apples[a]) {
+              available[a] = add(available[a], r.apples[a] * r.limit);
+            }
+          }
+        }
+        if (usesLeft === Number.MAX_SAFE_INTEGER) {
+          for (let a = 0; a < available.length; a++) {
+            let count = available[a];
+            if (limits[a] !== Number.MAX_SAFE_INTEGER) {
+              count = Math.min(count, Math.max(0, limits[a] - s.used[a]));
+            }
+            if (count > 0) appleAp = add(appleAp, count * apValue[a]);
+          }
+        } else {
+          const kinds = [];
+          for (let a = 0; a < available.length; a++) {
+            let count = available[a];
+            if (limits[a] !== Number.MAX_SAFE_INTEGER) {
+              count = Math.min(count, Math.max(0, limits[a] - s.used[a]));
+            }
+            if (count > 0) kinds.push([apValue[a], count]);
+          }
+          kinds.sort((x, y) => y[0] - x[0]);
+          for (const [ap, count] of kinds) {
+            if (usesLeft <= 0) break;
+            const take = Math.min(count, usesLeft);
+            appleAp = add(appleAp, take * ap);
+            usesLeft -= take;
+          }
+        }
+        if (grossRemaining !== Number.MAX_SAFE_INTEGER) {
+          appleAp = Math.min(appleAp, grossRemaining);
+        }
+      }
+      return add(add(s.ap, futureWindowAp), appleAp);
+    }
     let width = beam;
     const alternatives = [];
     record(layer[0]);
@@ -371,6 +432,8 @@
           }
         }
         if (!expandable) continue;
+        if (minVariantCost !== Number.MAX_SAFE_INTEGER &&
+            optimisticFutureAp(s) < minVariantCost) continue;
         for (const v of variants) {
           if (v.w < s.w || v.room.some(i => s.bond[i] >= caps[i]) || v.before.some(([i,n])=>s.bond[i]>=n) ||
               v.minBond.some((x,i) => s.bond[i] < x)) continue;

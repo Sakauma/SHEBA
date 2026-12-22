@@ -85,6 +85,8 @@
 
 | P4.403 | 分离库存观测与规划时间 | 03 | VERIFIED | 根因：默认规划时间取快照 `serverAtUtc/importedAtUtc`，2018 快照把过期活动当可刷。修为默认取可前进生产时钟（`setEvaluationClock` 可供测试/嵌入注入），显式规划起点优先；problem 记录锚定 `evaluationTimeUtc` 与 `planningValidUntilUtc`（未来活动/关卡边界+区服 04:00 日切），指纹纳入二者，缓存期内前进不重算，跨日切/截止/重开使旧评价与采用失效；快照时间仅保留观测事实。未来已确认有统计仍可规划；`EventScopeFilter` 整窗未开始时最终排除原因优先 `outsideFarmingWindow`，窗内未来视无统计仍 `futureSightWithoutStats`。验证：原样 `audit_stale_test` 修前 `productionClock=2018...eligible=2 adopted=true`，修后退出码 0、`productionClock=2026-12-22... eligible=0 adopted=false`；适配器测试 5/5；新增 `p4_403_planning_clock_test` 3/3、`event_scope_clock_priority_test` 2/2；game_data 11/11、material 6/6、关联 app 11/11、analyze 0。证据 `artifacts/P4.403/verification.md`。 |
 
+| P4.404 | 消除零预算库存苹果性能退化 | 03 | VERIFIED | 根因：零预算、库存黄金果 0→1 时，编译器库存上界把窗口 `maxRuns` 1→2；`sheba.js` 首层后仅看窗口余次继续扫所有变体，未按当前预算计算可达 AP；同时 495 候选内联 2 个预算点曲线阻塞首解发布。修为 JS 每状态用当前预算点 + 未来自然 AP + 库存/全部未来奖励返还苹果的安全乐观 AP 上界（含枚数/毛 AP/种类 limit/储备）判断“连最便宜一场也绝不可能支付”才剪枝；`OptimizerWorkspaceEvaluator` 对大候选/高格点工作量延迟曲线，先发布当前预算方案再独立 worker 附加。验证：原样 S8+ n12 11663→408 ms optimal，n24 31503 ms computing→2691 ms candidate；配对 S8 库存0 n12 361/n24 2480 ms；新增 app 首+3 热跑 12 人 371/215/153/162 ms、24 人 2658/2647/2533/2480 ms 均 1 场 0 苹果；新增 optimizer 4/4（零/小预算、更大库存/储备、未来窗/首次奖励果/锁/低 Cost 尾部/曲线=直接求解）；optimizer 25/25、app 关联 10/10、solver_js 3/3、js_host 4/4、check.cjs/demo 0、bundle 摘要重建。证据 `artifacts/P4.404/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。
