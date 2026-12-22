@@ -6,7 +6,10 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sheba/app.dart';
 import 'package:sheba/bootstrap.dart';
+import 'package:sheba/features/planner/planner_models.dart';
 import 'package:sheba/shell/workspace_controller.dart';
 import 'package:sheba/shell/workspace_models.dart';
 import 'package:sheba_account/sheba_account.dart';
@@ -301,6 +304,29 @@ Future<_Env> _prepare(
     TeamSlotSpec(slotIndex: 1, role: SlotRole.explicitEmpty),
   );
   return (deps: deps, ctrl: ctrl, account: account, tempDir: tempDir);
+}
+
+Future<void> _waitScaleUiSettled(
+  WidgetTester tester,
+  WorkspaceController ctrl,
+) async {
+  for (var i = 0; i < 800; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
+    final tab = ctrl.activeTab;
+    if (tab != null &&
+        tab.jobStatus != WorkspaceJobStatus.computing &&
+        tab.evaluation != null &&
+        tab.planDraft != null &&
+        tab.evaluation!.stamp.inputHash ==
+            tab.planDraft!.computeInputSignature()) {
+      await tester.pump();
+      return;
+    }
+  }
+  fail('P4.503 scale UI did not settle');
 }
 
 void main() {
@@ -646,6 +672,138 @@ void main() {
           }
         }
       }
+    },
+  );
+
+  testWidgets(
+    'P4.503 S8 24-person truncated legal domain renders grouped rows on demand, filters without dropping choices, and keeps draft selections isolated',
+    (tester) async {
+      tester.view.physicalSize = const Size(1100, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final env = await _prepare(
+        tester,
+        sampleSize: 24,
+        userId: '450324',
+      );
+      final ctrl = env.ctrl;
+      ctrl.updateBondTemplateSlot(
+        0,
+        TeamSlotSpec(
+          slotIndex: 0,
+          role: SlotRole.fixedOwned,
+          lockServant: true,
+          servantId: DecimalId('1003'),
+        ),
+      );
+      expect(ctrl.activeBondCandidateResult!.candidates.length, 8192);
+      ctrl.setQuestApprovedTemplates(
+        DecimalId('910101'),
+        <String>{'tpl_primary'},
+      );
+      expect(ctrl.setEventSelected(DecimalId('8001'), true), isTrue);
+      expect(
+        ctrl.upsertManualDemandLine(
+          itemId: DecimalId('6501'),
+          requested: 1,
+          hard: true,
+        ),
+        isTrue,
+      );
+      await tester.runAsync(() async {
+        ctrl.createBlankPlanDraft();
+      });
+      await tester.pumpWidget(ShebaApp(dependencies: env.deps));
+      await _waitScaleUiSettled(tester, ctrl);
+      final problem = ctrl.plannerProblemForAccount(env.account.accountKey)!;
+      expect(problem.request.choices.length, 8192);
+      expect(problem.candidateGenerationTruncated, isTrue);
+      expect(plannerLegalChoiceOptions(problem), hasLength(8192));
+      expect(
+        find.byKey(const Key('planner_progress_team_dropdown')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('planner_progress_team_picker')),
+        findsOneWidget,
+      );
+
+      final lockEditor = find.byKey(const Key('planner_run_lock_editor'));
+      await tester.ensureVisible(lockEditor);
+      await tester.pump();
+      expect(
+        find.byKey(const Key('planner_lock_domain_truncated')),
+        findsOneWidget,
+      );
+      Finder builtLockChips() => find.descendant(
+        of: lockEditor,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is FilterChip &&
+              widget.key.toString().contains('planner_lock_choice_'),
+        ),
+      );
+      expect(builtLockChips(), findsNothing);
+      final groupHeader = find.descendant(
+        of: lockEditor,
+        matching: find.textContaining('（8192）'),
+      );
+      expect(groupHeader, findsOneWidget);
+
+      final expandWatch = Stopwatch()..start();
+      await tester.tap(groupHeader);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expandWatch.stop();
+      final builtAfterExpand = builtLockChips().evaluate().length;
+      // ignore: avoid_print
+      print(
+        'P4.503 scale expandMs=${expandWatch.elapsedMilliseconds} '
+        'builtChips=$builtAfterExpand legalChoices=8192',
+      );
+      expect(builtAfterExpand, greaterThan(0));
+      expect(builtAfterExpand, lessThan(100));
+      expect(plannerLegalChoiceOptions(problem), hasLength(8192));
+
+      final search = find.byKey(
+        const Key('planner_lock_choice_search_field'),
+      );
+      await tester.ensureVisible(search);
+      await tester.pump();
+      await tester.enterText(search, 'unit10');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      final filteredChips = builtLockChips();
+      final filteredCount = filteredChips.evaluate().length;
+      expect(filteredCount, greaterThan(0));
+      expect(filteredCount, lessThan(100));
+      for (final element in filteredChips.evaluate()) {
+        final chip = element.widget as FilterChip;
+        expect((chip.label as Text).data, contains('unit10'));
+      }
+      expect(plannerLegalChoiceOptions(problem), hasLength(8192));
+
+      // Select one candidate in draft A, switch to a duplicate draft B, and
+      // back: editor form selection/search must not leak across tabs.
+      await tester.ensureVisible(filteredChips.first);
+      await tester.pump();
+      await tester.tap(filteredChips.first);
+      await tester.pump();
+      expect(find.textContaining('已选配置（1）'), findsOneWidget);
+      final copy = ctrl.duplicateActiveTab();
+      expect(copy, isNotNull);
+      await tester.pump();
+      await _waitScaleUiSettled(tester, ctrl);
+      expect(find.textContaining('已选配置（'), findsNothing);
+      final copiedSearch = tester.widget<TextField>(
+        find.byKey(const Key('planner_lock_choice_search_field')),
+      );
+      expect(copiedSearch.controller!.text, isEmpty);
+      ctrl.activateTab(0);
+      await tester.pump();
+      await _waitScaleUiSettled(tester, ctrl);
+      expect(find.textContaining('已选配置（'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 }

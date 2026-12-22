@@ -3655,40 +3655,22 @@ final class _PrimaryPlanColumn extends StatelessWidget {
     final activeProblem = controller.activeAccountKey == null
         ? null
         : controller.plannerProblemForAccount(controller.activeAccountKey!);
-    final availableChoiceIds = <String>{
-      for (final step
-          in payload?.stepBreakdowns ?? const <PlannerStepBreakdown>[])
-        if (step.choiceId.isNotEmpty) step.choiceId,
-      for (final lock in activeProblem?.userLocks ?? const <RunLockSpec>[])
-        ...lock.choiceIds,
-    };
-    final choiceById = <String, SolverChoice>{
-      for (final c
-          in activeProblem?.request.choices ?? const <SolverChoice>[])
-        c.id: c,
-    };
-    final progressChoices = <PlannerProgressChoiceOption>[];
-    for (final id in availableChoiceIds) {
-      final c = choiceById[id];
-      if (c == null) {
-        continue;
-      }
-      final stage = activeProblem?.stageForChoice(id);
-      progressChoices.add(
+    final legalChoices = activeProblem == null
+        ? const <PlannerLegalChoiceOption>[]
+        : plannerLegalChoiceOptions(activeProblem);
+    final progressChoices = <PlannerProgressChoiceOption>[
+      for (final option in legalChoices)
         PlannerProgressChoiceOption(
-          choiceId: id,
-          eventId: c.event,
-          windowId: c.window,
-          questId: c.quest,
-          teamId: c.team,
-          phase: stage?.phase,
-          enemyVersion: stage?.enemyVersion,
-          label:
-              '${activeProblem?.labelForTeam(c.team) ?? c.team} · '
-              '${activeProblem?.questNameForChoice(c.id, c.quest) ?? c.quest}',
+          choiceId: option.choiceId,
+          eventId: option.eventId,
+          windowId: option.windowId,
+          questId: option.questId,
+          teamId: option.teamId,
+          phase: option.phase,
+          enemyVersion: option.enemyVersion,
+          label: option.progressLabel,
         ),
-      );
-    }
+    ];
 
     final chartData = _buildChartData(draft.metric, curve);
     final selectedPoint = _selectPoint(curve, draft.budgetUnits);
@@ -3716,6 +3698,7 @@ final class _PrimaryPlanColumn extends StatelessWidget {
             controller.plannerProblemForAccount(controller.activeAccountKey!) !=
                 null) ...[
           PlannerExecutionReplanPanel(
+            key: ValueKey('execution-replan-${activeTab?.key.storageKey}'),
             isComputing: isComputing,
             accountKey: controller.activeAccountKey?.value ?? '',
             planId: controller.activeTab?.key.instanceUuid ?? '',
@@ -3755,9 +3738,14 @@ final class _PrimaryPlanColumn extends StatelessWidget {
                 unawaited(controller.replanActiveTabFromLatestSnapshot()),
           ),
           PlannerRunLockEditorPanel(
+            key: ValueKey('run-lock-editor-${activeTab?.key.storageKey}'),
             isComputing: isComputing,
             existingLocks: activeProblem?.userLocks ?? const <RunLockSpec>[],
-            legalChoices: progressChoices,
+            lockChoices: legalChoices,
+            candidateDomainTruncated:
+                activeProblem?.candidateGenerationTruncated ?? false,
+            candidateDomainTruncationReason:
+                activeProblem?.candidateGenerationTruncationReason,
             completedByLock: controller.activeCompletedRunsByLockId,
             pendingReviewCount:
                 controller.activeUnreconciledExecutionEventIds.length,

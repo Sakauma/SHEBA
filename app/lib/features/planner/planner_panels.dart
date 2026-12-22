@@ -801,6 +801,151 @@ final class PlannerProgressChoiceOption {
   final String? enemyVersion;
 }
 
+typedef _ProgressChoiceOption = ({
+  String choiceId,
+  String teamId,
+  String label,
+  bool enabled,
+});
+
+final class _LargeProgressChoicePicker extends StatelessWidget {
+  const _LargeProgressChoicePicker({
+    required this.choices,
+    required this.value,
+    required this.onChanged,
+    required this.enabled,
+  });
+
+  final List<_ProgressChoiceOption> choices;
+  final String value;
+  final ValueChanged<String> onChanged;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = choices
+        .where((choice) => choice.choiceId == value)
+        .firstOrNull;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 360),
+      child: OutlinedButton(
+        key: const Key('planner_progress_team_picker'),
+        onPressed: enabled
+            ? () async {
+                final picked = await showDialog<String>(
+                  context: context,
+                  builder: (_) => _LargeProgressChoiceDialog(
+                    choices: choices,
+                    value: value,
+                  ),
+                );
+                if (picked != null) {
+                  onChanged(picked);
+                }
+              }
+            : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Expanded(
+              child: Text(
+                selected?.label ?? '选择实际队伍',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 4),
+            const Icon(Icons.arrow_drop_down, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+final class _LargeProgressChoiceDialog extends StatefulWidget {
+  const _LargeProgressChoiceDialog({
+    required this.choices,
+    required this.value,
+  });
+
+  final List<_ProgressChoiceOption> choices;
+  final String value;
+
+  @override
+  State<_LargeProgressChoiceDialog> createState() =>
+      _LargeProgressChoiceDialogState();
+}
+
+final class _LargeProgressChoiceDialogState
+    extends State<_LargeProgressChoiceDialog> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _query.trim().toLowerCase();
+    final visible = <_ProgressChoiceOption>[
+      for (final choice in widget.choices)
+        if (choice.enabled &&
+            (query.isEmpty || choice.label.toLowerCase().contains(query)))
+          choice,
+    ];
+    return AlertDialog(
+      title: const Text('选择实际队伍'),
+      content: SizedBox(
+        width: 480,
+        height: 420,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('planner_progress_team_search_field'),
+              controller: _searchController,
+              decoration: const InputDecoration(
+                isDense: true,
+                prefixIcon: Icon(Icons.search),
+                hintText: '搜索从者、礼装、关卡或模板',
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: visible.isEmpty
+                  ? const Center(child: Text('没有匹配的可选配置'))
+                  : ListView.builder(
+                      itemCount: visible.length,
+                      itemBuilder: (context, index) {
+                        final choice = visible[index];
+                        return ListTile(
+                          dense: true,
+                          selected: choice.choiceId == widget.value,
+                          title: Text(choice.label),
+                          onTap: () =>
+                              Navigator.of(context).pop(choice.choiceId),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Execution progress logging, snapshot replanning, template invalidation, and
 /// read-only script attachment indicator (`docs/handoff/02-OPTIMIZER.md` § P4.07).
 ///
@@ -929,10 +1074,8 @@ final class _PlannerExecutionReplanPanelState
     super.dispose();
   }
 
-  List<({String choiceId, String teamId, String label, bool enabled})>
-  _choiceOptions() {
-    final byChoice =
-        <String, ({String choiceId, String teamId, String label, bool enabled})>{};
+  List<_ProgressChoiceOption> _choiceOptions() {
+    final byChoice = <String, _ProgressChoiceOption>{};
     if (widget.legalChoices.isNotEmpty) {
       final steps = widget.steps;
       final selectedStep = steps.isEmpty
@@ -1291,30 +1434,57 @@ final class _PlannerExecutionReplanPanelState
               if (choices.isNotEmpty)
                 _labeled(
                   '实际队伍',
-                  DropdownButton<String>(
-                    key: const Key('planner_progress_team_dropdown'),
-                    value: selectableChoiceIds.contains(effectiveChoice)
-                        ? effectiveChoice
-                        : (selectableChoiceIds.isNotEmpty
-                              ? selectableChoiceIds.first
-                              : choices.first.choiceId),
-                    items: <DropdownMenuItem<String>>[
-                      for (final c in choices)
-                        DropdownMenuItem<String>(
-                          value: c.choiceId,
-                          enabled: c.enabled,
-                          child: Text(c.label),
+                  choices.length > 120
+                      ? _LargeProgressChoicePicker(
+                          choices: choices,
+                          value: selectableChoiceIds.contains(effectiveChoice)
+                              ? effectiveChoice
+                              : (selectableChoiceIds.isNotEmpty
+                                    ? selectableChoiceIds.first
+                                    : choices.first.choiceId),
+                          enabled: !widget.isComputing && !_submitting,
+                          onChanged: (choice) {
+                            setState(() {
+                              _choiceId = choice;
+                              _selectedLockIds = _defaultLocksForChoice(choice);
+                              _clearPendingForNewForm();
+                            });
+                          },
+                        )
+                      : ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 420),
+                          child: DropdownButton<String>(
+                            key: const Key('planner_progress_team_dropdown'),
+                            isExpanded: true,
+                            value: selectableChoiceIds.contains(effectiveChoice)
+                                ? effectiveChoice
+                                : (selectableChoiceIds.isNotEmpty
+                                      ? selectableChoiceIds.first
+                                      : choices.first.choiceId),
+                            items: <DropdownMenuItem<String>>[
+                              for (final c in choices)
+                                DropdownMenuItem<String>(
+                                  value: c.choiceId,
+                                  enabled: c.enabled,
+                                  child: Text(
+                                    c.label,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (choice) {
+                              if (choice == null) return;
+                              setState(() {
+                                _choiceId = choice;
+                                _selectedLockIds = _defaultLocksForChoice(
+                                  choice,
+                                );
+                                _clearPendingForNewForm();
+                              });
+                            },
+                          ),
                         ),
-                    ],
-                    onChanged: (choice) {
-                      if (choice == null) return;
-                      setState(() {
-                        _choiceId = choice;
-                        _selectedLockIds = _defaultLocksForChoice(choice);
-                        _clearPendingForNewForm();
-                      });
-                    },
-                  ),
                 )
               else
                 _labeled(
@@ -1458,20 +1628,24 @@ final class PlannerRunLockEditorPanel extends StatefulWidget {
     super.key,
     required this.isComputing,
     required this.existingLocks,
-    required this.legalChoices,
+    required this.lockChoices,
     required this.completedByLock,
     required this.onSaveLock,
     required this.onDeleteLock,
     this.pendingReviewCount = 0,
+    this.candidateDomainTruncated = false,
+    this.candidateDomainTruncationReason,
   });
 
   final bool isComputing;
   final List<RunLockSpec> existingLocks;
-  final List<PlannerProgressChoiceOption> legalChoices;
+  final List<PlannerLegalChoiceOption> lockChoices;
   final Map<String, int> completedByLock;
   final PlannerLockSaver onSaveLock;
   final PlannerLockDeleter onDeleteLock;
   final int pendingReviewCount;
+  final bool candidateDomainTruncated;
+  final String? candidateDomainTruncationReason;
 
   @override
   State<PlannerRunLockEditorPanel> createState() =>
@@ -1484,9 +1658,33 @@ final class _PlannerRunLockEditorPanelState
   final TextEditingController _minController = TextEditingController(text: '5');
   final TextEditingController _maxController = TextEditingController(text: '5');
   final TextEditingController _labelController = TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
   final Set<String> _selectedChoiceIds = <String>{};
+  final Set<String> _expandedGroups = <String>{};
+  final Map<String, List<PlannerLegalChoiceOption>> _groups =
+      <String, List<PlannerLegalChoiceOption>>{};
+  final Map<String, PlannerLegalChoiceOption> _optionById =
+      <String, PlannerLegalChoiceOption>{};
+  List<PlannerLegalChoiceOption>? _cachedOptions;
   bool _submitting = false;
   String? _message;
+
+  void _syncOptions() {
+    if (identical(_cachedOptions, widget.lockChoices)) {
+      return;
+    }
+    _cachedOptions = widget.lockChoices;
+    _groups.clear();
+    _optionById.clear();
+    _expandedGroups.clear();
+    for (final option in widget.lockChoices) {
+      _optionById[option.choiceId] = option;
+      _groups.putIfAbsent(option.groupKey, () => []).add(option);
+    }
+    if (widget.lockChoices.length <= 24) {
+      _expandedGroups.addAll(_groups.keys);
+    }
+  }
 
   @override
   void dispose() {
@@ -1494,6 +1692,7 @@ final class _PlannerRunLockEditorPanelState
     _minController.dispose();
     _maxController.dispose();
     _labelController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -1521,6 +1720,10 @@ final class _PlannerRunLockEditorPanelState
     }
     if (_selectedChoiceIds.isEmpty) {
       setState(() => _message = '请至少选择一个当前合法变体。');
+      return;
+    }
+    if (_selectedChoiceIds.any((id) => !_optionById.containsKey(id))) {
+      setState(() => _message = '已选列表包含当前不可用的旧绑定，请移除后再保存。');
       return;
     }
     int? parseBound(String raw, String name) {
@@ -1618,7 +1821,26 @@ final class _PlannerRunLockEditorPanelState
   @override
   Widget build(BuildContext context) {
     final colors = context.shebaColors;
-    final options = widget.legalChoices;
+    _syncOptions();
+    final query = _searchController.text.trim().toLowerCase();
+    final visibleGroups = <String, List<PlannerLegalChoiceOption>>{};
+    for (final entry in _groups.entries) {
+      final matches = query.isEmpty
+          ? entry.value
+          : entry.value
+                .where((option) => option.searchText.contains(query))
+                .toList();
+      if (matches.isNotEmpty) {
+        visibleGroups[entry.key] = matches;
+      }
+    }
+    String optionSummary(String choiceId) {
+      final option = _optionById[choiceId];
+      return option == null
+          ? '原绑定配置当前不可用'
+          : '${option.groupLabel} · ${option.label}';
+    }
+
     return ShebaSurfacePanel(
       key: const Key('planner_run_lock_editor'),
       padding: const EdgeInsets.all(14),
@@ -1644,39 +1866,53 @@ final class _PlannerRunLockEditorPanelState
           else
             for (final lock in widget.existingLocks)
               Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      () {
-                        final done =
-                            widget.completedByLock[lock.lockId] ??
-                            lock.completedRuns;
-                        final min = lock.minTotalRuns;
-                        final max = lock.maxTotalRuns;
-                        final remMin = min == null
-                            ? null
-                            : (min - done < 0 ? 0 : min - done);
-                        return '${lock.lockId}${lock.label == null ? '' : ' · ${lock.label}'}（剩余 ${remMin ?? 0}/${max ?? '∞'}）';
-                      }(),
-                      key: Key('planner_lock_summary_${lock.lockId}'),
-                      style: Theme.of(context).textTheme.bodySmall,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          () {
+                            final done =
+                                widget.completedByLock[lock.lockId] ??
+                                lock.completedRuns;
+                            final min = lock.minTotalRuns;
+                            final max = lock.maxTotalRuns;
+                            final remMin = min == null
+                                ? null
+                                : (min - done < 0 ? 0 : min - done);
+                            return '${lock.lockId}${lock.label == null ? '' : ' · ${lock.label}'}（剩余 ${remMin ?? 0}/${max ?? '∞'}）';
+                          }(),
+                          key: Key('planner_lock_summary_${lock.lockId}'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        OutlinedButton(
+                          key: Key('planner_lock_edit_${lock.lockId}'),
+                          onPressed: _submitting ? null : () => _edit(lock),
+                          child: const Text('编辑'),
+                        ),
+                        OutlinedButton(
+                          key: Key('planner_lock_delete_${lock.lockId}'),
+                          onPressed: _submitting
+                              ? null
+                              : () => _delete(lock.lockId),
+                          child: const Text('删除'),
+                        ),
+                      ],
                     ),
-                    OutlinedButton(
-                      key: Key('planner_lock_edit_${lock.lockId}'),
-                      onPressed: _submitting ? null : () => _edit(lock),
-                      child: const Text('编辑'),
-                    ),
-                    OutlinedButton(
-                      key: Key('planner_lock_delete_${lock.lockId}'),
-                      onPressed: _submitting
-                          ? null
-                          : () => _delete(lock.lockId),
-                      child: const Text('删除'),
-                    ),
+                    if (lock.choiceIds.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 12, top: 2),
+                        child: Text(
+                          '绑定：${lock.choiceIds.map(optionSummary).join('；')}',
+                          key: Key('planner_lock_bindings_${lock.lockId}'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -1741,37 +1977,175 @@ final class _PlannerRunLockEditorPanelState
           ),
           const SizedBox(height: 8),
           Text(
-            '绑定当前合法变体（仅来自当前草稿编译的候选）：',
+            '绑定当前合法配置（当前草稿已获批并满足活动/许可/COST/实例约束）：',
             style: Theme.of(context).textTheme.labelSmall,
           ),
-          const SizedBox(height: 4),
-          if (options.isEmpty)
+          if (widget.candidateDomainTruncated) ...[
+            const SizedBox(height: 4),
             Text(
-              '当前没有可绑定的合法变体（请先获得有效计划）。',
+              '合法配置达到当前候选上限，仅列出已生成部分，未覆盖全部理论组合。',
+              key: const Key('planner_lock_domain_truncated'),
+              style: TextStyle(fontSize: 12, color: colors.warning),
+            ),
+          ],
+          if (_selectedChoiceIds.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              '已选配置（${_selectedChoiceIds.length}）',
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+            for (final choiceId in _selectedChoiceIds.toList()..sort())
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        optionSummary(choiceId),
+                        key: Key('planner_lock_selected_label_$choiceId'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    TextButton(
+                      key: Key('planner_lock_selected_remove_$choiceId'),
+                      onPressed: _submitting
+                          ? null
+                          : () {
+                              setState(() {
+                                _selectedChoiceIds.remove(choiceId);
+                                _message = null;
+                              });
+                            },
+                      child: const Text('移除'),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          const SizedBox(height: 4),
+          TextField(
+            key: const Key('planner_lock_choice_search_field'),
+            controller: _searchController,
+            enabled: !_submitting,
+            decoration: const InputDecoration(
+              isDense: true,
+              prefixIcon: Icon(Icons.search),
+              hintText: '搜索从者、礼装、关卡或模板',
+            ),
+            onChanged: (_) {
+              setState(() {
+                _message = null;
+              });
+            },
+          ),
+          const SizedBox(height: 6),
+          if (_groups.isEmpty)
+            Text(
+              '当前没有可绑定的合法配置（请检查已选活动、模板许可与编队约束）。',
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else if (visibleGroups.isEmpty)
+            Text(
+              '没有匹配的合法配置。',
               style: Theme.of(context).textTheme.bodySmall,
             )
           else
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: <Widget>[
-                for (final option in options)
-                  FilterChip(
-                    key: Key('planner_lock_choice_${option.choiceId}'),
-                    label: Text(option.label),
-                    selected: _selectedChoiceIds.contains(option.choiceId),
-                    onSelected: _submitting
-                        ? null
-                        : (selected) {
-                            setState(() {
-                              if (selected) {
-                                _selectedChoiceIds.add(option.choiceId);
-                              } else {
-                                _selectedChoiceIds.remove(option.choiceId);
-                              }
-                              _message = null;
-                            });
-                          },
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final groupEntry in visibleGroups.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        OutlinedButton(
+                          key: ValueKey(
+                            'planner_lock_group_${groupEntry.key}',
+                          ),
+                          onPressed: _submitting
+                              ? null
+                              : () {
+                                  setState(() {
+                                    if (!_expandedGroups.add(groupEntry.key)) {
+                                      _expandedGroups.remove(groupEntry.key);
+                                    }
+                                    _message = null;
+                                  });
+                                },
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${groupEntry.value.first.groupLabel}（${groupEntry.value.length}）',
+                                  textAlign: TextAlign.left,
+                                ),
+                              ),
+                              Text(
+                                (query.isNotEmpty ||
+                                        _expandedGroups.contains(groupEntry.key))
+                                    ? '收起'
+                                    : '展开',
+                                style: Theme.of(context).textTheme.labelSmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (query.isNotEmpty ||
+                            _expandedGroups.contains(groupEntry.key)) ...[
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            height: (groupEntry.value.length * 54.0)
+                                .clamp(54.0, 220.0),
+                            child: ListView.builder(
+                              key: ValueKey(
+                                'planner_lock_options_${groupEntry.key}',
+                              ),
+                              padding: EdgeInsets.zero,
+                              itemCount: groupEntry.value.length,
+                              itemBuilder: (context, index) {
+                                final option = groupEntry.value[index];
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: FilterChip(
+                                      key: Key(
+                                        'planner_lock_choice_${option.choiceId}',
+                                      ),
+                                      label: Text(
+                                        option.label,
+                                        softWrap: true,
+                                      ),
+                                      selected: _selectedChoiceIds.contains(
+                                        option.choiceId,
+                                      ),
+                                      onSelected: _submitting
+                                          ? null
+                                          : (selected) {
+                                              setState(() {
+                                                if (selected) {
+                                                  _selectedChoiceIds.add(
+                                                    option.choiceId,
+                                                  );
+                                                } else {
+                                                  _selectedChoiceIds.remove(
+                                                    option.choiceId,
+                                                  );
+                                                }
+                                                _message = null;
+                                              });
+                                            },
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
               ],
             ),

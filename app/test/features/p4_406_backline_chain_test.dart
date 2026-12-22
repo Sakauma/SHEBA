@@ -413,6 +413,179 @@ int _runsOf(List<PlannerStepBreakdown> steps, {String? servantId}) => steps
     )
     .fold<int>(0, (a, s) => a + s.runs);
 
+final class _BacklinePageSession {
+  _BacklinePageSession({
+    required this.dir,
+    required this.deps,
+    required this.ctrl,
+    required this.accountKey,
+    required this.templateId,
+  });
+
+  final Directory dir;
+  final AppDependencies deps;
+  final WorkspaceController ctrl;
+  final AccountKey accountKey;
+  final String templateId;
+  bool _closed = false;
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    deps.dispose();
+  }
+}
+
+Future<_BacklinePageSession> _openBacklinePageAtCap44(
+  WidgetTester tester,
+) async {
+  tester.view.physicalSize = const Size(1700, 1200);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final dir = Directory.systemTemp.createTempSync('sheba_p4503_');
+  addTearDown(() {
+    try {
+      dir.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+  final deps = AppDependencies.createPortable(
+    databasePath: '${dir.path}/userdata/sheba.db',
+    catalogTransport: _BacklineCatalogTransport(),
+  );
+  final ctrl = deps.workspaceController;
+  ctrl.setEvaluationClock(() => DateTime.utc(2026, 12, 5));
+  final rawPath = _writeExtendedRaw(
+    dir.path,
+    'raw.json',
+    userId: '45003',
+    xStock: 0,
+  );
+  await tester.pumpWidget(ShebaApp(dependencies: deps));
+  await tester.pumpAndSettle();
+
+  await _tapVisible(tester, find.byKey(const Key('open_accounts_button')));
+  await _tapVisible(
+    tester,
+    find.byKey(const Key('import_export_file_button')),
+  );
+  await _enter(tester, 'import_file_path_field', rawPath);
+  await _tapVisible(tester, find.byKey(const Key('import_parse_button')));
+  expect(find.byKey(const Key('import_preview_card')), findsOneWidget);
+  await _tapVisible(tester, find.byKey(const Key('import_commit_button')));
+  final accountKey = ctrl.activeAccountKey!;
+  await _tapVisible(tester, find.byKey(const Key('nav_accounts')));
+  await _tapVisible(tester, find.byKey(const Key('catalog_refresh_button')));
+  for (var i = 0; i < 100; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    if (ctrl.activeRosterCatalog != null) break;
+  }
+  expect(ctrl.activeRosterCatalog, isNotNull);
+
+  await _tapVisible(tester, find.byKey(const Key('nav_development')));
+  expect(await _addHardDemand(tester, '6501', '2'), contains('2'));
+  expect(await _addHardDemand(tester, '6502', '1'), contains('1'));
+  await _tapVisible(tester, find.byKey(const Key('nav_events')));
+  for (final id in <String>['8001', '8002']) {
+    final box = find.byKey(Key('event_checkbox_$id'));
+    if (tester.widget<Checkbox>(box).value != true) {
+      await _tapVisible(tester, box);
+    }
+  }
+  await _tapVisible(tester, find.byKey(const Key('nav_bond')));
+  await _tapVisible(tester, find.byKey(const Key('bond_tab_formation')));
+  await _selectDropdown(tester, const Key('bond_slot_role_0'), '指定自有');
+  await _selectDropdown(
+    tester,
+    const Key('bond_slot_servant_0'),
+    '固定锚点 (C1)',
+  );
+  final anchorChip = find.byKey(const Key('bond_slot_anchor_0'));
+  if (tester.widget<FilterChip>(anchorChip).selected != true) {
+    await _tapVisible(tester, anchorChip);
+  }
+  await _selectDropdown(
+    tester,
+    const Key('bond_slot_ce_0'),
+    '固定礼装A (1满/0未)',
+  );
+  final mlbChip = find.byKey(const Key('bond_slot_ce_mlb_0'));
+  if (tester.widget<FilterChip>(mlbChip).selected != true) {
+    await _tapVisible(tester, mlbChip);
+  }
+  await _selectDropdown(
+    tester,
+    const Key('bond_slot_role_3'),
+    '可调羁绊位',
+  );
+  await _selectDropdown(
+    tester,
+    const Key('bond_slot_ce_3'),
+    '固定礼装B (0满/1未)',
+  );
+  for (var slot = 1; slot < 6; slot++) {
+    if (slot == 3) continue;
+    await _selectDropdown(
+      tester,
+      Key('bond_slot_role_$slot'),
+      '明确留空',
+    );
+  }
+  await _bondScrollToTop(tester);
+  await _tapVisible(tester, find.byKey(const Key('bond_cost_cap_44')));
+  final tpl = ctrl.activeBondTemplateState.template;
+  if (!tpl.approved) {
+    await _tapVisible(
+      tester,
+      find.byKey(const Key('bond_template_approved_chip')),
+    );
+  }
+  final templateId = ctrl.activeBondTemplateState.template.templateId;
+  for (final quest in <String>['910101', '920201']) {
+    final chip = find.byKey(Key('quest_template_${quest}_$templateId'));
+    if (chip.evaluate().isEmpty) continue;
+    await tester.ensureVisible(chip);
+    await tester.pump();
+    if (tester.widget<FilterChip>(chip).selected != true) {
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+    }
+  }
+
+  await _tapVisible(tester, find.byKey(const Key('nav_workspace')));
+  if (find.byKey(const Key('create_plan_draft_button')).evaluate().isNotEmpty &&
+      ctrl.activeTab?.planDraft == null) {
+    await _tapVisible(
+      tester,
+      find.byKey(const Key('create_plan_draft_button')),
+    );
+  }
+  await _selectDropdown(
+    tester,
+    const Key('planner_mode_dropdown'),
+    '素材优先',
+  );
+  for (var i = 0; i < 2; i++) {
+    await _tapVisible(
+      tester,
+      find.byKey(const Key('budget_increment_button')),
+    );
+    await _settle(tester, ctrl);
+  }
+  await _settle(tester, ctrl);
+  final session = _BacklinePageSession(
+    dir: dir,
+    deps: deps,
+    ctrl: ctrl,
+    accountKey: accountKey,
+    templateId: templateId,
+  );
+  addTearDown(session.close);
+  return session;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -798,6 +971,318 @@ void main() {
       expect(templateAfter.slots[3].lockCe, isTrue);
       // ignore: avoid_print
       print('P4.406 backline cold reopen lock=${ctrl.activeCompletedRunsByLockId} revision=${reopenedProblem.planRevision} allocation=$savedAllocations CE=5001mlb/5002');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'P4.503 visible legal configs: unused A/U is found by text, locked, solved/adopted, distinct from A/W and survives reopen; Cost/permission edits stay correctable',
+    (tester) async {
+      final session = await _openBacklinePageAtCap44(tester);
+      final ctrl = session.ctrl;
+      final key = session.accountKey;
+      final problem44 = ctrl.plannerProblemForAccount(key)!;
+      final legal44 = plannerLegalChoiceOptions(problem44);
+      expect(legal44, hasLength(4));
+      expect(
+        legal44.any((option) => option.label.contains('W高分候选')),
+        isFalse,
+      );
+      expect(
+        _runsOf(ctrl.activeTab!.evaluation!.solverPayload!.stepBreakdowns,
+            servantId: '1004'),
+        0,
+      );
+
+      // Cost 44 -> 80 through the page admits W and all six legal configs.
+      await _tapVisible(tester, find.byKey(const Key('nav_bond')));
+      await _tapVisible(tester, find.byKey(const Key('bond_tab_formation')));
+      await _bondScrollToTop(tester);
+      await _tapVisible(tester, find.byKey(const Key('bond_cost_cap_80')));
+      await _tapVisible(tester, find.byKey(const Key('nav_workspace')));
+      await _settle(tester, ctrl);
+      final problem80 = ctrl.plannerProblemForAccount(key)!;
+      final legal80 = plannerLegalChoiceOptions(problem80);
+      expect(legal80, hasLength(6));
+      expect(
+        legal80.where((option) => option.label.contains('W高分候选')).length,
+        2,
+      );
+      final firstSteps = ctrl
+          .activeTab!
+          .evaluation!
+          .solverPayload!
+          .stepBreakdowns;
+      expect(_runsOf(firstSteps, servantId: '1004'), greaterThan(0));
+      expect(_runsOf(firstSteps, servantId: '1001'), 0);
+
+      // Search/filter narrows the grouped legal domain, then choose A/U by
+      // its visible text only (never by the internal choiceId).
+      final search = find.byKey(const Key('planner_lock_choice_search_field'));
+      await tester.ensureVisible(search);
+      await tester.pump();
+      await tester.enterText(search, 'A关卡');
+      await tester.pumpAndSettle();
+      final lockEditor = find.byKey(const Key('planner_run_lock_editor'));
+      final uText = find.descendant(
+        of: lockEditor,
+        matching: find.textContaining('U计分从者'),
+      );
+      expect(uText, findsOneWidget);
+      final uChip = find.ancestor(of: uText, matching: find.byType(FilterChip));
+      expect(uChip, findsOneWidget);
+      final uLabel = (tester.widget<FilterChip>(uChip).label as Text).data!;
+      final wChip = find.ancestor(
+        of: find.descendant(
+          of: lockEditor,
+          matching: find.textContaining('W高分候选'),
+        ),
+        matching: find.byType(FilterChip),
+      );
+      expect(wChip, findsOneWidget);
+      final wLabel = (tester.widget<FilterChip>(wChip).label as Text).data!;
+      expect(uLabel, isNot(wLabel));
+      expect(uLabel, contains('可调羁绊位'));
+      expect(uLabel, contains('固定礼装B'));
+      expect(uLabel, contains('#1001'));
+      expect(wLabel, contains('#1004'));
+      expect(uLabel, isNot(contains('w:')));
+      expect(uLabel, isNot(contains('|p:')));
+
+      await tester.tap(uChip);
+      await tester.pump();
+      await _enter(tester, 'planner_lock_id_field', '锁A_U');
+      await _enter(tester, 'planner_lock_min_field', '1');
+      await _enter(tester, 'planner_lock_max_field', '1');
+      await _enter(tester, 'planner_lock_label_field', '采用未初选的A/U');
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_save_button')),
+      );
+      await _settle(tester, ctrl);
+
+      final problem = ctrl.plannerProblemForAccount(key)!;
+      final aUChoice = problem.request.choices.firstWhere(
+        (choice) =>
+            choice.quest == '910101' &&
+            choice.approved &&
+            problem.choiceFormationById[choice.id]?.slots.any(
+                  (slot) =>
+                      slot.roleCode == 'adjustable_bond' &&
+                      slot.servantId == '1001',
+                ) ==
+                true,
+      );
+      final lock = problem.userLocks.singleWhere(
+        (item) => item.lockId == '锁A_U',
+      );
+      expect(lock.choiceIds, <String>[aUChoice.id]);
+      final compiled = problem.request.locks.singleWhere(
+        (item) => item.id == '锁A_U',
+      );
+      expect(compiled.choices, <String>[aUChoice.id]);
+      expect(compiled.min, 1);
+      expect(compiled.max, 1);
+      final payload = ctrl.activeTab!.evaluation!.solverPayload!;
+      expect(payload.hasPlan, isTrue);
+      int aURuns() => payload.stepBreakdowns
+          .where(
+            (step) =>
+                step.questId == '910101' &&
+                step.formation?.slots.any(
+                      (slot) =>
+                          slot.roleCode == 'adjustable_bond' &&
+                          slot.servantId == '1001',
+                    ) ==
+                    true,
+          )
+          .fold<int>(0, (sum, step) => sum + step.runs);
+      expect(aURuns(), greaterThanOrEqualTo(1));
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_adopt_button')),
+      );
+      expect(ctrl.isTabAdopted(ctrl.activeTab!.key), isTrue);
+      final binding = find.byKey(const Key('planner_lock_bindings_锁A_U'));
+      await tester.ensureVisible(binding);
+      await tester.pump();
+      final bindingText = tester.widget<Text>(binding).data!;
+      expect(bindingText, contains('U计分从者'));
+      expect(bindingText, isNot(contains('W高分候选')));
+
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('save_draft_button')),
+      );
+      for (var i = 0; i < 200 && (ctrl.activeTab?.isDirty ?? false); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(ctrl.activeTab!.isDirty, isFalse);
+
+      // Save, destroy and reopen the same portable SQLite root.
+      final dbPath = '${session.dir.path}/userdata/sheba.db';
+      await tester.pumpWidget(const SizedBox.shrink());
+      session.close();
+      final reopened = AppDependencies.createPortable(
+        databasePath: dbPath,
+        catalogTransport: _BacklineCatalogTransport(),
+      );
+      addTearDown(reopened.dispose);
+      final other = reopened.workspaceController;
+      other.setEvaluationClock(() => DateTime.utc(2026, 12, 5));
+      await tester.pumpWidget(ShebaApp(dependencies: reopened));
+      await tester.pumpAndSettle();
+      await _settle(tester, other);
+      final reopenedProblem = other.plannerProblemForAccount(key)!;
+      expect(
+        reopenedProblem.userLocks
+            .singleWhere((item) => item.lockId == '锁A_U')
+            .choiceIds,
+        <String>[aUChoice.id],
+      );
+      final reopenedSteps = other
+          .activeTab!
+          .evaluation!
+          .solverPayload!
+          .stepBreakdowns;
+      expect(
+        reopenedSteps
+            .where(
+              (step) =>
+                  step.questId == '910101' &&
+                  step.formation?.slots.any(
+                        (slot) =>
+                            slot.roleCode == 'adjustable_bond' &&
+                            slot.servantId == '1001',
+                      ) ==
+                      true,
+            )
+            .fold<int>(0, (sum, step) => sum + step.runs),
+        greaterThanOrEqualTo(1),
+      );
+      final reopenedBinding = find.byKey(
+        const Key('planner_lock_bindings_锁A_U'),
+      );
+      await tester.ensureVisible(reopenedBinding);
+      await tester.pump();
+      final reopenedBindingText = tester.widget<Text>(reopenedBinding).data!;
+      expect(reopenedBindingText, contains('U计分从者'));
+      expect(reopenedBindingText, isNot(contains('W高分候选')));
+
+      // Small window has no layout overflow while the lock editor is shown.
+      tester.view.physicalSize = const Size(800, 600);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('planner_run_lock_editor')),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      tester.view.physicalSize = const Size(1700, 1200);
+      await tester.pumpAndSettle();
+
+      // Revoke quest A's template permission through the page: the old A/U
+      // binding becomes explicitly unavailable, is never silently dropped,
+      // and can be corrected to a currently legal B/U config even though the
+      // remaining hard targets are infeasible.
+      await _tapVisible(tester, find.byKey(const Key('nav_bond')));
+      await _tapVisible(tester, find.byKey(const Key('bond_tab_formation')));
+      final questChip = find.byKey(
+        Key('quest_template_910101_${session.templateId}'),
+      );
+      await tester.ensureVisible(questChip);
+      await tester.pump();
+      expect(tester.widget<FilterChip>(questChip).selected, isTrue);
+      await tester.tap(questChip);
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.byKey(const Key('nav_workspace')));
+      await _settle(tester, other);
+      final invalidProblem = other.plannerProblemForAccount(key)!;
+      expect(
+        invalidProblem.request.choices.any(
+          (choice) => choice.quest == '910101',
+        ),
+        isFalse,
+      );
+      expect(plannerLegalChoiceOptions(invalidProblem), hasLength(3));
+      final invalidBinding = find.byKey(
+        const Key('planner_lock_bindings_锁A_U'),
+      );
+      await tester.ensureVisible(invalidBinding);
+      await tester.pump();
+      expect(
+        tester.widget<Text>(invalidBinding).data,
+        contains('原绑定配置当前不可用'),
+      );
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_edit_锁A_U')),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('planner_run_lock_editor')),
+          matching: find.text('原绑定配置当前不可用'),
+        ),
+        findsOneWidget,
+      );
+      final removeButton = find.descendant(
+        of: find.byKey(const Key('planner_run_lock_editor')),
+        matching: find.widgetWithText(TextButton, '移除'),
+      );
+      expect(removeButton, findsOneWidget);
+      await _tapVisible(tester, removeButton);
+      final searchAgain = find.byKey(
+        const Key('planner_lock_choice_search_field'),
+      );
+      await tester.ensureVisible(searchAgain);
+      await tester.pump();
+      await tester.enterText(searchAgain, 'B关卡');
+      await tester.pumpAndSettle();
+      final bUText = find.descendant(
+        of: lockEditor,
+        matching: find.textContaining('U计分从者'),
+      );
+      expect(bUText, findsOneWidget);
+      await tester.tap(
+        find.ancestor(of: bUText, matching: find.byType(FilterChip)),
+      );
+      await tester.pump();
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_save_button')),
+      );
+      await _settle(tester, other);
+      final correctedProblem = other.plannerProblemForAccount(key)!;
+      final bUChoice = correctedProblem.request.choices.firstWhere(
+        (choice) =>
+            choice.quest == '920201' &&
+            correctedProblem.choiceFormationById[choice.id]?.slots.any(
+                  (slot) =>
+                      slot.roleCode == 'adjustable_bond' &&
+                      slot.servantId == '1001',
+                ) ==
+                true,
+      );
+      expect(
+        correctedProblem.userLocks
+            .singleWhere((item) => item.lockId == '锁A_U')
+            .choiceIds,
+        <String>[bUChoice.id],
+      );
+      expect(
+        other.activeTab!.evaluation!.solverPayload?.hasPlan ?? false,
+        isFalse,
+      );
+      final correctedBinding = find.byKey(
+        const Key('planner_lock_bindings_锁A_U'),
+      );
+      await tester.ensureVisible(correctedBinding);
+      await tester.pump();
+      final correctedText = tester.widget<Text>(correctedBinding).data!;
+      expect(correctedText, contains('U计分从者'));
+      expect(correctedText, isNot(contains('原绑定配置当前不可用')));
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

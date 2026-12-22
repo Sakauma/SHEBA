@@ -95,6 +95,8 @@
 
 | P4.502 | 关卡阶段与执行记账 | 04 | VERIFIED | 根因：编译 choice 的 phase/enemyVersion 未传入问题上下文、步骤拆分与 UI 选项，UI 和控制器只比较事件/窗口/关卡，允许同关异阶段/敌方版本跨步骤记账。修后汇编器写入选择级 phase/enemyVersion/关卡名元数据，context 结构化解析并保留旧稳定 ID 回退；新增共享 `PlannerExecutionCompatibility.matches`，UI 选项启用与控制器初次/SQLite 写前复核共用，阶段或敌方版本任一不同即拒绝，合法同阶段换队放行。验证：隔离原件 T2/T2b 修前 accepted=true/persisted=1、enabled=true→修后 accepted=false/persisted=0、enabled=false 均 pass；新增 `p4_502` 2/2 覆盖三负例、正例锁核算、重放与真实页面切换；关联 10/10（旧步骤/空解/跨关、双草稿、同名 CNJP、formation detail）；analyze 0。证据 `artifacts/P4.502/verification.md`。 |
 
+| P4.503 | 合法后排配置选择与可见区分 | 04 | VERIFIED | 根因：锁编辑器从首解步骤∪旧锁取候选且仅用队名/关卡名，6 个合法配置只列 2 个、U/V/W 与礼装无区分。新增按当前编译合法域缓存的 `PlannerLegalChoiceOption`，标签展示阶段/模板/开放位从者/礼装/满破与公开 ID；锁编辑器改搜索+按关卡模板分组按需展开、列表视口虚拟化、截断未穷尽提示；绑定摘要可识别，失效旧绑定明示并可移除纠正；记账大域改按需搜索弹窗，面板按草稿 key 隔离。验证：T4 原件修前 listed2/[2,2] fail→修后 listed6 唯一标签 pass；`p4_503_choice_labels`1/1、真实页面 P4.503 1/1（可见文字选未入选 A/U、锁绑定、A/U≥1、采用、A/W 区分、保存冷重开、800x600 无溢出、Cost/许可失效纠正）、S8 24 人 8192 域 1/1（展开仅建 5 chip、搜索不丢项、切换草稿不串选）；关联 16/16、T2/T2b 2/2、analyze 0。证据 `artifacts/P4.503/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

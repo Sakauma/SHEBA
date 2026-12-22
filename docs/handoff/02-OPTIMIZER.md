@@ -107,6 +107,7 @@ Flutter 经宿主在专用工作线程一次加载固定脚本，调用全局 SH
 - **P4.406（验收闭环）**：正式页面长期覆盖 J0–J4、后排/锁定礼装实例/次数锁/页面进度/新快照/冷重开、双草稿与同名 CN/JP；跨区服与真实固定日期夹具统一使用外部受控时钟，不再依赖快照时间冻结。批末全量 app 151/151、全部包与适配器测试及分析通过，独立隔离原始审计 29/4/0 且兼容组 5/5。详见 `artifacts/P4.406/verification.md`。
 - **P4.501（次数锁归属）**：`_completedRunsByLocks` 仅用有效 `actualChoiceId` 与当前锁当前覆盖范围对账，历史可复用 lockId 不再在明确 choice 不匹配时越权抵扣；缺 choice 的旧记录保留原样、不猜测，并通过 `activeUnreconciledExecutionEventIds` 与锁编辑器待核对提示显式暴露。仅改标签/额度保留进度，部分重叠编辑只保留仍覆盖实际选择的交集，重叠锁、重试、撤销、重排与重启沿用同一台账口径。详见 `artifacts/P4.501/verification.md`。
 - **P4.502（阶段记账）**：汇编器从真实候选携带 `choicePhaseById`/`choiceEnemyVersionById`/`choiceQuestNameById`；`PlannerStepBreakdown` 与进度选项带入阶段元数据；`PlannerExecutionCompatibility.matches` 统一 UI 选项启用、控制器首次校验与 SQLite 写入前复核，window/event/quest 与 phase/enemyVersion 必须一致。旧 choice ID 仅按精确 `p:/v:` token 回退，单侧或不同元数据拒绝，合法同阶段换队放行。详见 `artifacts/P4.502/verification.md`。
+- **P4.503（合法配置可选与可辨）**：新增按当前编译问题缓存的 `PlannerLegalChoiceOption` 合法域展示模型；锁编辑器与记账选项分离，锁选项按关卡/模板分组、搜索/按需展开、列表视口虚拟化，标签显示开放位从者/礼装/满破/阶段等玩家可识别信息，不输出内部 choiceId；已选与锁绑定摘要同步显示，失效旧绑定保留并标明可纠正。大合法域记账改用按需搜索选择弹窗，面板按草稿 key 隔离；当前无解但合法域存在仍可编辑/纠正锁。详见 `artifacts/P4.503/verification.md`。
 
 ### 已交付的独立检查（不抵消 P4 接入验收）
 

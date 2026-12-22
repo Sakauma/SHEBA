@@ -373,6 +373,192 @@ final class PlannerChoiceFormation {
   final String formationFingerprint;
 }
 
+/// Player-facing legal configuration derived from the current compiled
+/// problem's approved candidates. One option maps to one stable choiceId, but
+/// labels/grouping expose recognizable quest/template/open-slot/CE identity
+/// instead of dumping that internal identity into the UI.
+final class PlannerLegalChoiceOption {
+  const PlannerLegalChoiceOption({
+    required this.choiceId,
+    required this.eventId,
+    required this.windowId,
+    required this.questId,
+    required this.teamId,
+    required this.groupKey,
+    required this.groupLabel,
+    required this.label,
+    required this.progressLabel,
+    this.phase,
+    this.enemyVersion,
+  });
+
+  final String choiceId;
+  final String eventId;
+  final String windowId;
+  final String questId;
+  final String teamId;
+  final String groupKey;
+  final String groupLabel;
+  final String label;
+  final String progressLabel;
+  final int? phase;
+  final String? enemyVersion;
+
+  String get searchText =>
+      '$groupLabel $label $progressLabel ${phase ?? ''} ${enemyVersion ?? ''}'
+          .toLowerCase();
+}
+
+final Expando<List<PlannerLegalChoiceOption>> _legalChoiceOptionsCache =
+    Expando<List<PlannerLegalChoiceOption>>('sheba.legalChoiceOptions');
+
+String _plannerServantDisplay(PlannerFormationSlotState slot) {
+  if (slot.servantId == null) {
+    return '空位';
+  }
+  return '${slot.servantName ?? slot.servantId}（#${slot.servantId}）';
+}
+
+String _plannerCeDisplay(PlannerFormationSlotState slot) {
+  return '${slot.ceName ?? slot.ceId}（#${slot.ceId}'
+      '${slot.ceIsMlb ? ' · 满破' : ''}'
+      '${slot.ceIsSupport ? ' · 助战' : ''}）';
+}
+
+String _plannerStageSuffix(int? phase, String? enemyVersion) {
+  final parts = <String>[];
+  if (phase != null && phase != 1) {
+    parts.add('阶段$phase');
+  }
+  if (enemyVersion != null &&
+      enemyVersion.isNotEmpty &&
+      enemyVersion != 'default') {
+    parts.add(enemyVersion);
+  }
+  return parts.isEmpty ? '' : '（${parts.join(' / ')}）';
+}
+
+/// Cached per immutable planner problem so a large legal domain is formatted
+/// once and the page can render filtered/grouped rows on demand.
+List<PlannerLegalChoiceOption> plannerLegalChoiceOptions(
+  PlannerProblemContext problem,
+) {
+  final cached = _legalChoiceOptionsCache[problem];
+  if (cached != null) {
+    return cached;
+  }
+  final raw = <({
+    SolverChoice choice,
+    PlannerChoiceFormation? formation,
+    int? phase,
+    String? enemyVersion,
+    String questName,
+    String templateName,
+    String groupKey,
+    String groupLabel,
+  })>[];
+  for (final choice in problem.request.choices) {
+    if (!choice.approved) {
+      continue;
+    }
+    final formation = problem.choiceFormationById[choice.id];
+    final stage = problem.stageForChoice(choice.id);
+    final questName = problem.questNameForChoice(choice.id, choice.quest);
+    final templateName =
+        formation?.templateName ?? problem.labelForTeam(choice.team);
+    final stageSuffix = _plannerStageSuffix(
+      stage?.phase,
+      stage?.enemyVersion,
+    );
+    final groupLabel = '$questName$stageSuffix · $templateName';
+    final groupKey =
+        '${choice.event}|${choice.window}|${choice.quest}|'
+        '${stage?.phase ?? ''}|${stage?.enemyVersion ?? ''}|'
+        '${formation?.templateId ?? choice.team}@r${formation?.templateRevision ?? 0}';
+    raw.add((
+      choice: choice,
+      formation: formation,
+      phase: stage?.phase,
+      enemyVersion: stage?.enemyVersion,
+      questName: questName,
+      templateName: templateName,
+      groupKey: groupKey,
+      groupLabel: groupLabel,
+    ));
+  }
+
+  // Fixed-slot CEs normally stay in the template header and are not repeated.
+  // If an unlocked fixed role actually varies inside one group, expose only
+  // those CE differences in the option rows.
+  final fixedCeVariants = <String, Map<int, Set<String>>>{};
+  for (final entry in raw) {
+    final formation = entry.formation;
+    if (formation == null) continue;
+    for (final slot in formation.slots) {
+      if (slot.roleCode != 'fixed_owned' || slot.ceId == null) continue;
+      final signature =
+          '${slot.ceId}|${slot.ceIsMlb}|${slot.ceIsSupport}';
+      fixedCeVariants
+          .putIfAbsent(entry.groupKey, () => <int, Set<String>>{})
+          .putIfAbsent(slot.slotIndex, () => <String>{})
+          .add(signature);
+    }
+  }
+
+  final result = <PlannerLegalChoiceOption>[];
+  for (final entry in raw) {
+    final formation = entry.formation;
+    final parts = <String>[];
+    final progressParts = <String>[];
+    if (formation != null) {
+      for (final slot in formation.slots) {
+        if (slot.roleCode == 'fixed_owned') {
+          final variants =
+              fixedCeVariants[entry.groupKey]?[slot.slotIndex]?.length ?? 0;
+          if (slot.ceId != null && variants > 1) {
+            parts.add(
+              '礼装 · 位置 ${slot.slotIndex + 1}：${_plannerCeDisplay(slot)}',
+            );
+          }
+          continue;
+        }
+        final servant = _plannerServantDisplay(slot);
+        final ce = slot.ceId == null ? '' : ' · 礼装 ${_plannerCeDisplay(slot)}';
+        parts.add(
+          '位置 ${slot.slotIndex + 1}（${slot.roleLabel}）：$servant$ce',
+        );
+        progressParts.add('${slot.roleLabel} $servant$ce');
+      }
+    }
+    if (parts.isEmpty) {
+      parts.add('固定前排沿用模板配置');
+    }
+    if (progressParts.isEmpty) {
+      progressParts.add('固定前排沿用模板配置');
+    }
+    result.add(
+      PlannerLegalChoiceOption(
+        choiceId: entry.choice.id,
+        eventId: entry.choice.event,
+        windowId: entry.choice.window,
+        questId: entry.choice.quest,
+        teamId: entry.choice.team,
+        groupKey: entry.groupKey,
+        groupLabel: entry.groupLabel,
+        label: parts.join('；'),
+        progressLabel:
+            '${entry.groupLabel} · ${progressParts.join(' / ')}',
+        phase: entry.phase,
+        enemyVersion: entry.enemyVersion,
+      ),
+    );
+  }
+  _legalChoiceOptionsCache[problem] = List<PlannerLegalChoiceOption>.unmodifiable(
+    result,
+  );
+  return _legalChoiceOptionsCache[problem]!;
+}
+
 /// Slot/CE difference between a step and the preceding step. First segments
 /// carry the full open-position configuration in [PlannerStepBreakdown.formation].
 final class PlannerFormationChange {
