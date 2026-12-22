@@ -47,6 +47,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
 
   SolverWorkerPort? _lazyWorker;
   SolverJobCoordinator? _coordinator;
+  SolverWorkerPort? _auxWorker;
+  SolverJobCoordinator? _auxCoordinator;
   final Map<PlannerCurveCacheKey, List<PlanCurvePoint>> _curveCache =
       <PlannerCurveCacheKey, List<PlanCurvePoint>>{};
 
@@ -69,6 +71,18 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
 
   SolverJobCoordinator _ensureCoordinator() {
     return _coordinator ??= SolverJobCoordinator(worker: _ensureWorker());
+  }
+
+  /// Secondary coordinator for comparison modes and budget curves. It never
+  /// supersedes the main current-budget solve; in production it owns a
+  /// separate QuickJS worker because one worker host processes one call at a
+  /// time. Injected test workers are shared deliberately.
+  SolverJobCoordinator _ensureAuxCoordinator() {
+    if (_auxCoordinator != null) {
+      return _auxCoordinator!;
+    }
+    final worker = _injectedWorker ?? (_auxWorker ??= QuickJsSolverWorker());
+    return _auxCoordinator = SolverJobCoordinator(worker: worker);
   }
 
   static SolverMode toSolverMode(PlannerPreferenceMode mode) {
@@ -109,15 +123,10 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       );
     }
 
-    final canonicalJson = filteredRequest.toCanonicalJson();
-    final inputMap = Map<String, Object?>.from(
-      jsonDecode(canonicalJson) as Map,
-    );
     final options = PlannerInputIdentity.optionsForDraft(
       problem: problem,
       draft: draft,
     );
-    final solverMode = options.mode;
     final effectiveInputHash = PlannerInputIdentity.fingerprint(
       accountKey: context.accountKey,
       planId: context.planId ?? '',
@@ -126,41 +135,17 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       draft: draft,
       filteredRequest: filteredRequest,
     );
-    final inputHash = _stableHexHash(canonicalJson);
-
     final coordinator = _ensureCoordinator();
-    if (problem.rewardBranches.length > 1) {
-      return _evaluateRewardBranches(
-        context: context,
-        draft: draft,
-        problem: problem,
-        baseRequest: filteredRequest,
-        options: options,
-        coordinator: coordinator,
-        effectiveInputHash: effectiveInputHash,
-      );
-    }
-    final solveStamp = SolverJobStamp(
-      requestId: coordinator.latestRequestId + 1,
-      accountKey: context.accountKey,
-      snapshotId: context.snapshotId,
-      planRevision: problem.planRevision,
-      dataVersion: problem.dataVersion,
-      ruleVersion: problem.ruleVersion,
-      inputHash: effectiveInputHash,
+    final resolved = await _resolveSolve(
+      context: context,
+      draft: draft,
+      problem: problem,
+      baseRequest: filteredRequest,
+      options: options,
+      coordinator: coordinator,
+      effectiveInputHash: effectiveInputHash,
     );
-
-    // 1. Solve the user's current budget point FIRST.
-    final solveOutcome = await coordinator.submitSolve(
-      SolverJobRequest(
-        stamp: solveStamp,
-        inputJson: inputMap,
-        options: options,
-      ),
-    );
-
-    if (solveOutcome.status == SolverOutcomeStatus.staleDiscarded ||
-        solveOutcome.status == SolverOutcomeStatus.canceled) {
+    if (resolved.kind == 'discarded') {
       return PlanEvaluationResult(
         stamp: context,
         status: WorkspaceJobStatus.waitingData,
@@ -168,28 +153,15 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         discarded: true,
       );
     }
-    if (solveOutcome.error != null) {
+    if (resolved.kind == 'error') {
       return PlanEvaluationResult(
         stamp: context,
         status: WorkspaceJobStatus.conflict,
         targets: draft.targets,
-        conflict: solveOutcome.error,
+        conflict: resolved.error,
       );
     }
-    final response = solveOutcome.response;
-    if (solveOutcome.status != SolverOutcomeStatus.accepted ||
-        response == null) {
-      return PlanEvaluationResult(
-        stamp: context,
-        status: WorkspaceJobStatus.waitingData,
-        targets: draft.targets,
-        discarded: true,
-      );
-    }
-    if ((problem.restrictedByMissingActMax ||
-            problem.candidateGenerationTruncated ||
-            problem.rewardBranchesTruncated) &&
-        response.plan == null) {
+    if (resolved.kind == 'waiting') {
       return PlanEvaluationResult(
         stamp: context,
         status: WorkspaceJobStatus.waitingData,
@@ -200,105 +172,25 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         remainingBudget: DataPresence<int>.present(draft.budgetUnits),
       );
     }
-    final singleOption = problem.rewardBranches.isEmpty
-        ? null
-        : problem.rewardBranches.first;
-    var singleReplayViolations = const <String>[];
-    if (response.plan != null) {
-      final replayBundle =
-          singleOption?.bundle ??
-          _verificationOnlyBundle(problem, filteredRequest);
-      final replay = CashflowReplayVerifier.verify(
-        bundle: replayBundle,
-        response: response,
-        requestOverride: filteredRequest,
-        questProfileByChoiceId:
-            singleOption?.questProfilesByChoiceId ??
-            const <String, QuestProfile>{},
-        grossLimit: options.grossLimit,
-        appleCountLimit: options.appleCountLimit,
+    if (resolved.kind == 'replayInvalid') {
+      return _replayFailureResult(
+        context: context,
+        draft: draft,
+        problem: problem,
+        request: filteredRequest,
+        violations: resolved.rejectedViolations.isNotEmpty
+            ? resolved.rejectedViolations
+            : resolved.replayViolations,
+        attemptedBranches: resolved.attemptedBranches,
+        branchSpaceTruncated: resolved.branchSpaceTruncated,
       );
-      if (!replay.isValid) {
-        return _replayFailureResult(
-          context: context,
-          draft: draft,
-          problem: problem,
-          request: filteredRequest,
-          violations: replay.violations,
-          attemptedBranches: 1,
-          branchSpaceTruncated: problem.rewardBranchesTruncated,
-        );
-      }
-      singleReplayViolations = replay.violations;
     }
-
-    // 2. Populate or reuse cached discrete marginal curve.
-    final budgetsUnits = _buildBudgetGridUnits(
-      maxBudgetUnits: draft.maxBudgetUnits,
-      stepUnits: draft.budgetStep,
-      currentUnits: draft.budgetUnits,
-    );
-    final pieceBudget = draft.budgetUnitLabel.contains('枚');
-    final budgetsAxis = budgetsUnits;
-    final cacheKey = PlannerCurveCacheKey(
-      inputHash: inputHash,
-      mode: solverMode,
-      stonesFirst: draft.stonesFirst,
-      switchLoss: draft.switchLoss,
-      beam: problem.beam,
-      maxNodes: problem.maxNodes,
-      appleCountAxis: pieceBudget,
-      budgetsSignature: budgetsAxis.join(','),
-    );
-
-    List<PlanCurvePoint> curvePoints;
-    bool curveFromCache;
-    final cached = _curveCache[cacheKey];
-    if (cached != null) {
-      curvePoints = cached;
-      curveFromCache = true;
-      _curveCacheHits++;
-    } else {
-      curveFromCache = false;
-      _curveCacheMisses++;
-      final curveOptions = SolverOptions(
-        mode: solverMode,
-        stonesFirst: draft.stonesFirst,
-        switchLoss: draft.switchLoss,
-        beam: problem.beam,
-        maxNodes: problem.maxNodes,
-      );
-      final curveStamp = SolverJobStamp(
-        requestId: coordinator.latestRequestId + 1,
-        accountKey: context.accountKey,
-        snapshotId: context.snapshotId,
-        planRevision: problem.planRevision,
-        dataVersion: problem.dataVersion,
-        ruleVersion: problem.ruleVersion,
-        inputHash: inputHash,
-      );
-      final curveOutcome = await coordinator.submitCurve(
-        SolverCurveRequest(
-          stamp: curveStamp,
-          inputJson: inputMap,
-          budgets: budgetsAxis,
-          options: curveOptions,
-          budgetIsAppleCount: pieceBudget,
-        ),
-      );
-      final curveResp = curveOutcome.response;
-      if (curveResp != null &&
-          curveOutcome.status == SolverOutcomeStatus.accepted) {
-        curvePoints = _mapCurvePoints(curveResp.points, filteredRequest);
-        _curveCache[cacheKey] = curvePoints;
-      } else {
-        curvePoints = const <PlanCurvePoint>[];
-      }
-    }
+    final response = resolved.response!;
 
     // 3. Run ConflictExplainer on cloned inputs whenever plan == null.
     ConflictAnalysis? conflictAnalysis;
-    if (response.plan == null &&
+    if (problem.rewardBranches.length <= 1 &&
+        response.plan == null &&
         (response.status == 'infeasible' || response.status == 'unknown')) {
       final worker = _ensureWorker();
       var probeSeq = 900000;
@@ -331,12 +223,137 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       );
     }
 
-    SolverSolveResponse effectiveResponse = response;
-    final plan = response.plan;
-    var immediateShopItems = const <String, int>{};
-    var immediateShopApples = const <String, int>{};
-    if (plan != null && singleOption != null) {
-      final branch = singleOption.branch;
+    // 4. Budget curve through the exact same solve + replay + branch choice.
+    final ({List<PlanCurvePoint> points, bool fromCache}) curve;
+    if (problem.rewardBranches.length > 1) {
+      // Multi-branch curve points are produced by the same unified resolver on
+      // the auxiliary coordinator; the main evaluation stays focused on the
+      // current budget point and never blocks on curve work.
+      curve = (points: const <PlanCurvePoint>[], fromCache: false);
+    } else {
+      curve = await _computeUnifiedCurve(
+        context: context,
+        draft: draft,
+        problem: problem,
+        baseRequest: filteredRequest,
+        baseOptions: options,
+        effectiveInputHash: effectiveInputHash,
+      );
+    }
+
+    return _buildEvaluationResult(
+      context: context,
+      draft: draft,
+      problem: problem,
+      request: filteredRequest,
+      response: response,
+      curvePoints: curve.points,
+      curveFromCache: curve.fromCache,
+      conflictAnalysis: conflictAnalysis,
+      solverStamp: response.stamp,
+      rewardBranchId: resolved.branchId,
+      rewardBranchDescription: resolved.branchDescription,
+      immediateShopItems: resolved.immediateShopItems,
+      immediateShopApples: resolved.immediateShopApples,
+      replayViolations: resolved.replayViolations,
+      rewardBranchesEvaluated: resolved.branchesEvaluated,
+      rewardBranchWasTruncated: resolved.branchSpaceTruncated,
+    );
+  }
+
+  /// Single semantic solver entry shared by the main result, mode comparison,
+  /// replanning and every budget-curve point. It always:
+  /// 1. evaluates ALL legal reward branches for the draft,
+  /// 2. replays every produced plan before it can be compared/adopted/plotted,
+  /// 3. ranks only replay-valid branches on one normalized scale.
+  Future<_ResolvedSolve> _resolveSolve({
+    required RequestContext context,
+    required PlanDraftConfig draft,
+    required PlannerProblemContext problem,
+    required SolverRequest baseRequest,
+    required SolverOptions options,
+    required SolverJobCoordinator coordinator,
+    required String effectiveInputHash,
+  }) async {
+    final branches = problem.rewardBranches;
+    if (branches.length > 1) {
+      return _resolveRewardBranches(
+        context: context,
+        draft: draft,
+        problem: problem,
+        baseRequest: baseRequest,
+        options: options,
+        coordinator: coordinator,
+        effectiveInputHash: effectiveInputHash,
+      );
+    }
+    final SolverRequest request = baseRequest;
+    if (request.choices.isEmpty || request.windows.isEmpty) {
+      return _ResolvedSolve(kind: 'waiting');
+    }
+    final inputJson = request.toCanonicalJson();
+    final inputMap = Map<String, Object?>.from(jsonDecode(inputJson) as Map);
+    final solveStamp = SolverJobStamp(
+      requestId: coordinator.latestRequestId + 1,
+      accountKey: context.accountKey,
+      snapshotId: context.snapshotId,
+      planRevision: problem.planRevision,
+      dataVersion: problem.dataVersion,
+      ruleVersion: problem.ruleVersion,
+      inputHash: effectiveInputHash,
+    );
+    final solveOutcome = await coordinator.submitSolve(
+      SolverJobRequest(
+        stamp: solveStamp,
+        inputJson: inputMap,
+        options: options,
+      ),
+    );
+    if (solveOutcome.status == SolverOutcomeStatus.staleDiscarded ||
+        solveOutcome.status == SolverOutcomeStatus.canceled) {
+      return _ResolvedSolve(kind: 'discarded');
+    }
+    if (solveOutcome.error != null) {
+      return _ResolvedSolve(kind: 'error', error: solveOutcome.error);
+    }
+    final response = solveOutcome.response;
+    if (solveOutcome.status != SolverOutcomeStatus.accepted ||
+        response == null) {
+      return _ResolvedSolve(kind: 'discarded');
+    }
+    if ((problem.restrictedByMissingActMax ||
+            problem.candidateGenerationTruncated ||
+            problem.rewardBranchesTruncated) &&
+        response.plan == null) {
+      return _ResolvedSolve(kind: 'waiting', response: response);
+    }
+    final singleOption = branches.isEmpty ? null : branches.first;
+    if (response.plan != null) {
+      final replay = CashflowReplayVerifier.verify(
+        bundle:
+            singleOption?.bundle ??
+            _verificationOnlyBundle(problem, request),
+        response: response,
+        requestOverride: request,
+        questProfileByChoiceId:
+            singleOption?.questProfilesByChoiceId ??
+            const <String, QuestProfile>{},
+        grossLimit: options.grossLimit,
+        appleCountLimit: options.appleCountLimit,
+      );
+      if (!replay.isValid) {
+        return _ResolvedSolve(
+          kind: 'replayInvalid',
+          replayViolations: replay.violations,
+          attemptedBranches: 1,
+          branchSpaceTruncated: problem.rewardBranchesTruncated,
+        );
+      }
+    }
+    var effectiveResponse = response;
+    var immediateItems = const <String, int>{};
+    var immediateApples = const <String, int>{};
+    if (response.plan != null && singleOption != null) {
       effectiveResponse = SolverSolveResponse(
         stamp: response.stamp,
         status: response.status,
@@ -346,8 +363,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         visited: response.visited,
         skipped: response.skipped,
         plan: _includeImmediateRewardsInPlan(
-          plan: plan,
-          branch: branch,
+          plan: response.plan!,
+          branch: singleOption.branch,
           branchBundle: singleOption.bundle,
           problem: problem,
         ),
@@ -356,36 +373,28 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         frontier: response.frontier,
         rawResult: response.rawResult,
       );
-      immediateShopItems = <String, int>{
-        for (final e in branch.immediateShopItems.entries)
+      immediateItems = <String, int>{
+        for (final e in singleOption.branch.immediateShopItems.entries)
           e.key.value: e.value,
       };
-      immediateShopApples = <String, int>{
-        for (final e in branch.immediateShopApples.entries)
+      immediateApples = <String, int>{
+        for (final e in singleOption.branch.immediateShopApples.entries)
           e.key.code: e.value,
       };
     }
-    return _buildEvaluationResult(
-      context: context,
-      draft: draft,
-      problem: problem,
-      request: filteredRequest,
+    return _ResolvedSolve(
+      kind: 'resolved',
       response: effectiveResponse,
-      curvePoints: curvePoints,
-      curveFromCache: curveFromCache,
-      conflictAnalysis: conflictAnalysis,
-      solverStamp: response.stamp,
-      rewardBranchId: singleOption?.branch.branchId,
-      rewardBranchDescription: singleOption?.branch.description,
-      immediateShopItems: immediateShopItems,
-      immediateShopApples: immediateShopApples,
-      replayViolations: singleReplayViolations,
-      rewardBranchesEvaluated: singleOption == null ? 0 : 1,
-      rewardBranchWasTruncated: problem.rewardBranchesTruncated,
+      branchId: singleOption?.branch.branchId,
+      branchDescription: singleOption?.branch.description,
+      immediateShopItems: immediateItems,
+      immediateShopApples: immediateApples,
+      branchesEvaluated: singleOption == null ? 0 : 1,
+      branchSpaceTruncated: problem.rewardBranchesTruncated,
     );
   }
 
-  Future<PlanEvaluationResult> _evaluateRewardBranches({
+  Future<_ResolvedSolve> _resolveRewardBranches({
     required RequestContext context,
     required PlanDraftConfig draft,
     required PlannerProblemContext problem,
@@ -428,29 +437,14 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       );
       if (outcome.status == SolverOutcomeStatus.staleDiscarded ||
           outcome.status == SolverOutcomeStatus.canceled) {
-        return PlanEvaluationResult(
-          stamp: context,
-          status: WorkspaceJobStatus.waitingData,
-          targets: draft.targets,
-          discarded: true,
-        );
+        return _ResolvedSolve(kind: 'discarded');
       }
       if (outcome.error != null) {
-        return PlanEvaluationResult(
-          stamp: context,
-          status: WorkspaceJobStatus.conflict,
-          targets: draft.targets,
-          conflict: outcome.error,
-        );
+        return _ResolvedSolve(kind: 'error', error: outcome.error);
       }
       final response = outcome.response;
       if (outcome.status != SolverOutcomeStatus.accepted || response == null) {
-        return PlanEvaluationResult(
-          stamp: context,
-          status: WorkspaceJobStatus.waitingData,
-          targets: draft.targets,
-          discarded: true,
-        );
+        return _ResolvedSolve(kind: 'discarded');
       }
       if (response.plan != null) {
         final replay = CashflowReplayVerifier.verify(
@@ -463,9 +457,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         );
         if (!replay.isValid) {
           rejectedBranchViolations.addAll(
-            replay.violations.map(
-              (v) => '${option.branch.branchId}: $v',
-            ),
+            replay.violations.map((v) => '${option.branch.branchId}: $v'),
           );
           // Invalid replay evidence is excluded BEFORE branch comparison and
           // can never be selected as a candidate or adopted.
@@ -478,21 +470,14 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
     if (results.isEmpty) {
       if (rejectedBranchViolations.isNotEmpty) {
-        return _replayFailureResult(
-          context: context,
-          draft: draft,
-          problem: problem,
-          request: baseRequest,
-          violations: rejectedBranchViolations,
+        return _ResolvedSolve(
+          kind: 'replayInvalid',
+          rejectedViolations: rejectedBranchViolations,
           attemptedBranches: problem.rewardBranches.length,
           branchSpaceTruncated: problem.rewardBranchesTruncated,
         );
       }
-      return PlanEvaluationResult(
-        stamp: context,
-        status: WorkspaceJobStatus.waitingData,
-        targets: draft.targets,
-      );
+      return _ResolvedSolve(kind: 'waiting');
     }
     final originalNeeds = <DecimalId, int>{
       for (final target in baseRequest.targets)
@@ -516,12 +501,9 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     final selected = selectedOutcome.selected;
     if (selected == null) {
       if (rejectedBranchViolations.isNotEmpty) {
-        return _replayFailureResult(
-          context: context,
-          draft: draft,
-          problem: problem,
-          request: baseRequest,
-          violations: rejectedBranchViolations,
+        return _ResolvedSolve(
+          kind: 'replayInvalid',
+          rejectedViolations: rejectedBranchViolations,
           attemptedBranches: problem.rewardBranches.length,
           branchSpaceTruncated: problem.rewardBranchesTruncated,
         );
@@ -530,15 +512,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
           problem.candidateGenerationTruncated ||
           problem.rewardBranchesTruncated ||
           selectedOutcome.effectiveStatus == 'unknown') {
-        return PlanEvaluationResult(
-          stamp: context,
-          status: WorkspaceJobStatus.waitingData,
-          targets: draft.targets,
-          naturalAp: DataPresence<int>.present(
-            baseRequest.windows.fold<int>(0, (sum, w) => sum + w.ap),
-          ),
-          remainingBudget: DataPresence<int>.present(draft.budgetUnits),
-        );
+        return _ResolvedSolve(kind: 'waiting');
       }
       final baseResponse = results.first.response;
       final failedResponse = SolverSolveResponse(
@@ -552,24 +526,17 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         frontier: const <Map<String, Object?>>[],
         rawResult: baseResponse.rawResult,
       );
-      return _buildEvaluationResult(
-        context: context,
-        draft: draft,
-        problem: problem,
-        request: baseRequest,
+      return _ResolvedSolve(
+        kind: 'resolved',
         response: failedResponse,
-        curvePoints: const <PlanCurvePoint>[],
-        curveFromCache: false,
-        conflictAnalysis: null,
-        solverStamp: baseResponse.stamp,
-        rewardBranchesEvaluated: results.length,
-        rewardBranchWasTruncated: branchSpaceIncomplete,
+        branchesEvaluated: results.length,
+        branchSpaceTruncated: branchSpaceIncomplete,
       );
     }
     final option = optionByBranchId[selected.branch.branchId]!;
     final selectedResponse = selected.response;
     final replay = verifiedReplay[selected.branch.branchId]!;
-    var effectiveStatus = selectedOutcome.effectiveStatus;
+    final effectiveStatus = selectedOutcome.effectiveStatus;
     final enrichedPlan = _includeImmediateRewardsInPlan(
       plan: selectedResponse.plan!,
       branch: option.branch,
@@ -590,18 +557,11 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       frontier: selectedResponse.frontier,
       rawResult: selectedResponse.rawResult,
     );
-    return _buildEvaluationResult(
-      context: context,
-      draft: draft,
-      problem: problem,
-      request: baseRequest,
+    return _ResolvedSolve(
+      kind: 'resolved',
       response: effectiveResponse,
-      curvePoints: const <PlanCurvePoint>[],
-      curveFromCache: false,
-      conflictAnalysis: null,
-      solverStamp: selectedResponse.stamp,
-      rewardBranchId: option.branch.branchId,
-      rewardBranchDescription: option.branch.description,
+      branchId: option.branch.branchId,
+      branchDescription: option.branch.description,
       immediateShopItems: <String, int>{
         for (final e in option.branch.immediateShopItems.entries)
           e.key.value: e.value,
@@ -611,9 +571,115 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
           e.key.code: e.value,
       },
       replayViolations: replay.violations,
-      rewardBranchesEvaluated: results.length,
-      rewardBranchWasTruncated: branchSpaceIncomplete,
+      branchesEvaluated: results.length,
+      branchSpaceTruncated: branchSpaceIncomplete,
     );
+  }
+
+  String _curveInputIdentity(
+    PlannerProblemContext problem,
+    PlanDraftConfig draft,
+    SolverRequest filteredRequest,
+  ) {
+    final parts = <String>[
+      problem.dataVersion,
+      problem.ruleVersion,
+      '${problem.planRevision}',
+      problem.evaluationTimeUtc?.toUtc().toIso8601String() ?? '',
+      filteredRequest.toCanonicalJson(),
+      '${problem.rewardBranchesTruncated}',
+      '${problem.candidateGenerationTruncated}',
+      '${problem.restrictedByMissingActMax}',
+      for (final option in problem.rewardBranches)
+        '${option.branch.branchId}|${option.branch.description}|'
+            '${option.branch.immediateShopItems.entries.map((e) => '${e.key.value}:${e.value}').join(',')}|'
+            '${option.branch.immediateShopApples.entries.map((e) => '${e.key.code}:${e.value}').join(',')}|'
+            '${PlannerInputIdentity.filterRequestForDraft(option.bundle.request, draft).toCanonicalJson()}',
+    ];
+    return _stableHexHash(parts.join('\u0001'));
+  }
+
+  Future<({List<PlanCurvePoint> points, bool fromCache})> _computeUnifiedCurve({
+    required RequestContext context,
+    required PlanDraftConfig draft,
+    required PlannerProblemContext problem,
+    required SolverRequest baseRequest,
+    required SolverOptions baseOptions,
+    required String effectiveInputHash,
+  }) async {
+    final budgetsUnits = _buildBudgetGridUnits(
+      maxBudgetUnits: draft.maxBudgetUnits,
+      stepUnits: draft.budgetStep,
+      currentUnits: draft.budgetUnits,
+    );
+    final pieceBudget = draft.budgetUnitLabel.contains('枚');
+    final cacheKey = PlannerCurveCacheKey(
+      inputHash: _curveInputIdentity(problem, draft, baseRequest),
+      mode: baseOptions.mode,
+      stonesFirst: baseOptions.stonesFirst,
+      switchLoss: baseOptions.switchLoss,
+      beam: problem.beam,
+      maxNodes: problem.maxNodes,
+      appleCountAxis: pieceBudget,
+      budgetsSignature: budgetsUnits.join(','),
+    );
+    final cached = _curveCache[cacheKey];
+    if (cached != null) {
+      _curveCacheHits++;
+      return (points: cached, fromCache: true);
+    }
+    _curveCacheMisses++;
+    final aux = _ensureAuxCoordinator();
+    final points = <PlanCurvePoint>[];
+    for (final budget in budgetsUnits) {
+      final pointOptions = SolverOptions(
+        mode: baseOptions.mode,
+        stonesFirst: baseOptions.stonesFirst,
+        switchLoss: baseOptions.switchLoss,
+        grossLimit: pieceBudget ? null : budget,
+        appleCountLimit: pieceBudget ? budget : null,
+        beam: baseOptions.beam,
+        maxNodes: baseOptions.maxNodes,
+        weights: baseOptions.weights,
+      );
+      final resolved = await _resolveSolve(
+        context: context,
+        draft: draft,
+        problem: problem,
+        baseRequest: baseRequest,
+        options: pointOptions,
+        coordinator: aux,
+        effectiveInputHash: effectiveInputHash,
+      );
+      final plan = resolved.kind == 'resolved'
+          ? resolved.response?.plan
+          : null;
+      if (plan == null) {
+        points.add(
+          PlanCurvePoint(
+            budgetUnits: budget,
+            totalRuns: 0,
+            totalAp: 0,
+            materialRate: 0,
+            effectiveBond: 0,
+            bondQuartz: 0,
+          ),
+        );
+      } else {
+        points.add(
+          PlanCurvePoint(
+            budgetUnits: budget,
+            totalRuns: _asInt(plan['runs']),
+            totalAp: _asInt(plan['usedAp']),
+            materialRate: _computeMaterialRate(plan, baseRequest),
+            effectiveBond: _asInt(plan['totalBond']),
+            bondQuartz: _asInt(plan['stones']),
+          ),
+        );
+      }
+    }
+    _curveCache[cacheKey] = points;
+    return (points: points, fromCache: false);
   }
 
   Map<String, Object?> _includeImmediateRewardsInPlan({
@@ -670,6 +736,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
 
   /// Solves an alternate [PlannerPreferenceMode] on the same frozen problem
   /// context for side-by-side comparison without mutating the active tab.
+  /// Uses the exact same multi-branch solve, replay gate, selection and payload
+  /// mapping as the main result; only the ranking mode differs.
   Future<PlannerComparisonSnapshot?> evaluateModeForComparison({
     required RequestContext context,
     required PlanDraftConfig draft,
@@ -689,8 +757,6 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         filteredRequest.windows.isEmpty) {
       return null;
     }
-    final canonicalJson = filteredRequest.toCanonicalJson();
-    final inputHash = _stableHexHash(canonicalJson);
     final baseOptions = PlannerInputIdentity.optionsForDraft(
       problem: problem,
       draft: draft,
@@ -705,67 +771,98 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       maxNodes: baseOptions.maxNodes,
       weights: baseOptions.weights,
     );
-    final worker = _ensureWorker();
-    final resp = await worker.solve(
-      SolverJobRequest(
-        stamp: SolverJobStamp(
-          requestId: context.requestId + 500000,
-          accountKey: context.accountKey,
-          snapshotId: context.snapshotId,
-          planRevision: problem.planRevision,
-          dataVersion: problem.dataVersion,
-          ruleVersion: problem.ruleVersion,
-          inputHash: inputHash,
-        ),
-        inputJson: Map<String, Object?>.from(jsonDecode(canonicalJson) as Map),
-        options: options,
-      ),
+    final effectiveInputHash = PlannerInputIdentity.fingerprint(
+      accountKey: context.accountKey,
+      planId: context.planId ?? '',
+      snapshotId: context.snapshotId,
+      problem: problem,
+      draft: draft,
+      filteredRequest: filteredRequest,
     );
-    final plan = resp.plan;
-    if (plan == null) {
-      return PlannerComparisonSnapshot(
-        label: comparisonMode.label,
-        solverStatus: resp.status,
-        hasPlan: false,
-        runs: 0,
-        usedAp: 0,
-        grossAppleAp: 0,
-        returnedAppleAp: 0,
-        netAppleAp: 0,
-        swaps: 0,
-        materialRate: 0,
-        totalBond: 0,
-        weightedBond: 0,
-        stones: 0,
-      );
+    final resolved = await _resolveSolve(
+      context: context,
+      draft: draft,
+      problem: problem,
+      baseRequest: filteredRequest,
+      options: options,
+      coordinator: _ensureAuxCoordinator(),
+      effectiveInputHash: effectiveInputHash,
+    );
+    if (resolved.kind == 'discarded') {
+      return null;
     }
-    final gross = _asInt(plan['grossAppleAp']);
-    final net = _asInt(plan['netAppleAp']);
-    return PlannerComparisonSnapshot(
-      label: comparisonMode.label,
-      solverStatus: resp.status,
-      hasPlan: true,
-      runs: _asInt(plan['runs']),
-      usedAp: _asInt(plan['usedAp']),
-      grossAppleAp: gross,
-      returnedAppleAp: gross - net,
-      netAppleAp: net,
-      swaps: _asInt(plan['switches']),
-      materialRate: _computeMaterialRate(plan, filteredRequest),
-      totalBond: _asInt(plan['totalBond']),
-      weightedBond: _asInt(plan['weightedBond']),
-      stones: _asInt(plan['stones']),
+    PlannerComparisonSnapshot emptySnapshot(String status) =>
+        PlannerComparisonSnapshot(
+          label: comparisonMode.label,
+          solverStatus: status,
+          hasPlan: false,
+          runs: 0,
+          usedAp: 0,
+          grossAppleAp: 0,
+          returnedAppleAp: 0,
+          netAppleAp: 0,
+          swaps: 0,
+          materialRate: 0,
+          totalBond: 0,
+          weightedBond: 0,
+          stones: 0,
+        );
+    if (resolved.kind == 'error') {
+      return emptySnapshot('error');
+    }
+    if (resolved.kind == 'waiting') {
+      return emptySnapshot('unknown');
+    }
+    if (resolved.kind == 'replayInvalid') {
+      return emptySnapshot('replay_invalid');
+    }
+    final response = resolved.response!;
+    if (response.plan == null) {
+      return emptySnapshot(response.status);
+    }
+    final result = _buildEvaluationResult(
+      context: context,
+      draft: draft,
+      problem: problem,
+      request: filteredRequest,
+      response: response,
+      curvePoints: const <PlanCurvePoint>[],
+      curveFromCache: false,
+      conflictAnalysis: null,
+      solverStamp: response.stamp,
+      rewardBranchId: resolved.branchId,
+      rewardBranchDescription: resolved.branchDescription,
+      immediateShopItems: resolved.immediateShopItems,
+      immediateShopApples: resolved.immediateShopApples,
+      replayViolations: resolved.replayViolations,
+      rewardBranchesEvaluated: resolved.branchesEvaluated,
+      rewardBranchWasTruncated: resolved.branchSpaceTruncated,
     );
+    final payload = result.solverPayload;
+    if (payload == null || !payload.hasPlan) {
+      return emptySnapshot(payload?.solverStatus ?? 'unknown');
+    }
+    return payload.toComparisonSnapshot(comparisonMode.label);
   }
 
   Future<void> cancelActive() async {
     if (_coordinator?.activeStamp != null) {
       await _coordinator!.cancelActive();
     }
+    if (_auxCoordinator?.activeStamp != null) {
+      await _auxCoordinator!.cancelActive();
+    }
   }
 
   Future<void> dispose() async {
     _curveCache.clear();
+    if (_auxCoordinator != null) {
+      await _auxCoordinator!.dispose();
+      _auxCoordinator = null;
+    } else if (_auxWorker != null) {
+      await _auxWorker!.dispose();
+    }
+    _auxWorker = null;
     if (_coordinator != null) {
       await _coordinator!.dispose();
       _coordinator = null;
@@ -795,41 +892,6 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
     final sorted = points.toList()..sort();
     return sorted;
-  }
-
-  List<PlanCurvePoint> _mapCurvePoints(
-    List<SolverCurvePoint> rawPoints,
-    SolverRequest request,
-  ) {
-    final result = <PlanCurvePoint>[];
-    for (final pt in rawPoints) {
-      final plan = pt.plan;
-      final budgetUnits = pt.grossLimit;
-      if (plan == null) {
-        result.add(
-          PlanCurvePoint(
-            budgetUnits: budgetUnits,
-            totalRuns: 0,
-            totalAp: 0,
-            materialRate: 0,
-            effectiveBond: 0,
-            bondQuartz: 0,
-          ),
-        );
-      } else {
-        result.add(
-          PlanCurvePoint(
-            budgetUnits: budgetUnits,
-            totalRuns: _asInt(plan['runs']),
-            totalAp: _asInt(plan['usedAp']),
-            materialRate: _computeMaterialRate(plan, request),
-            effectiveBond: _asInt(plan['totalBond']),
-            bondQuartz: _asInt(plan['stones']),
-          ),
-        );
-      }
-    }
-    return result;
   }
 
   PlanEvaluationResult _buildEvaluationResult({
@@ -1376,4 +1438,33 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       ),
     );
   }
+}
+
+final class _ResolvedSolve {
+  _ResolvedSolve({
+    required this.kind,
+    this.response,
+    this.error,
+    this.replayViolations = const <String>[],
+    this.rejectedViolations = const <String>[],
+    this.branchId,
+    this.branchDescription,
+    this.immediateShopItems = const <String, int>{},
+    this.immediateShopApples = const <String, int>{},
+    this.branchesEvaluated = 0,
+    this.branchSpaceTruncated = false,
+    this.attemptedBranches = 0,
+  });
+  final String kind;
+  final SolverSolveResponse? response;
+  final ShebaError? error;
+  final List<String> replayViolations;
+  final List<String> rejectedViolations;
+  final String? branchId;
+  final String? branchDescription;
+  final Map<String, int> immediateShopItems;
+  final Map<String, int> immediateShopApples;
+  final int branchesEvaluated;
+  final bool branchSpaceTruncated;
+  final int attemptedBranches;
 }

@@ -69,6 +69,8 @@
 
 | P4.302 | 活动时间窗口与苹果预算同步 | 03 | VERIFIED | 默认规划时点=显式时钟??快照serverAtUtc??importedAtUtc??now（纳入指纹 v3），不再 null 放开历史；`EventScopeFilter.futureFarmingInterval` 允许已知未来活动/阶段、排除过期/仅兑换期/已关阶段；`PlannerProblemAssembler` 按活动剩余窗×关卡阶段切原子窗（阶段空档不造窗、自然 AP 不重复赠）；`_refreshDraftForEvaluation` 令“枚”上限随实时四类苹果库存同步、增长不改已选、缩至不足夹紧；`QuickJsHost` 缓存已验默认脚本修复取消重建时 rootBundle 挂起。原始 S9 `eligible=0 adopted=false waitingData`、S7 `oldMax=2 newMax=5 selected=2 incrementEnabled=true` 通过；新增 `p4_302_time_and_budget_test.dart` 4/4（基线 0/4）覆盖过期/兑换期/未来窗、阶段切窗 `[40,0]`、临界秒、跨午夜、CN/JP、2→5、0→有、混合果、减少夹紧、重启；规划回归+301+302 40/40；app/game_data/material/optimizer/js_host/solver_js 测试与 analyze 通过。证据 `artifacts/P4.302/verification.md`。未测真实账号/Release/实机。 |
 
+| P4.303 | 主求解、模式对比与回放语义统一（S2、R5） | 03 | VERIFIED | `OptimizerWorkspaceEvaluator` 新增统一 `_resolveSolve`（多支逐支求解+回放验证，违规分支排除后统一排名，全违规→`replay_invalid`，截断→`candidate`；单支/手工用题目请求并同回放）；`evaluateModeForComparison` 仅换 mode 走同一入口并用 `payload.toComparisonSnapshot`，对比/曲线用独立辅助协调器/worker 不取消主求解；单支曲线逐预算格点同回放、缓存键含分支/时点身份，多支曲线暂空。S0/S1/S2 审计探针全过（S2 主=对比 `optimal {}`、`{6502:1,6503:1}` branches=12）；新增 `p4_303_unified_solve_test.dart` 3/3（基线 0/3）覆盖 16 币四模式主=对比、10 币不虚构、少买/重复/不买、违规剔除/全违规/单支/截断；规划回归 43/43；analyze 0。证据 `artifacts/P4.303/verification.md`。未测真实账号/Release/实机；多支曲线与性能归 P4.304。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

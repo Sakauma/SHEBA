@@ -404,6 +404,17 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 5. `QuickJsHost` 对已 SHA-256 验证的默认内置脚本按 asset id 缓存（仅默认 bundle/rootBundle 路径），避免取消重建 worker 时重复读取 rootBundle 资产挂起；自定义 loader/bundle 与篡改资产仍重新校验并拒绝。
 6. **验收实测**：原始 S9 探针通过（无 setter：`productionClock=2026-12-05T00:00:00Z eligible=0 adopted=false status=waitingData`；显式同刻 eligible=0）；原始 S7 探针通过（`stock=[5,0,0,0] oldMax=2 newMax=5 selected=2 incrementEnabled=true`）；新增 `p4_302_time_and_budget_test.dart` 4/4（基线 0/4，红为业务断言）：过期/仅兑换/未来活动/阶段切窗 `ap=[40,0]`/临界秒/跨午夜/CN-JP 区服窗、2→5 不改已选、0→有、混合果、减少夹紧、保存重启；既有规划回归+301+302 共 40/40；app analyze 0；game_data 15/15+analyze 0；material 18/18+analyze 0（两处旧“未来窗开始前不可规划”断言按新契约更新）；optimizer Dart 28/28+analyze 0；solver_js 3/3；js_host 4/4+analyze 0。证据 `artifacts/P4.302/verification.md`。
 
+### P4.303 主求解、模式对比与回放语义统一
+
+**范围**：`OptimizerWorkspaceEvaluator` 主求值、`evaluateModeForComparison`、预算曲线共享同一求解/回放/分支选择/受限语义；不改变求解器与奖励编译器本身。
+
+1. 新增 `_resolveSolve`：`_resolveRewardBranches`（多分支）与单支/手工路径。逐支 `filterRequestForDraft → coordinator.submitSolve`（stamp/stale/canceled 判定）→ 有方案逐支 `CashflowReplayVerifier.verify`（bundle、分支 `questProfilesByChoiceId`、`grossLimit/appleCountLimit`）→ **违规分支在排名前剔除** → `RewardCompiler.selectBestBranch(wasTruncated: rewardBranchesTruncated || 有剔除)` 统一排名并降级 `candidate`；仅胜者进入 `_includeImmediateRewardsInPlan`。全空时：有违规→`replay_invalid`；受限/截断/`unknown`→`waitingData`；否则 `infeasible` 冲突（`ConflictExplainer` 仅非多支路径）。
+2. 单支/手工路径用题目 `problem.request`（非分支 bundle 的旧请求）；有方案即回放（无分支用 verification-only bundle），违规不产出方案/不可采纳。
+3. `_ensureAuxCoordinator`：对比与曲线走独立辅助协调器；生产独占惰性 `QuickJsSolverWorker`（单 host 串行），注入测试 worker 共享；`cancelActive`/`dispose` 覆盖主与辅助。
+4. `evaluateModeForComparison` 仅替换 `SolverOptions.mode`（保留其他权重/预算限制），调用 `_resolveSolve` 后用 `_buildEvaluationResult → payload.toComparisonSnapshot(label)`，与直接同模式主评估字段一致；无方案/等待→全零 `hasPlan=false`；违规→`solverStatus='replay_invalid'`；被覆盖→null。
+5. 曲线：`_computeUnifiedCurve` 逐预算格点调用 `_resolveSolve`（同模式同回放，回放失败/不可行格点记零）；缓存键 `_curveInputIdentity`（数据/规则版本、revision、规划时点、请求、分支身份/immediate、截断标志）+ 模式/权重/轴/网格；多分支主评估暂不计算曲线（不做虚假可行结论），多分支/惰性曲线归 P4.304。删除旧 `_mapCurvePoints` 与 `_evaluateRewardBranches`。
+6. **验收实测**：`review_shop_test.dart` S0/S1/S2 全过（S2 `original/sameModeDirect: provenOptimal {6502:1,6503:1} branches=12 canAdopt=true`，`comparison=optimal hasPlan=true`；S1 第二草稿 conflict；S0 conflict）；新增 `p4_303_unified_solve_test.dart` 3/3（基线副本 0/3）：16 币四模式主=对比全字段一致且各买 1；10 币无兑换来源时四模式主/对比均无方案且曲线不出现正产出；少买/重复购/不买三场景主=对比；回放违规分支剔除、全违规 `replay_invalid` 不入方案/对比/曲线、单支违规、`rewardBranchesTruncated` 双方均 `candidate`；规划回归 17 文件（含 301/302/303）43/43；app analyze 0。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界
