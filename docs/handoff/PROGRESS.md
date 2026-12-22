@@ -63,6 +63,8 @@
 
 | P4.206 | 执行进度、分步记录与次数锁（R6） | 03 | VERIFIED | 根因：`recordActivePlanProgress` 默认 `exec_<serial>` 每次新控制器从 1 开始，跨重启与已持久化 `exec_1` 碰撞被 SQLite 四元组去重吞掉；执行面板无字段选择，永远 `step_0`。修复：`_hydrateExecutionLedger` 从持久化事件恢复最大序号并 `allocateExecutionOperationId`/`operationId` 别名生成持久单调唯一标识；重试同标识去重不可关闭。`PlannerExecutionReplanPanel` 改为显式表单：实际修订、步骤、队伍、场次、相应次数锁（默认按覆盖队伍勾选可调整），失败保留同 operation id 重试，修改表单为新操作；事件记录真实 planRevision/stepId/actualChoiceId/runsDelta/applicableLockIds，触发重排保留全部商店分支并只写 Layer-3 台账/不写快照库存苹果奖励。验证：`p4_206_progress_test.dart` 3/3（页面记录→保存→销毁重开同库同计划→再记录累计 2，重试去重仍 2，撤销回 1；显式修订/步骤/队伍/场次/锁落库；A/B 锁 5→3/5→5/5）；现有 P4.103 重叠锁与目标量回归通过；app 全量 119/119、analyze 0；原始审计探针 `+12 -0` 全通过（R6 before=1/after restart=2）。未执行 Release/真实账号。 |
 
+| P4.207 | 独立验收与收口（J0–J4、全量审计与回归） | 03 | VERIFIED | 独立核算 J0–J4 页面/生产路径对照通过：J0 `A×T2×2+B×T1×1`，J1 1 苹果上限不可行，J2 新快照目标 `{X:1,Y:1}` 两关各1场且重复导入不重复扣，J3 重分配 `A×T1+A×T2+B×T2`，J4 取消 B 后无 B 候选、`target_source_missing:6502` 且不采纳旧计划。最终复跑：app analyze 0、app 119/119；9 包 analyze 0、包测试 150/150；审计 overlay 应用 13/13（R0–R10 含 R4b/R9base、R5/R6/R9）、性能探针 1/1（候选数 210/1001/3060/7315 不变，45/68/86/117ms vs 基线 99/331/1784/10072ms）；node check/demo 均0；P7.03 取消回收 3.38ms。证据 `artifacts/P4.207/verification.md`。未测：真实账号/Release/干净机/外部软件/跨机门槛；未新增单文件选择器串起 J0–J4 的合并整链路脚本（分项生产页面与 P1.02 导入预览测试分别通过）。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

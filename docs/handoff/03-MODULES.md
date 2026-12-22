@@ -375,6 +375,15 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 3. **记录/重排边界**：事件持久化实际修订、步骤、队伍变体、场次与覆盖锁；进度只写 Layer-3 台账并重排（保留 P4.205 全部分支重建与回放护栏），不改写 Layer-2 快照库存/苹果/奖励或用户目标量。重叠锁按真实覆盖把整场同时计入所有覆盖锁；目标剩余量仍由快照/基线公式重算。
 4. **验收实测**：`p4_206_progress_test.dart` 3/3：正式页面记录 1 次→保存→销毁依赖→重开同一临时库同一计划→再点记录累计 2；同事件重试仍 2；撤销回 1；事件 ID 不重复；进度重排保留商店分支与快照库存 16。显式选择 v2、第 2 个实际步骤/队伍、2 场及对应锁，落库字段正确且非 `step_0`。A/B 各锁 5：A 记 2 后剩余 3/5、重放仍 3/5、撤销 5/5；现有 P4.103 重叠锁 cAB 2 场同时计 A/B 各 2 及目标量 100→75→75 回归通过。app 全量 119/119、analyze 0；原始审计探针 `+12 -0` 全通过（`AUDIT R6 before closing accepted=true completed=1` → `after restart samePlan=true accepted=true completed=2 status=provenOptimal`）。未执行 Release 实机/真实账号；未新增“分配操作 ID 后尚未落库即崩溃”的数据库预留表。
 
+### P4.207 独立验收与收口
+
+**范围**：不新增生产特例；以最终 HEAD 运行完整接受矩阵并记录证据。
+
+- **J0–J4 独立核算对照**：`p4_102_joint_planning_ui_test.dart` 生产依赖+真实 QuickJS 页面路径输出 J0 `910101/T2×2 + 920201/主力周回编队×1`（120 AP、2 苹果、总羁绊300）；J1 1 枚苹果上限 conflict/infeasible；J4 取消活动 B 后仅 A、`target_source_missing:6502`、不可采纳；J3 许可改 T2 后 `A×T1 + A×T2 + B×T2`（120 AP、2 苹果、总羁绊300）；J2 两次相同新快照保持目标 `X=1,Y=1`、两关各1场、80 AP、1 枚苹果、总羁绊200。
+- **全量回归**：app analyze 0、app 119/119；contracts/game_data/account/material/bond/optimizer/battle/quartz/script 九包 analyze 全 0、合计 150/150；node `docs/handoff/ops/check.cjs` 与 `packages/optimizer/demo.cjs` 均退出 0。
+- **审计 overlay**：隔离副本同步 HEAD 后 `ds_probe_test.dart` + `ds_shop_probe_test.dart` 13/13 全通过（R0–R10 含 R4b/R9base，R5/R6/R9 反例均转绿）；`ds_bounded_probe_test.dart` 1/1，候选数 210/1001/3060/7315 不变，wallMs 45/68/86/117 对基线 99/331/1784/10072（单机对照）。P7.03 取消回收 3.38ms。
+- **未测声明**：Release 实机、真实账号、干净机、BBChannel/外部软件、跨机性能门槛未验证；未新增单一文件选择器串联全部 J0–J4 的合并脚本（导入预览确认与生产规划/重排分别有生产页面测试，J2 快照通过 AccountStore 注入）。完整矩阵见 `artifacts/P4.207/verification.md`。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界
