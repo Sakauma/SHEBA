@@ -337,6 +337,7 @@ final class PlanDraftConfig {
     List<PlanEventToggle> events = const [],
     List<PlanTargetLine> targets = const [],
     this.baseSnapshotId,
+    this.effectiveInputHash,
   }) : events = List<PlanEventToggle>.unmodifiable(events),
        targets = List<PlanTargetLine>.unmodifiable(targets);
 
@@ -351,6 +352,7 @@ final class PlanDraftConfig {
   final List<PlanEventToggle> events;
   final List<PlanTargetLine> targets;
   final String? baseSnapshotId;
+  final String? effectiveInputHash;
 
   int get selectedEventCount => events.where((e) => e.selected).length;
 
@@ -360,7 +362,7 @@ final class PlanDraftConfig {
         .map((e) => '${e.eventId}:${e.selected ? 1 : 0}:${e.hasStats ? 1 : 0}')
         .join(',');
     final tgtPart = targets.map((t) => '${t.itemId}:${t.requested}').join(',');
-    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|${baseSnapshotId ?? ''}|$evPart|$tgtPart';
+    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|$budgetStep|$budgetUnitLabel|${baseSnapshotId ?? ''}|${effectiveInputHash ?? ''}|$evPart|$tgtPart';
   }
 
   PlanDraftConfig deepCopy() {
@@ -376,6 +378,7 @@ final class PlanDraftConfig {
       events: [for (final e in events) e.copyWith()],
       targets: [for (final t in targets) t.copyWith()],
       baseSnapshotId: baseSnapshotId,
+      effectiveInputHash: effectiveInputHash,
     );
   }
 
@@ -391,6 +394,8 @@ final class PlanDraftConfig {
     List<PlanEventToggle>? events,
     List<PlanTargetLine>? targets,
     String? baseSnapshotId,
+    String? effectiveInputHash,
+    bool clearEffectiveInputHash = false,
   }) {
     return PlanDraftConfig(
       mode: mode ?? this.mode,
@@ -404,6 +409,9 @@ final class PlanDraftConfig {
       events: events ?? [for (final e in this.events) e.copyWith()],
       targets: targets ?? [for (final t in this.targets) t.copyWith()],
       baseSnapshotId: baseSnapshotId ?? this.baseSnapshotId,
+      effectiveInputHash: clearEffectiveInputHash
+          ? null
+          : (effectiveInputHash ?? this.effectiveInputHash),
     );
   }
 
@@ -419,6 +427,7 @@ final class PlanDraftConfig {
     'events': [for (final e in events) e.toJson()],
     'targets': [for (final t in targets) t.toJson()],
     'baseSnapshotId': baseSnapshotId,
+    'effectiveInputHash': effectiveInputHash,
   };
 
   factory PlanDraftConfig.fromJson(Map<String, Object?> json) {
@@ -451,6 +460,7 @@ final class PlanDraftConfig {
           ),
       ],
       baseSnapshotId: json['baseSnapshotId'] as String?,
+      effectiveInputHash: json['effectiveInputHash'] as String?,
     );
   }
 
@@ -471,6 +481,7 @@ final class PlanDraftConfig {
         budgetStep != other.budgetStep ||
         budgetUnitLabel != other.budgetUnitLabel ||
         baseSnapshotId != other.baseSnapshotId ||
+        effectiveInputHash != other.effectiveInputHash ||
         events.length != other.events.length ||
         targets.length != other.targets.length) {
       return false;
@@ -499,6 +510,7 @@ final class PlanDraftConfig {
     budgetStep,
     budgetUnitLabel,
     baseSnapshotId,
+    effectiveInputHash,
     Object.hashAll(events),
     Object.hashAll(targets),
   );
@@ -576,8 +588,7 @@ final class WorkspaceTab {
       planDraft: planDraft?.deepCopy(),
       isDirty: true,
       scrollOffset: 0,
-      jobStatus: jobStatus,
-      evaluation: evaluation,
+      jobStatus: WorkspaceJobStatus.waitingData,
       activeRequestId: 0,
     );
   }

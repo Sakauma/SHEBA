@@ -925,22 +925,9 @@ final class _NavigationRailContent extends StatelessWidget {
                       event: activeDraft.events[i],
                       onChanged: activeDraft.events[i].hasStats
                           ? (checked) {
-                              final updated = [
-                                for (
-                                  var j = 0;
-                                  j < activeDraft.events.length;
-                                  j++
-                                )
-                                  j == i
-                                      ? activeDraft.events[j].copyWith(
-                                          selected: checked,
-                                        )
-                                      : activeDraft.events[j],
-                              ];
-                              unawaited(
-                                controller.updateActivePlanDraft(
-                                  (c) => c.copyWith(events: updated),
-                                ),
+                              controller.setDraftEventSelected(
+                                activeDraft.events[i].eventId,
+                                checked,
                               );
                             }
                           : null,

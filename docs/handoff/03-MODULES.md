@@ -319,6 +319,15 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 
 **边界**：未测独立 Windows 主机/Release 实机、干净机、真实游戏账号、FGOCapture 外部软件、BBChannel/战斗模拟实机；本批目标不含上述外部验证，不将其标为已验。当前无发布阻塞（远端 main 与本地一致，收据齐全）。
 
+### P4.201 草稿隔离与结果身份
+
+**落点**：`app/lib/shell/workspace_controller.dart`、`workspace_models.dart`、`workspace_view.dart`、`app/lib/features/planner/{optimizer_workspace_evaluator,planner_input_identity}.dart`、新增回归 `app/test/features/p4_201_scope_snapshot_test.dart`。
+
+1. **账号默认与草稿选择分离**：不再在每次求值时把账号活动范围覆盖到全部草稿；新草稿仅在创建时读取账号默认集合，已有草稿保留自己的 events 与预算。活动页、侧栏事件复选框和活动范围对话框统一写入当前有效草稿（`setEventSelected`/`setDraftEventSelected`/`updateActivePlanDraft`）；账号级 `selectedEventIds` 作为新草稿默认值并持久化。规划问题按所有草稿选择的并集编译候选，单草稿求值时再按其自身 events 过滤，两个草稿可同时保留不同活动/预算并跨 SQLite 重启保持。
+2. **快照事实与目标基线分离**：求解前从当前账号快照刷新草稿 `baseSnapshotId` 与显示目标 `stock/remaining`；素材 `DemandLine.requested(Q)` 与 `baseStock(B)`/原始 `snapshotId` 不被重置，重复导入同库存不重复扣减。新快照后草稿、请求上下文、solver 响应与 stamp 均指向新快照。
+3. **完整有效输入指纹**：新增纯 Dart `PlannerInputIdentity`，对 accountKey、planId、当前 snapshotId、草稿过滤后的完整 `SolverRequest`、`SolverOptions`、appleUnitAp、data/rule/plan revision、reward branches 计算规范化稳定哈希；结果载荷的 `solverInputHash` 使用该指纹，草稿 `effectiveInputHash` 持久化并参与 `computeInputSignature()`。结果落地、单段采纳、整案采纳都要重新核对当前快照、完整指纹、账号/草稿、数据/规则/计划修订与 payload；任一共享依赖变化（活动许可、模板修订、快照、目标、锁定、规则）立即清除该账号所有标签的采纳标记并令旧结果失效，非活动页切回时自动触发重算，迟到响应因指纹不符被丢弃。
+4. **验收实测**：原始审计应用探针基线 `+2 -11`，修复后 `+6 -7`（R0/R4/R4b/R8/R9base/R10 通过；R1/R2/R3/R5/R6/R7/R9 归后续卡）。R4 第二页取消 B 不影响第一页；R4b 真实点击侧栏后草稿仅 A 且冲突不可采纳；R8 共享许可仅 T2 后 tab0 旧 T1 方案采纳失败，切回重算为 B×T2；R10 新快照后 `draftUsesNew/responseUsesNew/stampUsesNew=true`、苹果 80→40 AP；草稿隔离+SQLite 重启、CN/JP 同 ID 隔离回归均通过。仓库测试 `p4_201_scope_snapshot_test.dart` 5/5；app 全量 101/101、analyze 0。未执行 Release 实机/真实账号/外部软件验证。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

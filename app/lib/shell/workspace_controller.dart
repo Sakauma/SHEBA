@@ -26,6 +26,7 @@ import '../features/events/event_scope_state.dart';
 import '../features/import/catalog_import_classifier.dart';
 import '../features/material/material_state.dart';
 import '../features/planner/optimizer_workspace_evaluator.dart';
+import '../features/planner/planner_input_identity.dart';
 import '../features/planner/planner_models.dart';
 import '../features/planner/planner_problem_assembler.dart';
 import '../features/quartz/quartz_plan_state.dart';
@@ -860,18 +861,105 @@ final class WorkspaceController extends ChangeNotifier {
     return _plannerAssemblies[accountKey];
   }
 
-  void _markAutoPlannerDirty(AccountKey key) {
+  void _invalidateAdoptionsForAccount(AccountKey key) {
+    final bucket = _buckets[key];
+    if (bucket == null) {
+      return;
+    }
+    for (final tab in bucket.tabs) {
+      _adoptedPlanTabs.remove(tab.key);
+      _adoptedStepsByTab.remove(tab.key);
+    }
+  }
+
+  void _markAutoPlannerDirty(AccountKey key, {bool scheduleEvaluation = true}) {
     if (_manualPlannerAccounts.contains(key)) {
       return;
     }
     _dirtyAutoPlannerAccounts.add(key);
-    if (key != _activeAccountKey || _disposed) {
+    _invalidateAdoptionsForAccount(key);
+    if (!scheduleEvaluation || key != _activeAccountKey || _disposed) {
       return;
     }
     final tab = activeTab;
     if (tab != null && tab.planDraft != null) {
       unawaited(_evaluateTab(tab.key));
     }
+  }
+
+  DecimalId? _eventIdOrNull(String raw) {
+    if (!RegExp(r'^\d+$').hasMatch(raw)) {
+      return null;
+    }
+    try {
+      return DecimalId(raw);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Set<DecimalId> _draftSelectedEventIds(Iterable<PlanEventToggle> events) {
+    final result = <DecimalId>{};
+    for (final event in events) {
+      if (!event.selected) {
+        continue;
+      }
+      final id = _eventIdOrNull(event.eventId);
+      if (id != null) {
+        result.add(id);
+      }
+    }
+    return result;
+  }
+
+  Set<DecimalId> _selectedEventIdsForPlanning(
+    AccountKey key,
+    EventScopeState scope,
+  ) {
+    final bucket = _buckets[key];
+    final union = <DecimalId>{};
+    var hasDraftEvents = false;
+    for (final tab in bucket?.tabs ?? const <WorkspaceTab>[]) {
+      final draft = tab.planDraft;
+      if (draft == null || draft.events.isEmpty) {
+        continue;
+      }
+      hasDraftEvents = true;
+      union.addAll(_draftSelectedEventIds(draft.events));
+    }
+    return hasDraftEvents ? union : scope.selectedEventIds;
+  }
+
+  Set<DecimalId> _selectedEventIdsForActiveDraft(
+    AccountKey key,
+    EventScopeState scope,
+  ) {
+    if (key != _activeAccountKey) {
+      return scope.selectedEventIds;
+    }
+    final draft = activeTab?.planDraft;
+    if (draft == null || draft.events.isEmpty) {
+      return scope.selectedEventIds;
+    }
+    return _draftSelectedEventIds(draft.events);
+  }
+
+  EventDropResolution _resolveEventDropResolution({
+    required DataCatalog catalog,
+    required Region region,
+    required Set<DecimalId> selectedEventIds,
+    required EventScopeState scope,
+  }) {
+    return EventDropEngine.resolve(
+      catalog: catalog,
+      region: region,
+      selectedEventIds: selectedEventIds,
+      checkFarmingWindowAtUtc: _eventEvaluationTimeUtc,
+      bonusesByEventId: scope.bonusesByEventId,
+      bonusesByQuestId: scope.bonusesByQuestId,
+      overridesByQuestId: scope.overridesByQuestId,
+      approvedTemplatesByQuestId: scope.approvedTemplatesByQuestId,
+    );
   }
 
   PlannerAssemblyResult _ensureAutoPlannerAssembly(AccountKey key) {
@@ -899,9 +987,21 @@ final class WorkspaceController extends ChangeNotifier {
     final scopeState = _eventScopeStates[key] ?? EventScopeState();
     final materialState = _materialStates[key] ?? MaterialDevelopmentState();
     final bondState = _bondTemplateStates[key] ?? BondTemplateState();
+    final planningSelected = _selectedEventIdsForPlanning(key, scopeState);
+    final planningScope = scopeState.copyWith(
+      selectedEventIds: planningSelected,
+    );
+    final planningResolution = catalog == null
+        ? EventDropResolution.empty(region: activeRosterRegion)
+        : _resolveEventDropResolution(
+            catalog: catalog,
+            region: activeRosterRegion,
+            selectedEventIds: planningSelected,
+            scope: scopeState,
+          );
     final rewardBaselines = <DecimalId, RewardState>{};
     if (catalog != null) {
-      final selectedIds = scopeState.selectedEventIds.toList()
+      final selectedIds = planningSelected.toList()
         ..sort((a, b) => a.value.compareTo(b.value));
       for (final eventId in selectedIds) {
         final preview = buildEventRewardPreview(eventId);
@@ -917,8 +1017,8 @@ final class WorkspaceController extends ChangeNotifier {
       baseSnapshotId: _activeAccountSnapshot?.snapshotId,
       catalog: catalog,
       bondState: bondState,
-      eventResolution: _activeEventDropResolution,
-      eventScopeState: scopeState,
+      eventResolution: planningResolution,
+      eventScopeState: planningScope,
       materialState: materialState,
       demandProjections: _activeDemandProjections,
       currentStockByItemId: _buildCurrentStockMap(),
@@ -988,32 +1088,145 @@ final class WorkspaceController extends ChangeNotifier {
     return targets;
   }
 
-  void _syncAutoDraftScope(AccountKey key) {
-    if (_manualPlannerAccounts.contains(key) || key != _activeAccountKey) {
-      return;
+  List<PlanEventToggle> _refreshEventToggleMetadata(
+    List<PlanEventToggle> events,
+  ) {
+    if (events.isEmpty) {
+      return events;
     }
-    if (activeRosterCatalog == null || _activeAccountSnapshot == null) {
-      return;
-    }
-    final bucket = _buckets[key];
-    if (bucket == null) {
-      return;
-    }
-    final events = _planEventsFromScope();
-    final targets = _planTargetsFromDemand();
-    for (var i = 0; i < bucket.tabs.length; i++) {
-      final tab = bucket.tabs[i];
-      final draft = tab.planDraft;
-      if (draft == null) {
+    final views = <String, EventCatalogView>{
+      for (final view in _activeEventDropResolution.eventViews)
+        view.event.eventId.value: view,
+    };
+    var changed = false;
+    final next = <PlanEventToggle>[];
+    for (final event in events) {
+      final view = views[event.eventId];
+      if (view == null || event.hasStats == view.hasAnyValidStats) {
+        next.add(event);
         continue;
       }
-      final next = draft.copyWith(events: events, targets: targets);
-      if (next != draft) {
-        bucket.tabs[i] = tab.copyWith(planDraft: next);
-        _adoptedPlanTabs.remove(tab.key);
-        _adoptedStepsByTab.remove(tab.key);
+      changed = true;
+      next.add(event.copyWith(hasStats: view.hasAnyValidStats));
+    }
+    return changed ? next : events;
+  }
+
+  bool _sameEventSelections(
+    List<PlanEventToggle> left,
+    List<PlanEventToggle> right,
+  ) {
+    if (left.length != right.length) {
+      return false;
+    }
+    for (var i = 0; i < left.length; i++) {
+      if (left[i] != right[i]) {
+        return false;
       }
     }
+    return true;
+  }
+
+  PlanDraftConfig _refreshDraftForEvaluation(
+    AccountKey key,
+    WorkspaceTabKey tabKey,
+    PlanDraftConfig draft,
+  ) {
+    var next = draft;
+    final manual = _manualPlannerAccounts.contains(key);
+    final currentSnapshotId = manual
+        ? draft.baseSnapshotId
+        : _activeAccountSnapshot?.snapshotId;
+    if (!manual) {
+      final events = _refreshEventToggleMetadata(draft.events);
+      final targets = _planTargetsFromDemand();
+      next = draft.copyWith(
+        events: events,
+        targets: targets,
+        baseSnapshotId: currentSnapshotId ?? draft.baseSnapshotId,
+      );
+    }
+    final problem = _plannerProblems[key];
+    if (problem == null) {
+      return next.copyWith(clearEffectiveInputHash: true);
+    }
+    final hash = PlannerInputIdentity.fingerprint(
+      accountKey: key,
+      planId: tabKey.instanceUuid,
+      snapshotId: currentSnapshotId,
+      problem: problem,
+      draft: next,
+    );
+    return next.copyWith(effectiveInputHash: hash);
+  }
+
+  String? _currentEffectiveInputHash(WorkspaceTab tab) {
+    final key = tab.key.accountKey;
+    final draft = tab.planDraft;
+    if (draft == null || key != _activeAccountKey) {
+      return null;
+    }
+    if (!_manualPlannerAccounts.contains(key)) {
+      _ensureAutoPlannerAssembly(key);
+    }
+    final problem = _plannerProblems[key];
+    if (problem == null) {
+      return null;
+    }
+    final snapshotId = _manualPlannerAccounts.contains(key)
+        ? draft.baseSnapshotId
+        : _activeAccountSnapshot?.snapshotId;
+    return PlannerInputIdentity.fingerprint(
+      accountKey: key,
+      planId: tab.key.instanceUuid,
+      snapshotId: snapshotId,
+      problem: problem,
+      draft: draft,
+    );
+  }
+
+  bool _evaluationNeedsRecompute(WorkspaceTab tab) {
+    final draft = tab.planDraft;
+    final key = tab.key.accountKey;
+    if (draft == null || key != _activeAccountKey) {
+      return false;
+    }
+    final manual = _manualPlannerAccounts.contains(key);
+    final currentSnapshotId = manual
+        ? draft.baseSnapshotId
+        : _activeAccountSnapshot?.snapshotId;
+    if (!manual && draft.baseSnapshotId != currentSnapshotId) {
+      return true;
+    }
+    final currentHash = _currentEffectiveInputHash(tab);
+    if (tab.jobStatus == WorkspaceJobStatus.computing &&
+        currentHash != null &&
+        draft.effectiveInputHash == currentHash) {
+      return false;
+    }
+    if (currentHash == null) {
+      return tab.evaluation != null &&
+          tab.evaluation!.status != WorkspaceJobStatus.waitingData;
+    }
+    if (draft.effectiveInputHash != currentHash) {
+      return true;
+    }
+    final evaluation = tab.evaluation;
+    if (evaluation == null ||
+        evaluation.discarded ||
+        evaluation.stamp.accountKey != key ||
+        evaluation.stamp.planId != tab.key.instanceUuid ||
+        evaluation.stamp.snapshotId != currentSnapshotId ||
+        evaluation.stamp.inputHash != draft.computeInputSignature()) {
+      return true;
+    }
+    final payload = evaluation.solverPayload;
+    if (payload != null &&
+        (payload.solverInputHash != currentHash ||
+            payload.solverSnapshotId != currentSnapshotId)) {
+      return true;
+    }
+    return false;
   }
 
   int _totalAppleStock() {
@@ -1063,15 +1276,27 @@ final class WorkspaceController extends ChangeNotifier {
     }
     final evaluation = tab.evaluation;
     final draft = tab.planDraft;
+    final key = tab.key.accountKey;
     if (evaluation == null ||
         evaluation.discarded ||
         draft == null ||
-        evaluation.stamp.accountKey != tab.key.accountKey ||
+        evaluation.stamp.accountKey != key ||
         evaluation.stamp.planId != tab.key.instanceUuid ||
-        evaluation.stamp.snapshotId != draft.baseSnapshotId ||
-        evaluation.stamp.inputHash != draft.computeInputSignature() ||
-        (tab.activeRequestId != 0 &&
-            evaluation.stamp.requestId != tab.activeRequestId)) {
+        evaluation.stamp.inputHash != draft.computeInputSignature()) {
+      return false;
+    }
+    final manual = _manualPlannerAccounts.contains(key);
+    final currentSnapshotId = manual
+        ? draft.baseSnapshotId
+        : (key == _activeAccountKey
+              ? _activeAccountSnapshot?.snapshotId
+              : null);
+    if (draft.baseSnapshotId != currentSnapshotId ||
+        evaluation.stamp.snapshotId != currentSnapshotId) {
+      return false;
+    }
+    if (tab.activeRequestId != 0 &&
+        evaluation.stamp.requestId != tab.activeRequestId) {
       return false;
     }
     final payload = evaluation.solverPayload;
@@ -1079,15 +1304,36 @@ final class WorkspaceController extends ChangeNotifier {
       return false;
     }
     if (payload.solverAccountKey != null &&
-        payload.solverAccountKey != tab.key.accountKey.value) {
+        payload.solverAccountKey != key.value) {
       return false;
     }
     if (payload.solverSnapshotId != null &&
-        payload.solverSnapshotId != draft.baseSnapshotId) {
+        payload.solverSnapshotId != currentSnapshotId) {
       return false;
     }
-    return payload.solverInputHash != null &&
-        payload.solverInputHash!.isNotEmpty;
+    final currentHash = _currentEffectiveInputHash(tab);
+    if (currentHash == null ||
+        draft.effectiveInputHash != currentHash ||
+        payload.solverInputHash == null ||
+        payload.solverInputHash != currentHash) {
+      return false;
+    }
+    final problem = _plannerProblems[key];
+    if (problem != null) {
+      if (payload.solverDataVersion != null &&
+          payload.solverDataVersion != problem.dataVersion) {
+        return false;
+      }
+      if (payload.solverRuleVersion != null &&
+          payload.solverRuleVersion != problem.ruleVersion) {
+        return false;
+      }
+      if (payload.solverPlanRevision != null &&
+          payload.solverPlanRevision != problem.planRevision) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Adopts the currently solved plan on the active tab. Strictly blocked while
@@ -1355,7 +1601,14 @@ final class WorkspaceController extends ChangeNotifier {
     if (key == null) {
       return EventScopeState();
     }
-    return _eventScopeStates[key] ?? EventScopeState();
+    final scope = _eventScopeStates[key] ?? EventScopeState();
+    final draft = activeTab?.planDraft;
+    if (draft == null || draft.events.isEmpty) {
+      return scope;
+    }
+    return scope.copyWith(
+      selectedEventIds: _draftSelectedEventIds(draft.events),
+    );
   }
 
   EventDropResolution get activeEventDropResolution =>
@@ -3694,7 +3947,7 @@ final class WorkspaceController extends ChangeNotifier {
     }
   }
 
-  void _recomputeEventDrops() {
+  void _recomputeEventDrops({bool scheduleEvaluation = true}) {
     final region = activeRosterRegion;
     final catalog = activeRosterCatalog;
     final key = _activeAccountKey;
@@ -3704,25 +3957,24 @@ final class WorkspaceController extends ChangeNotifier {
     if (catalog == null) {
       _activeEventDropResolution = EventDropResolution.empty(region: region);
       if (key != null) {
-        _markAutoPlannerDirty(key);
+        _markAutoPlannerDirty(key, scheduleEvaluation: scheduleEvaluation);
       }
       return;
     }
     final scopeState = key == null
         ? EventScopeState()
         : (_eventScopeStates[key] ?? EventScopeState());
-    _activeEventDropResolution = EventDropEngine.resolve(
+    final selectedIds = key == null
+        ? scopeState.selectedEventIds
+        : _selectedEventIdsForActiveDraft(key, scopeState);
+    _activeEventDropResolution = _resolveEventDropResolution(
       catalog: catalog,
       region: region,
-      selectedEventIds: scopeState.selectedEventIds,
-      checkFarmingWindowAtUtc: _eventEvaluationTimeUtc,
-      bonusesByEventId: scopeState.bonusesByEventId,
-      bonusesByQuestId: scopeState.bonusesByQuestId,
-      overridesByQuestId: scopeState.overridesByQuestId,
-      approvedTemplatesByQuestId: scopeState.approvedTemplatesByQuestId,
+      selectedEventIds: selectedIds,
+      scope: scopeState,
     );
     if (key != null) {
-      _markAutoPlannerDirty(key);
+      _markAutoPlannerDirty(key, scheduleEvaluation: scheduleEvaluation);
     }
   }
 
@@ -3740,6 +3992,34 @@ final class WorkspaceController extends ChangeNotifier {
 
   /// Explicitly toggles whether [eventId] is included in the active account's
   /// event scope. Events lacking valid Chaldea drop stats cannot be selected.
+  bool setDraftEventSelected(String rawEventId, bool selected) {
+    final parsed = _eventIdOrNull(rawEventId);
+    if (parsed != null) {
+      return setEventSelected(parsed, selected);
+    }
+    final tab = activeTab;
+    final draft = tab?.planDraft;
+    if (tab == null || draft == null) {
+      return false;
+    }
+    var found = false;
+    final events = <PlanEventToggle>[
+      for (final event in draft.events)
+        if (event.eventId == rawEventId)
+          () {
+            found = true;
+            return event.copyWith(selected: selected);
+          }()
+        else
+          event,
+    ];
+    if (!found) {
+      return false;
+    }
+    unawaited(updateActivePlanDraft((c) => c.copyWith(events: events)));
+    return true;
+  }
+
   bool setEventSelected(DecimalId eventId, bool selected) {
     final key = _activeAccountKey;
     if (key == null || _startupError != null) {
@@ -3747,19 +4027,22 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _ensureEventScopeStateLoaded(key);
     final current = _eventScopeStates[key] ?? EventScopeState();
+    final active = activeTab;
+    final activeDraft = active?.planDraft;
+    final baseIds = activeDraft != null && activeDraft.events.isNotEmpty
+        ? _draftSelectedEventIds(activeDraft.events)
+        : current.selectedEventIds;
+    final proposedIds = Set<DecimalId>.of(baseIds);
     if (selected) {
+      proposedIds.add(eventId);
       final catalog = activeRosterCatalog;
       EventCatalogView? matchingView;
       if (catalog != null) {
-        final probe = EventDropEngine.resolve(
+        final probe = _resolveEventDropResolution(
           catalog: catalog,
           region: activeRosterRegion,
-          selectedEventIds: <DecimalId>{...current.selectedEventIds, eventId},
-          checkFarmingWindowAtUtc: _eventEvaluationTimeUtc,
-          bonusesByEventId: current.bonusesByEventId,
-          bonusesByQuestId: current.bonusesByQuestId,
-          overridesByQuestId: current.overridesByQuestId,
-          approvedTemplatesByQuestId: current.approvedTemplatesByQuestId,
+          selectedEventIds: proposedIds,
+          scope: current,
         );
         for (final view in probe.eventViews) {
           if (view.event.eventId == eventId) {
@@ -3777,18 +4060,56 @@ final class WorkspaceController extends ChangeNotifier {
         notifyListeners();
         return false;
       }
-    }
-    final updatedIds = Set<DecimalId>.of(current.selectedEventIds);
-    if (selected) {
-      updatedIds.add(eventId);
     } else {
-      updatedIds.remove(eventId);
+      proposedIds.remove(eventId);
     }
     _eventScopeError = null;
     _persistEventScopeState(
       key,
-      current.copyWith(selectedEventIds: updatedIds),
+      current.copyWith(selectedEventIds: proposedIds),
     );
+
+    if (activeDraft != null && active != null) {
+      final bucket = _buckets[key];
+      final idx = bucket?.tabs.indexWhere((t) => t.key == active.key) ?? -1;
+      if (bucket != null && idx >= 0) {
+        final view = _activeEventDropResolution.eventViews
+            .where((v) => v.event.eventId == eventId)
+            .firstOrNull;
+        final events = <PlanEventToggle>[];
+        var found = false;
+        for (final event in activeDraft.events) {
+          if (event.eventId == eventId.value) {
+            found = true;
+            events.add(event.copyWith(selected: selected));
+          } else {
+            events.add(event);
+          }
+        }
+        if (!found) {
+          events.add(
+            PlanEventToggle(
+              eventId: eventId.value,
+              name: view?.event.name ?? eventId.value,
+              selected: selected,
+              hasStats: view?.hasAnyValidStats ?? true,
+            ),
+          );
+        }
+        final nextDraft = activeDraft.copyWith(events: events);
+        if (nextDraft != activeDraft) {
+          final currentTab = bucket.tabs[idx];
+          bucket.tabs[idx] = currentTab.copyWith(
+            planDraft: nextDraft,
+            isDirty: true,
+            clearSaveError: true,
+            pendingCloseAfterSave: false,
+          );
+          _adoptedPlanTabs.remove(currentTab.key);
+          _adoptedStepsByTab.remove(currentTab.key);
+        }
+      }
+    }
     _recomputeEventDrops();
     notifyListeners();
     return true;
@@ -4633,8 +4954,10 @@ final class WorkspaceController extends ChangeNotifier {
       ),
       title: '养成 · ${entry.displayName}$instanceTag',
       planDraft: PlanDraftConfig(
+        events: _planEventsFromScope(),
         targets: targets,
         baseSnapshotId: account.activeSnapshotId,
+        maxBudgetUnits: _totalAppleStock(),
       ),
       isDirty: true,
       jobStatus: WorkspaceJobStatus.waitingData,
@@ -4653,6 +4976,10 @@ final class WorkspaceController extends ChangeNotifier {
       bucket.activeTabIndex = existingIdx;
       if (_activeAccountKey == tab.key.accountKey) {
         _route = ShellRoute.workspace;
+      }
+      final existing = bucket.tabs[existingIdx];
+      if (existing.planDraft != null && _evaluationNeedsRecompute(existing)) {
+        unawaited(_evaluateTab(existing.key));
       }
       notifyListeners();
       return;
@@ -4727,10 +5054,18 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     if (bucket.activeTabIndex == index && _route == ShellRoute.workspace) {
+      final current = bucket.tabs[index];
+      if (current.planDraft != null && _evaluationNeedsRecompute(current)) {
+        unawaited(_evaluateTab(current.key));
+      }
       return;
     }
     bucket.activeTabIndex = index;
     _route = ShellRoute.workspace;
+    final selected = bucket.tabs[index];
+    if (selected.planDraft != null && _evaluationNeedsRecompute(selected)) {
+      unawaited(_evaluateTab(selected.key));
+    }
     notifyListeners();
   }
 
@@ -4799,6 +5134,10 @@ final class WorkspaceController extends ChangeNotifier {
     if (nextConfig == oldConfig) {
       return;
     }
+    final eventsChanged = !_sameEventSelections(
+      oldConfig.events,
+      nextConfig.events,
+    );
 
     if (recordUndo) {
       final undo = bucket.editUndoStacks.putIfAbsent(current.key, () => []);
@@ -4821,6 +5160,20 @@ final class WorkspaceController extends ChangeNotifier {
     );
     _adoptedPlanTabs.remove(current.key);
     _adoptedStepsByTab.remove(current.key);
+    if (eventsChanged &&
+        current.key.accountKey == _activeAccountKey &&
+        !_manualPlannerAccounts.contains(current.key.accountKey)) {
+      final key = current.key.accountKey;
+      _ensureEventScopeStateLoaded(key);
+      final scopeState = _eventScopeStates[key] ?? EventScopeState();
+      _persistEventScopeState(
+        key,
+        scopeState.copyWith(
+          selectedEventIds: _draftSelectedEventIds(nextConfig.events),
+        ),
+      );
+      _recomputeEventDrops(scheduleEvaluation: false);
+    }
     notifyListeners();
     await _evaluateTab(current.key);
   }
@@ -4893,13 +5246,23 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     if (!_manualPlannerAccounts.contains(tabKey.accountKey)) {
-      _syncAutoDraftScope(tabKey.accountKey);
       _ensureAutoPlannerAssembly(tabKey.accountKey);
     }
-    final tab = bucket.tabs[idx];
-    final draft = tab.planDraft;
-    if (draft == null) {
+    var tab = bucket.tabs[idx];
+    final initialDraft = tab.planDraft;
+    if (initialDraft == null) {
       return;
+    }
+    final draft = _refreshDraftForEvaluation(
+      tabKey.accountKey,
+      tabKey,
+      initialDraft,
+    );
+    if (draft != initialDraft) {
+      tab = tab.copyWith(planDraft: draft);
+      bucket.tabs[idx] = tab;
+      _adoptedPlanTabs.remove(tabKey);
+      _adoptedStepsByTab.remove(tabKey);
     }
 
     final reqId = ++_requestSeq;
@@ -4999,6 +5362,32 @@ final class WorkspaceController extends ChangeNotifier {
         currentDraft.baseSnapshotId != expectedStamp.snapshotId ||
         currentDraft.computeInputSignature() != expectedStamp.inputHash) {
       return;
+    }
+    final currentHash = _currentEffectiveInputHash(current);
+    if (currentHash == null) {
+      if (currentDraft.effectiveInputHash != null) {
+        return;
+      }
+    } else if (currentDraft.effectiveInputHash != currentHash) {
+      return;
+    }
+    final payload = result.solverPayload;
+    if (payload != null) {
+      if (currentHash == null) {
+        return;
+      }
+      if (payload.solverAccountKey != null &&
+          payload.solverAccountKey != tabKey.accountKey.value) {
+        return;
+      }
+      if (payload.solverSnapshotId != null &&
+          payload.solverSnapshotId != expectedStamp.snapshotId) {
+        return;
+      }
+      if (payload.solverInputHash != null &&
+          payload.solverInputHash != currentHash) {
+        return;
+      }
     }
     bucket.tabs[idx] = current.copyWith(
       jobStatus: result.status,

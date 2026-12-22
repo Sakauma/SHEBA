@@ -9,6 +9,7 @@ import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
 
 import '../../shell/workspace_models.dart';
+import 'planner_input_identity.dart';
 import 'planner_models.dart';
 
 /// Callback resolving the active [PlannerProblemContext] for a tab evaluation.
@@ -92,7 +93,10 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       );
     }
 
-    final filteredRequest = _applySelectedEventsFilter(problem.request, draft);
+    final filteredRequest = PlannerInputIdentity.filterRequestForDraft(
+      problem.request,
+      draft,
+    );
     if (filteredRequest.selectedEvents.isEmpty ||
         filteredRequest.targets.isEmpty ||
         filteredRequest.choices.isEmpty ||
@@ -105,22 +109,24 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
 
     final canonicalJson = filteredRequest.toCanonicalJson();
-    final inputHash = _stableHexHash(canonicalJson);
     final inputMap = Map<String, Object?>.from(
       jsonDecode(canonicalJson) as Map,
     );
-    final solverMode = toSolverMode(draft.mode);
-    final unitAp = math.max(1, problem.appleUnitAp);
-    final currentGrossLimit = math.max(0, draft.budgetUnits * unitAp);
-
-    final options = SolverOptions(
-      mode: solverMode,
-      stonesFirst: draft.stonesFirst,
-      switchLoss: draft.switchLoss,
-      grossLimit: currentGrossLimit,
-      beam: problem.beam,
-      maxNodes: problem.maxNodes,
+    final options = PlannerInputIdentity.optionsForDraft(
+      problem: problem,
+      draft: draft,
     );
+    final solverMode = options.mode;
+    final unitAp = math.max(1, problem.appleUnitAp);
+    final effectiveInputHash = PlannerInputIdentity.fingerprint(
+      accountKey: context.accountKey,
+      planId: context.planId ?? '',
+      snapshotId: context.snapshotId,
+      problem: problem,
+      draft: draft,
+      filteredRequest: filteredRequest,
+    );
+    final inputHash = _stableHexHash(canonicalJson);
 
     final coordinator = _ensureCoordinator();
     if (problem.rewardBranches.length > 1) {
@@ -131,6 +137,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         baseRequest: filteredRequest,
         options: options,
         coordinator: coordinator,
+        effectiveInputHash: effectiveInputHash,
       );
     }
     final solveStamp = SolverJobStamp(
@@ -140,7 +147,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       planRevision: problem.planRevision,
       dataVersion: problem.dataVersion,
       ruleVersion: problem.ruleVersion,
-      inputHash: inputHash,
+      inputHash: effectiveInputHash,
     );
 
     // 1. Solve the user's current budget point FIRST.
@@ -300,11 +307,12 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     required SolverRequest baseRequest,
     required SolverOptions options,
     required SolverJobCoordinator coordinator,
+    required String effectiveInputHash,
   }) async {
     final results = <BranchSolveResult>[];
     final optionByBranchId = <String, PlannerRewardBranchOption>{};
     for (final option in problem.rewardBranches) {
-      final branchRequest = _applySelectedEventsFilter(
+      final branchRequest = PlannerInputIdentity.filterRequestForDraft(
         option.bundle.request,
         draft,
       );
@@ -312,7 +320,6 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         continue;
       }
       final branchInputJson = branchRequest.toCanonicalJson();
-      final branchInputHash = _stableHexHash(branchInputJson);
       final branchInputMap = Map<String, Object?>.from(
         jsonDecode(branchInputJson) as Map,
       );
@@ -323,7 +330,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         planRevision: problem.planRevision,
         dataVersion: problem.dataVersion,
         ruleVersion: problem.ruleVersion,
-        inputHash: branchInputHash,
+        inputHash: effectiveInputHash,
       );
       final outcome = await coordinator.submitSolve(
         SolverJobRequest(
@@ -493,8 +500,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
           entry.value * problem.scaleForItem(id);
     }
     final convertedSteps = <Object?>[];
-    for (final rawStep in (plan['steps'] as List<Object?>?) ??
-        const <Object?>[]) {
+    for (final rawStep
+        in (plan['steps'] as List<Object?>?) ?? const <Object?>[]) {
       final step = Map<String, Object?>.from(_asMap(rawStep));
       final after = Map<String, Object?>.from(_asMap(step['after']));
       if (after['materials'] is Map<Object?, Object?>) {
@@ -533,7 +540,10 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     if (problem == null) {
       return null;
     }
-    final filteredRequest = _applySelectedEventsFilter(problem.request, draft);
+    final filteredRequest = PlannerInputIdentity.filterRequestForDraft(
+      problem.request,
+      draft,
+    );
     if (filteredRequest.selectedEvents.isEmpty ||
         filteredRequest.targets.isEmpty ||
         filteredRequest.choices.isEmpty ||
@@ -619,35 +629,6 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       await _lazyWorker!.dispose();
     }
     _lazyWorker = null;
-  }
-
-  SolverRequest _applySelectedEventsFilter(
-    SolverRequest request,
-    PlanDraftConfig draft,
-  ) {
-    if (draft.events.isEmpty) {
-      return request;
-    }
-    final selectedSet = <String>{
-      for (final e in draft.events)
-        if (e.selected) e.eventId,
-    };
-    final filteredSelected = <String>[
-      for (final id in request.selectedEvents)
-        if (selectedSet.contains(id)) id,
-    ];
-    return SolverRequest(
-      version: request.version,
-      selectedEvents: filteredSelected,
-      targets: request.targets,
-      people: request.people,
-      apples: request.apples,
-      windows: request.windows,
-      choices: request.choices,
-      locks: request.locks,
-      tracks: request.tracks,
-      rewards: request.rewards,
-    );
   }
 
   List<int> _buildBudgetGridUnits({
