@@ -683,7 +683,39 @@ final class PlannerComparisonPanel extends StatelessWidget {
 
 /// Execution progress logging, snapshot replanning, template invalidation, and
 /// read-only script attachment indicator (`docs/handoff/02-OPTIMIZER.md` § P4.07).
-final class PlannerExecutionReplanPanel extends StatelessWidget {
+final class PlannerProgressSubmission {
+  const PlannerProgressSubmission({
+    required this.operationId,
+    required this.planRevision,
+    required this.stepId,
+    required this.teamId,
+    required this.actualChoiceId,
+    required this.runsDelta,
+    required this.applicableLockIds,
+  });
+
+  final String operationId;
+  final int planRevision;
+  final String stepId;
+  final String teamId;
+  final String actualChoiceId;
+  final int runsDelta;
+  final List<String> applicableLockIds;
+}
+
+typedef PlannerProgressRecorder = Future<bool> Function(
+  PlannerProgressSubmission submission,
+);
+
+/// Execution progress logging, snapshot replanning, template invalidation, and
+/// read-only script attachment indicator (`docs/handoff/02-OPTIMIZER.md` § P4.07).
+///
+/// P4.206: the formal entry explicitly selects the actual plan revision, step,
+/// team/choice, run count and covering locks; it never silently records every
+/// operation against `step_0`. One new operation allocates a persisted-unique
+/// operation id; an exception/retry keeps that same id so de-duplication stays
+/// mandatory and a retry cannot double-count.
+final class PlannerExecutionReplanPanel extends StatefulWidget {
   const PlannerExecutionReplanPanel({
     super.key,
     required this.isComputing,
@@ -693,9 +725,12 @@ final class PlannerExecutionReplanPanel extends StatelessWidget {
     required this.lastReplan,
     required this.invalidationNotice,
     required this.scriptAttachments,
+    required this.steps,
+    required this.userLocks,
     required this.onRecordProgress,
     required this.onRevertProgress,
     required this.onReplanSnapshot,
+    required this.allocateOperationId,
   });
 
   final bool isComputing;
@@ -705,13 +740,231 @@ final class PlannerExecutionReplanPanel extends StatelessWidget {
   final ReplanCompilationResult? lastReplan;
   final TemplateInvalidationNotice? invalidationNotice;
   final List<PlanScriptAttachment> scriptAttachments;
-  final VoidCallback onRecordProgress;
+  final List<PlannerStepBreakdown> steps;
+  final List<RunLockSpec> userLocks;
+  final PlannerProgressRecorder onRecordProgress;
   final VoidCallback onRevertProgress;
   final VoidCallback onReplanSnapshot;
+  final String Function() allocateOperationId;
+
+  @override
+  State<PlannerExecutionReplanPanel> createState() =>
+      _PlannerExecutionReplanPanelState();
+}
+
+final class _PlannerExecutionReplanPanelState
+    extends State<PlannerExecutionReplanPanel> {
+  late int _revision;
+  int _stepIndex = 0;
+  String _choiceId = '';
+  late final TextEditingController _runsController;
+  late final TextEditingController _stepTextController;
+  late final TextEditingController _teamTextController;
+  Set<String> _selectedLockIds = <String>{};
+  String? _pendingOperationId;
+  bool _submitting = false;
+  String? _formMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _revision = widget.planRevision < 1 ? 1 : widget.planRevision;
+    _runsController = TextEditingController(text: '1');
+    _stepTextController = TextEditingController(text: 'step_0');
+    _teamTextController = TextEditingController();
+    _syncDefaults();
+  }
+
+  @override
+  void didUpdateWidget(covariant PlannerExecutionReplanPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.planRevision >= 1 &&
+        oldWidget.planRevision != widget.planRevision &&
+        _revision == oldWidget.planRevision) {
+      _revision = widget.planRevision;
+    }
+    if (widget.planRevision >= 1 && _revision > widget.planRevision) {
+      _revision = widget.planRevision;
+    }
+    if (oldWidget.steps != widget.steps) {
+      if (widget.steps.isEmpty) {
+        _stepIndex = 0;
+        _choiceId = '';
+      } else {
+        if (_stepIndex < 0 || _stepIndex >= widget.steps.length) {
+          _stepIndex = widget.steps.length - 1;
+        }
+        final choices = _choiceOptions();
+        if (!choices.any((c) => c.choiceId == _choiceId)) {
+          _choiceId = widget.steps[_stepIndex].choiceId;
+        }
+      }
+      _selectedLockIds = _defaultLocksForChoice(_choiceId);
+      _pendingOperationId = null;
+    } else if (oldWidget.userLocks != widget.userLocks) {
+      final valid = <String>{
+        for (final lock in widget.userLocks) lock.lockId,
+      };
+      _selectedLockIds = <String>{
+        for (final id in _selectedLockIds)
+          if (valid.contains(id)) id,
+      };
+    }
+  }
+
+  @override
+  void dispose() {
+    _runsController.dispose();
+    _stepTextController.dispose();
+    _teamTextController.dispose();
+    super.dispose();
+  }
+
+  List<({String choiceId, String teamId, String label})> _choiceOptions() {
+    final byChoice = <String, ({String choiceId, String teamId, String label})>{};
+    for (final step in widget.steps) {
+      final choice = step.choiceId;
+      if (choice.isEmpty || byChoice.containsKey(choice)) continue;
+      final team = step.teamId.isNotEmpty ? step.teamId : step.teamName;
+      byChoice[choice] = (
+        choiceId: choice,
+        teamId: team,
+        label: '${step.teamName} · ${step.questName}',
+      );
+    }
+    return byChoice.values.toList();
+  }
+
+  Set<String> _defaultLocksForChoice(String choiceId) => <String>{
+    if (choiceId.isNotEmpty)
+      for (final lock in widget.userLocks)
+        if (lock.choiceIds.contains(choiceId)) lock.lockId,
+  };
+
+  void _syncDefaults() {
+    if (widget.steps.isNotEmpty) {
+      _stepIndex = _stepIndex.clamp(0, widget.steps.length - 1);
+      final choices = _choiceOptions();
+      _choiceId = choices.isEmpty ? '' : choices.first.choiceId;
+      _selectedLockIds = _defaultLocksForChoice(_choiceId);
+    } else {
+      _selectedLockIds = _defaultLocksForChoice('');
+    }
+  }
+
+  void _clearPendingForNewForm() {
+    _pendingOperationId = null;
+    _formMessage = null;
+  }
+
+  Future<void> _submit() async {
+    if (_submitting || widget.isComputing) return;
+    final runs = int.tryParse(_runsController.text.trim());
+    if (runs == null || runs <= 0) {
+      setState(() => _formMessage = '实际场次必须是正整数。');
+      return;
+    }
+    if (_revision < 1) {
+      setState(() => _formMessage = '实际计划修订必须不小于 1。');
+      return;
+    }
+    final steps = widget.steps;
+    final selectedStep = steps.isEmpty
+        ? null
+        : steps[_stepIndex.clamp(0, steps.length - 1)];
+    final stepId = selectedStep != null
+        ? 'step_${selectedStep.stepIndex}'
+        : (_stepTextController.text.trim().isEmpty
+              ? 'step_0'
+              : _stepTextController.text.trim());
+    final choices = _choiceOptions();
+    final validChoice = choices.any((c) => c.choiceId == _choiceId)
+        ? _choiceId
+        : (selectedStep?.choiceId ?? '');
+    final actualChoiceId = selectedStep != null
+        ? validChoice
+        : _teamTextController.text.trim();
+    final teamId = selectedStep != null
+        ? (choices
+                      .where((c) => c.choiceId == validChoice)
+                      .map((c) => c.teamId)
+                      .firstOrNull ??
+                  selectedStep.teamId)
+        : actualChoiceId;
+    final operationId =
+        _pendingOperationId ??= widget.allocateOperationId();
+    setState(() {
+      _submitting = true;
+      _formMessage = null;
+    });
+    try {
+      final ok = await widget.onRecordProgress(
+        PlannerProgressSubmission(
+          operationId: operationId,
+          planRevision: _revision,
+          stepId: stepId,
+          teamId: teamId,
+          actualChoiceId: actualChoiceId,
+          runsDelta: runs,
+          applicableLockIds: _selectedLockIds.toList()..sort(),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _pendingOperationId = null;
+        _formMessage = ok
+            ? '已记录 修订 v$_revision · $stepId · $actualChoiceId · $runs 场'
+            : '该操作已记录（去重）或输入未通过校验。';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        // Keep the same operation id: retry of this operation must dedupe even
+        // if the previous attempt reached SQLite before the failure surfaced.
+        _formMessage = '记录失败，可重试同一操作：$error';
+      });
+    }
+  }
+
+  Widget _labeled(String label, Widget child) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(label, style: Theme.of(context).textTheme.labelSmall),
+        const SizedBox(height: 3),
+        child,
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.shebaColors;
+    final steps = widget.steps;
+    if (widget.planRevision >= 1 && _revision > widget.planRevision) {
+      _revision = widget.planRevision;
+    }
+    if (steps.isNotEmpty && (_stepIndex < 0 || _stepIndex >= steps.length)) {
+      _stepIndex = steps.length - 1;
+    }
+    final choices = _choiceOptions();
+    final effectiveChoice = choices.any((c) => c.choiceId == _choiceId)
+        ? _choiceId
+        : (steps.isNotEmpty ? steps[_stepIndex].choiceId : '');
+    if (effectiveChoice != _choiceId && steps.isNotEmpty) {
+      _choiceId = effectiveChoice;
+    }
+    final revisionItems = <int>[
+      for (var v = 1; v <= (widget.planRevision < 1 ? 1 : widget.planRevision); v++)
+        v,
+    ];
+    final validLockIds = <String>{
+      for (final lock in widget.userLocks) lock.lockId,
+    };
+    final effectiveLocks = _selectedLockIds.intersection(validLockIds);
     return ShebaSurfacePanel(
       key: const Key('planner_execution_replan_panel'),
       padding: const EdgeInsets.all(14),
@@ -735,12 +988,12 @@ final class PlannerExecutionReplanPanel extends StatelessWidget {
                   ),
                   _MetricPill(
                     label: '修订',
-                    value: 'v$planRevision',
+                    value: 'v${widget.planRevision}',
                     colors: colors,
                   ),
                   _MetricPill(
                     label: '已完成',
-                    value: '$completedRuns 场',
+                    value: '${widget.completedRuns} 场',
                     colors: colors,
                   ),
                 ],
@@ -751,51 +1004,215 @@ final class PlannerExecutionReplanPanel extends StatelessWidget {
                 children: [
                   OutlinedButton(
                     key: const Key('planner_record_progress_button'),
-                    onPressed: isComputing ? null : onRecordProgress,
+                    onPressed:
+                        (widget.isComputing || _submitting) ? null : _submit,
                     child: const Text('记录执行进度'),
                   ),
                   OutlinedButton(
                     key: const Key('planner_revert_progress_button'),
-                    onPressed: (!isComputing && canRevert)
-                        ? onRevertProgress
+                    onPressed: (!widget.isComputing && widget.canRevert)
+                        ? widget.onRevertProgress
                         : null,
                     child: const Text('撤销进度'),
                   ),
                   FilledButton.tonal(
                     key: const Key('planner_replan_snapshot_button'),
-                    onPressed: isComputing ? null : onReplanSnapshot,
+                    onPressed: widget.isComputing
+                        ? null
+                        : widget.onReplanSnapshot,
                     child: const Text('按最新快照重排'),
                   ),
                 ],
               ),
             ],
           ),
-          if (lastReplan != null) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              _labeled(
+                '实际计划修订',
+                DropdownButton<int>(
+                  key: const Key('planner_progress_revision_dropdown'),
+                  value: revisionItems.contains(_revision) ? _revision : 1,
+                  items: <DropdownMenuItem<int>>[
+                    for (final v in revisionItems)
+                      DropdownMenuItem<int>(value: v, child: Text('v$v')),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setState(() {
+                      _revision = v;
+                      _clearPendingForNewForm();
+                    });
+                  },
+                ),
+              ),
+              if (steps.isNotEmpty)
+                _labeled(
+                  '实际步骤',
+                  DropdownButton<int>(
+                    key: const Key('planner_progress_step_dropdown'),
+                    value: _stepIndex.clamp(0, steps.length - 1),
+                    items: <DropdownMenuItem<int>>[
+                      for (var i = 0; i < steps.length; i++)
+                        DropdownMenuItem<int>(
+                          value: i,
+                          child: Text(
+                            '第${i + 1}步 · ${steps[i].questName} · ${steps[i].teamName}',
+                          ),
+                        ),
+                    ],
+                    onChanged: (i) {
+                      if (i == null) return;
+                      setState(() {
+                        _stepIndex = i;
+                        _choiceId = steps[i].choiceId;
+                        _selectedLockIds = _defaultLocksForChoice(_choiceId);
+                        _clearPendingForNewForm();
+                      });
+                    },
+                  ),
+                )
+              else
+                _labeled(
+                  '实际步骤',
+                  SizedBox(
+                    width: 150,
+                    child: TextField(
+                      key: const Key('planner_progress_step_field'),
+                      controller: _stepTextController,
+                      decoration: const InputDecoration(isDense: true),
+                      onChanged: (_) => setState(_clearPendingForNewForm),
+                    ),
+                  ),
+                ),
+              if (choices.isNotEmpty)
+                _labeled(
+                  '实际队伍',
+                  DropdownButton<String>(
+                    key: const Key('planner_progress_team_dropdown'),
+                    value: choices.any((c) => c.choiceId == effectiveChoice)
+                        ? effectiveChoice
+                        : choices.first.choiceId,
+                    items: <DropdownMenuItem<String>>[
+                      for (final c in choices)
+                        DropdownMenuItem<String>(
+                          value: c.choiceId,
+                          child: Text(c.label),
+                        ),
+                    ],
+                    onChanged: (choice) {
+                      if (choice == null) return;
+                      setState(() {
+                        _choiceId = choice;
+                        _selectedLockIds = _defaultLocksForChoice(choice);
+                        _clearPendingForNewForm();
+                      });
+                    },
+                  ),
+                )
+              else
+                _labeled(
+                  '实际队伍',
+                  SizedBox(
+                    width: 150,
+                    child: TextField(
+                      key: const Key('planner_progress_team_field'),
+                      controller: _teamTextController,
+                      decoration: const InputDecoration(isDense: true),
+                      onChanged: (_) => setState(_clearPendingForNewForm),
+                    ),
+                  ),
+                ),
+              _labeled(
+                '实际场次',
+                SizedBox(
+                  width: 86,
+                  child: TextField(
+                    key: const Key('planner_progress_runs_field'),
+                    controller: _runsController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(isDense: true),
+                    onChanged: (_) => setState(_clearPendingForNewForm),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (widget.userLocks.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              '重排修订 v${lastReplan!.planRevision}'
-              '${lastReplan!.snapshotId == null ? '' : ' · 快照 ${lastReplan!.snapshotId}'}'
-              '${lastReplan!.remainingByTargetId.isEmpty ? '' : ' · 剩余需求 ${lastReplan!.remainingByTargetId.entries.map((e) => '${e.key} ${e.value}').join('，')}'}',
+              '相应次数锁（当前队伍默认覆盖勾选，可显式调整）',
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 2,
+              children: <Widget>[
+                for (final lock in widget.userLocks)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Checkbox(
+                        key: Key('planner_progress_lock_${lock.lockId}'),
+                        value: effectiveLocks.contains(lock.lockId),
+                        onChanged: (checked) {
+                          setState(() {
+                            if (checked == true) {
+                              _selectedLockIds.add(lock.lockId);
+                            } else {
+                              _selectedLockIds.remove(lock.lockId);
+                            }
+                            _clearPendingForNewForm();
+                          });
+                        },
+                      ),
+                      Text(
+                        '${lock.lockId}（${lock.remainingMinRuns}/${lock.remainingMaxRuns}）',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ],
+          if (_formMessage != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _formMessage!,
+              key: const Key('planner_progress_form_message'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          if (widget.lastReplan != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '重排修订 v${widget.lastReplan!.planRevision}'
+              '${widget.lastReplan!.snapshotId == null ? '' : ' · 快照 ${widget.lastReplan!.snapshotId}'}'
+              '${widget.lastReplan!.remainingByTargetId.isEmpty ? '' : ' · 剩余需求 ${widget.lastReplan!.remainingByTargetId.entries.map((e) => '${e.key} ${e.value}').join('，')}'}',
               key: const Key('planner_replan_summary_text'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
-          if (invalidationNotice != null &&
-              invalidationNotice!.requiresBattleReverification) ...[
+          if (widget.invalidationNotice != null &&
+              widget.invalidationNotice!.requiresBattleReverification) ...[
             const SizedBox(height: 6),
             Text(
-              '前排模板已变更（${invalidationNotice!.changedTeamIds.join('，')}），需复核关联时间线：${invalidationNotice!.invalidatedTimelineIds.join('，')}',
+              '前排模板已变更（${widget.invalidationNotice!.changedTeamIds.join('，')}），需复核关联时间线：${widget.invalidationNotice!.invalidatedTimelineIds.join('，')}',
               key: const Key('planner_template_invalidation_text'),
               style: TextStyle(fontSize: 12, color: colors.warning),
             ),
           ],
-          if (scriptAttachments.isNotEmpty) ...[
+          if (widget.scriptAttachments.isNotEmpty) ...[
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
               runSpacing: 4,
               children: [
-                for (final att in scriptAttachments)
+                for (final att in widget.scriptAttachments)
                   Text(
                     '只读导出附件：${att.fileName}（模板 v${att.boundTemplateRevision}）',
                     style: TextStyle(fontSize: 12, color: colors.dim),

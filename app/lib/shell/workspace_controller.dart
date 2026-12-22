@@ -338,6 +338,7 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     for (final event in store.listAllExecutions(key)) {
+      _noteExecutionSerial(event.eventId);
       _executionLedger.record(
         ExecutionProgressEvent(
           accountKey: event.accountKey,
@@ -353,6 +354,26 @@ final class WorkspaceController extends ChangeNotifier {
         ),
       );
     }
+  }
+
+  void _noteExecutionSerial(String eventId) {
+    final match = RegExp(r'(\d+)$').firstMatch(eventId);
+    if (match == null) return;
+    final value = int.tryParse(match.group(1)!);
+    if (value != null && value > _execEventSerial) {
+      _execEventSerial = value;
+    }
+  }
+
+  /// Allocates a fresh persisted-monotonic execution operation id. Callers
+  /// performing a retry of the same operation MUST pass this same id back to
+  /// [recordActivePlanProgress]; a new user operation allocates a new id.
+  String allocateExecutionOperationId() {
+    final key = _activeAccountKey;
+    if (key != null) {
+      _hydrateExecutionLedger(key);
+    }
+    return 'exec_${++_execEventSerial}';
   }
 
   /// Per-lock net completed runs for the active tab, keyed by the lock IDs
@@ -406,6 +427,7 @@ final class WorkspaceController extends ChangeNotifier {
   /// Records an idempotent execution progress event into Layer-3
   /// `plan_executions` (never mutating Layer-2 snapshots) and triggers replan.
   Future<bool> recordActivePlanProgress({
+    String? operationId,
     String stepId = 'step_0',
     int runsDelta = 1,
     String? eventId,
@@ -419,9 +441,16 @@ final class WorkspaceController extends ChangeNotifier {
     if (key == null || tab == null || runsDelta <= 0) {
       return false;
     }
+    if (operationId != null &&
+        eventId != null &&
+        operationId != eventId) {
+      return false;
+    }
     _hydrateExecutionLedger(key);
     final planId = tab.key.instanceUuid;
-    final resolvedEventId = eventId ?? 'exec_${++_execEventSerial}';
+    final resolvedEventId =
+        eventId ?? operationId ?? 'exec_${++_execEventSerial}';
+    _noteExecutionSerial(resolvedEventId);
     final nowUtc = DateTime.now().toUtc();
     final problem = _plannerProblems[key];
     final steps =

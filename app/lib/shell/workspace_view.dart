@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_adapter_fgocapture/sheba_adapter_fgocapture.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
+import 'package:sheba_optimizer/sheba_optimizer.dart';
 
 import '../design/sheba_components.dart';
 import '../design/sheba_formatters.dart';
@@ -3687,8 +3688,22 @@ final class _PrimaryPlanColumn extends StatelessWidget {
             lastReplan: controller.lastReplanCompilation,
             invalidationNotice: controller.lastTemplateInvalidation,
             scriptAttachments: controller.activeScriptAttachments,
-            onRecordProgress: () =>
-                unawaited(controller.recordActivePlanProgress()),
+            steps: payload?.stepBreakdowns ?? const <PlannerStepBreakdown>[],
+            userLocks:
+                controller
+                    .plannerProblemForAccount(controller.activeAccountKey!)
+                    ?.userLocks ??
+                const <RunLockSpec>[],
+            allocateOperationId: controller.allocateExecutionOperationId,
+            onRecordProgress: (submission) =>
+                controller.recordActivePlanProgress(
+                  operationId: submission.operationId,
+                  stepId: submission.stepId,
+                  runsDelta: submission.runsDelta,
+                  actualChoiceId: submission.actualChoiceId,
+                  applicableLockIds: submission.applicableLockIds,
+                  planRevision: submission.planRevision,
+                ),
             onRevertProgress: () =>
                 unawaited(controller.revertLastActivePlanProgress()),
             onReplanSnapshot: () =>

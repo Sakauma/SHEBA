@@ -366,6 +366,15 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 3. **无效回放降级与采纳护栏**：多分支先剔除违规分支；仍有合法备选时只在合法分支间比较，因无效/截断证据存在强制 `candidate` 且 payload `rewardBranchWasTruncated=true`；全部无效返回 `waitingData` + `optimizer.replay_invalid` 明确失败原因（`nextAction` 说明不代表已证明无解）；单分支违规同样不可采纳。`PlannerSolverPayload.canAdopt => hasPlan && replayViolations.isEmpty`；截断分支空间无可行解返回 waitingData 不冒充 conflict/infeasible；单分支保留编译 bundle 确保缩放/查询表可精确回放，手工无 bundle 时保留 AP/苹果/茶/奖励/羁绊回放而不伪造材料缩放。
 4. **验收实测**：原始 R5 探针通过（12 分支、选中 branch_5、`immediateItems={6502:1,6503:1}`；`AUDIT R5 before={6502:1,6503:1} after={6502:1,6503:1} branchesAfter=12 status=provenOptimal`）；`p4_205_shop_replan_replay_test.dart` 2/2（R5 同输入连续重排两次仍各买一件；10 币/已购量/重复领取两次/最新消费余额覆盖无超支、无零分支）；`p4_205_replay_evaluator_test.dart` 4/4（单分支违规、多分支剔除违规选合法备选、全部违规、截断不证明不可行）；optimizer 真实 Node 正例 + 逐场故障注入通过、全量 28/28、analyze 0；app 全量 116/116、analyze 0；审计探针 `+11 -1`（R5 通过，仅余 R6 归 P4.206）。未执行 Release 实机/真实账号/外部软件，未新增独立双活动不同货币应用级用例。
 
+### P4.206 执行进度、分步记录与次数锁
+
+**落点**：`app/lib/shell/workspace_controller.dart`、`app/lib/features/planner/planner_panels.dart`、`app/lib/shell/workspace_view.dart`、新增回归 `app/test/features/p4_206_progress_test.dart`。
+
+1. **持久唯一操作标识（R6 根因）**：`_hydrateExecutionLedger` 恢复已持久化事件 ID 的最大尾部序号；`allocateExecutionOperationId()` 与默认 `recordActivePlanProgress()` 使用单调递增 `exec_<n>`，显式传入的标识也推进序号；跨重启新操作不再与旧 `exec_1` 碰撞。`recordActivePlanProgress` 支持 `operationId`（与 `eventId` 同标识，不一致返回 false）；重试同一操作传同标识由 SQLite `(accountKey,planId,stepId,eventId)` 唯一去重拦截且不可关闭，新操作生成新标识。
+2. **正式页面显式表单**：`PlannerExecutionReplanPanel` 改为 StatefulWidget，展示实际计划修订下拉、实际步骤下拉（无 payload 步骤时提供文本）、实际队伍/变体下拉、实际场次输入与相应次数锁复选框（默认按所选队伍/变体覆盖勾选，可显式调整）。原有 `planner_record_progress_button` 仍为正式入口，但提交所选 planRevision/stepId/actualChoiceId/teamId/runsDelta/applicableLockIds，不再无条件写 `step_0`。表单异常时保留同一 operation id 供重试；表单修改视为新操作。面板通过 `PlannerProgressSubmission` 与控制器交互；`workspace_view` 接入当前 solver 步骤、锁与分配器。
+3. **记录/重排边界**：事件持久化实际修订、步骤、队伍变体、场次与覆盖锁；进度只写 Layer-3 台账并重排（保留 P4.205 全部分支重建与回放护栏），不改写 Layer-2 快照库存/苹果/奖励或用户目标量。重叠锁按真实覆盖把整场同时计入所有覆盖锁；目标剩余量仍由快照/基线公式重算。
+4. **验收实测**：`p4_206_progress_test.dart` 3/3：正式页面记录 1 次→保存→销毁依赖→重开同一临时库同一计划→再点记录累计 2；同事件重试仍 2；撤销回 1；事件 ID 不重复；进度重排保留商店分支与快照库存 16。显式选择 v2、第 2 个实际步骤/队伍、2 场及对应锁，落库字段正确且非 `step_0`。A/B 各锁 5：A 记 2 后剩余 3/5、重放仍 3/5、撤销 5/5；现有 P4.103 重叠锁 cAB 2 场同时计 A/B 各 2 及目标量 100→75→75 回归通过。app 全量 119/119、analyze 0；原始审计探针 `+12 -0` 全通过（`AUDIT R6 before closing accepted=true completed=1` → `after restart samePlan=true accepted=true completed=2 status=provenOptimal`）。未执行 Release 实机/真实账号；未新增“分配操作 ID 后尚未落库即崩溃”的数据库预留表。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界
