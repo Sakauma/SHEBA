@@ -772,6 +772,25 @@ typedef PlannerProgressRecorder = Future<bool> Function(
   PlannerProgressSubmission submission,
 );
 
+/// One legal compiled solver choice that the progress/lock UI may reference.
+final class PlannerProgressChoiceOption {
+  const PlannerProgressChoiceOption({
+    required this.choiceId,
+    required this.eventId,
+    required this.windowId,
+    required this.questId,
+    required this.teamId,
+    required this.label,
+  });
+
+  final String choiceId;
+  final String eventId;
+  final String windowId;
+  final String questId;
+  final String teamId;
+  final String label;
+}
+
 /// Execution progress logging, snapshot replanning, template invalidation, and
 /// read-only script attachment indicator (`docs/handoff/02-OPTIMIZER.md` § P4.07).
 ///
@@ -796,6 +815,8 @@ final class PlannerExecutionReplanPanel extends StatefulWidget {
     required this.onRevertProgress,
     required this.onReplanSnapshot,
     required this.allocateOperationId,
+    this.legalChoices = const <PlannerProgressChoiceOption>[],
+    this.completedByLock = const <String, int>{},
   });
 
   final bool isComputing;
@@ -811,6 +832,10 @@ final class PlannerExecutionReplanPanel extends StatefulWidget {
   final VoidCallback onRevertProgress;
   final VoidCallback onReplanSnapshot;
   final String Function() allocateOperationId;
+  /// Full legal choice space of the current compiled problem. When provided,
+  /// the team dropdown only offers choices compatible with the selected step.
+  final List<PlannerProgressChoiceOption> legalChoices;
+  final Map<String, int> completedByLock;
 
   @override
   State<PlannerExecutionReplanPanel> createState() =>
@@ -860,8 +885,11 @@ final class _PlannerExecutionReplanPanelState
           _stepIndex = widget.steps.length - 1;
         }
         final choices = _choiceOptions();
-        if (!choices.any((c) => c.choiceId == _choiceId)) {
-          _choiceId = widget.steps[_stepIndex].choiceId;
+        if (!choices.any((c) => c.choiceId == _choiceId && c.enabled)) {
+          final selectable = choices.where((c) => c.enabled).toList();
+          _choiceId = selectable.isNotEmpty
+              ? selectable.first.choiceId
+              : widget.steps[_stepIndex].choiceId;
         }
       }
       _selectedLockIds = _defaultLocksForChoice(_choiceId);
@@ -885,8 +913,69 @@ final class _PlannerExecutionReplanPanelState
     super.dispose();
   }
 
-  List<({String choiceId, String teamId, String label})> _choiceOptions() {
-    final byChoice = <String, ({String choiceId, String teamId, String label})>{};
+  List<({String choiceId, String teamId, String label, bool enabled})>
+  _choiceOptions() {
+    final byChoice =
+        <String, ({String choiceId, String teamId, String label, bool enabled})>{};
+    if (widget.legalChoices.isNotEmpty) {
+      final steps = widget.steps;
+      final selectedStep = steps.isEmpty
+          ? null
+          : steps[_stepIndex.clamp(0, steps.length - 1)];
+      final stepReference = selectedStep == null
+          ? null
+          : widget.legalChoices
+                .where((o) => o.choiceId == selectedStep.choiceId)
+                .firstOrNull;
+      final expectedEvent = selectedStep == null
+          ? null
+          : (selectedStep.eventId.isNotEmpty
+                ? selectedStep.eventId
+                : stepReference?.eventId);
+      final expectedWindow = selectedStep == null
+          ? null
+          : (selectedStep.windowId.isNotEmpty
+                ? selectedStep.windowId
+                : stepReference?.windowId);
+      final expectedQuest = selectedStep == null
+          ? null
+          : (selectedStep.questId.isNotEmpty
+                ? selectedStep.questId
+                : stepReference?.questId);
+      for (final option in widget.legalChoices) {
+        if (byChoice.containsKey(option.choiceId)) {
+          continue;
+        }
+        byChoice[option.choiceId] = (
+          choiceId: option.choiceId,
+          teamId: option.teamId,
+          label: option.label,
+          enabled: !(selectedStep != null &&
+              ((expectedEvent != null &&
+                      expectedEvent.isNotEmpty &&
+                      option.eventId != expectedEvent) ||
+                  (expectedQuest != null &&
+                      expectedQuest.isNotEmpty &&
+                      option.questId != expectedQuest) ||
+                  (expectedWindow != null &&
+                      expectedWindow.isNotEmpty &&
+                      option.windowId != expectedWindow))),
+        );
+      }
+      if (selectedStep != null &&
+          selectedStep.choiceId.isNotEmpty &&
+          !byChoice.containsKey(selectedStep.choiceId)) {
+        byChoice[selectedStep.choiceId] = (
+          choiceId: selectedStep.choiceId,
+          teamId: selectedStep.teamId.isNotEmpty
+              ? selectedStep.teamId
+              : selectedStep.teamName,
+          label: '${selectedStep.teamName} · ${selectedStep.questName}',
+          enabled: true,
+        );
+      }
+      return byChoice.values.toList();
+    }
     for (final step in widget.steps) {
       final choice = step.choiceId;
       if (choice.isEmpty || byChoice.containsKey(choice)) continue;
@@ -895,6 +984,7 @@ final class _PlannerExecutionReplanPanelState
         choiceId: choice,
         teamId: team,
         label: '${step.teamName} · ${step.questName}',
+        enabled: true,
       );
     }
     return byChoice.values.toList();
@@ -910,7 +1000,10 @@ final class _PlannerExecutionReplanPanelState
     if (widget.steps.isNotEmpty) {
       _stepIndex = _stepIndex.clamp(0, widget.steps.length - 1);
       final choices = _choiceOptions();
-      _choiceId = choices.isEmpty ? '' : choices.first.choiceId;
+      final selectable = choices.where((c) => c.enabled).toList();
+      _choiceId = selectable.isNotEmpty
+          ? selectable.first.choiceId
+          : (choices.isEmpty ? '' : choices.first.choiceId);
       _selectedLockIds = _defaultLocksForChoice(_choiceId);
     } else {
       _selectedLockIds = _defaultLocksForChoice('');
@@ -943,9 +1036,14 @@ final class _PlannerExecutionReplanPanelState
               ? 'step_0'
               : _stepTextController.text.trim());
     final choices = _choiceOptions();
-    final validChoice = choices.any((c) => c.choiceId == _choiceId)
+    final selectableChoices = choices.where((c) => c.enabled).toList();
+    final validChoice =
+        selectableChoices.any((c) => c.choiceId == _choiceId)
         ? _choiceId
-        : (selectedStep?.choiceId ?? '');
+        : (selectedStep?.choiceId ??
+              (selectableChoices.isNotEmpty
+                  ? selectableChoices.first.choiceId
+                  : ''));
     final actualChoiceId = selectedStep != null
         ? validChoice
         : _teamTextController.text.trim();
@@ -1016,9 +1114,17 @@ final class _PlannerExecutionReplanPanelState
       _stepIndex = steps.length - 1;
     }
     final choices = _choiceOptions();
-    final effectiveChoice = choices.any((c) => c.choiceId == _choiceId)
+    final selectableChoiceIds = <String>{
+      for (final c in choices)
+        if (c.enabled) c.choiceId,
+    };
+    final effectiveChoice = selectableChoiceIds.contains(_choiceId)
         ? _choiceId
-        : (steps.isNotEmpty ? steps[_stepIndex].choiceId : '');
+        : (steps.isNotEmpty
+              ? steps[_stepIndex].choiceId
+              : (selectableChoiceIds.isNotEmpty
+                    ? selectableChoiceIds.first
+                    : ''));
     if (effectiveChoice != _choiceId && steps.isNotEmpty) {
       _choiceId = effectiveChoice;
     }
@@ -1159,13 +1265,16 @@ final class _PlannerExecutionReplanPanelState
                   '实际队伍',
                   DropdownButton<String>(
                     key: const Key('planner_progress_team_dropdown'),
-                    value: choices.any((c) => c.choiceId == effectiveChoice)
+                    value: selectableChoiceIds.contains(effectiveChoice)
                         ? effectiveChoice
-                        : choices.first.choiceId,
+                        : (selectableChoiceIds.isNotEmpty
+                              ? selectableChoiceIds.first
+                              : choices.first.choiceId),
                     items: <DropdownMenuItem<String>>[
                       for (final c in choices)
                         DropdownMenuItem<String>(
                           value: c.choiceId,
+                          enabled: c.enabled,
                           child: Text(c.label),
                         ),
                     ],
@@ -1236,7 +1345,17 @@ final class _PlannerExecutionReplanPanelState
                         },
                       ),
                       Text(
-                        '${lock.lockId}（${lock.remainingMinRuns}/${lock.remainingMaxRuns}）',
+                        () {
+                          final done =
+                              widget.completedByLock[lock.lockId] ??
+                              lock.completedRuns;
+                          final min = lock.minTotalRuns;
+                          final max = lock.maxTotalRuns;
+                          final remMin = min == null
+                              ? null
+                              : (min - done < 0 ? 0 : min - done);
+                          return '${lock.lockId}（${remMin ?? 0}/${max ?? '∞'}）';
+                        }(),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -1287,6 +1406,359 @@ final class _PlannerExecutionReplanPanelState
           ],
         ],
       ),
+    );
+  }
+}
+
+typedef PlannerLockSaver =
+    Future<bool> Function({
+      required String lockId,
+      required List<String> choiceIds,
+      int? minTotalRuns,
+      int? maxTotalRuns,
+      String? label,
+    });
+
+typedef PlannerLockDeleter = Future<bool> Function(String lockId);
+
+/// P4.306: formal user entry for creating/editing/deleting run-count locks.
+/// Choices come from the current compiled legal variant space (never an
+/// externally injected lock); saved locks live in the draft and survive
+/// save/reopen.
+final class PlannerRunLockEditorPanel extends StatefulWidget {
+  const PlannerRunLockEditorPanel({
+    super.key,
+    required this.isComputing,
+    required this.existingLocks,
+    required this.legalChoices,
+    required this.completedByLock,
+    required this.onSaveLock,
+    required this.onDeleteLock,
+  });
+
+  final bool isComputing;
+  final List<RunLockSpec> existingLocks;
+  final List<PlannerProgressChoiceOption> legalChoices;
+  final Map<String, int> completedByLock;
+  final PlannerLockSaver onSaveLock;
+  final PlannerLockDeleter onDeleteLock;
+
+  @override
+  State<PlannerRunLockEditorPanel> createState() =>
+      _PlannerRunLockEditorPanelState();
+}
+
+final class _PlannerRunLockEditorPanelState
+    extends State<PlannerRunLockEditorPanel> {
+  final TextEditingController _idController = TextEditingController();
+  final TextEditingController _minController = TextEditingController(text: '5');
+  final TextEditingController _maxController = TextEditingController(text: '5');
+  final TextEditingController _labelController = TextEditingController();
+  final Set<String> _selectedChoiceIds = <String>{};
+  bool _submitting = false;
+  String? _message;
+
+  @override
+  void dispose() {
+    _idController.dispose();
+    _minController.dispose();
+    _maxController.dispose();
+    _labelController.dispose();
+    super.dispose();
+  }
+
+  void _edit(RunLockSpec lock) {
+    setState(() {
+      _idController.text = lock.lockId;
+      _minController.text = lock.minTotalRuns?.toString() ?? '';
+      _maxController.text = lock.maxTotalRuns?.toString() ?? '';
+      _labelController.text = lock.label ?? '';
+      _selectedChoiceIds
+        ..clear()
+        ..addAll(lock.choiceIds);
+      _message = null;
+    });
+  }
+
+  Future<void> _save() async {
+    if (_submitting || widget.isComputing) {
+      return;
+    }
+    final id = _idController.text.trim();
+    if (id.isEmpty) {
+      setState(() => _message = '锁 ID 不能为空。');
+      return;
+    }
+    if (_selectedChoiceIds.isEmpty) {
+      setState(() => _message = '请至少选择一个当前合法变体。');
+      return;
+    }
+    int? parseBound(String raw, String name) {
+      final text = raw.trim();
+      if (text.isEmpty) {
+        return null;
+      }
+      final value = int.tryParse(text);
+      if (value == null || value < 0) {
+        throw FormatException('$name 必须是非负整数。');
+      }
+      return value;
+    }
+
+    int? minRuns;
+    int? maxRuns;
+    try {
+      minRuns = parseBound(_minController.text, '最少场次');
+      maxRuns = parseBound(_maxController.text, '最多场次');
+    } on FormatException catch (error) {
+      setState(() => _message = error.message);
+      return;
+    }
+    if (minRuns == null && maxRuns == null) {
+      setState(() => _message = '至少填写最少或最多场次之一。');
+      return;
+    }
+    if (minRuns != null && maxRuns != null && maxRuns < minRuns) {
+      setState(() => _message = '最多场次不能小于最少场次。');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _message = null;
+    });
+    try {
+      final ok = await widget.onSaveLock(
+        lockId: id,
+        choiceIds: _selectedChoiceIds.toList()..sort(),
+        minTotalRuns: minRuns,
+        maxTotalRuns: maxRuns,
+        label: _labelController.text.trim().isEmpty
+            ? null
+            : _labelController.text.trim(),
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _submitting = false;
+        _message = ok ? '已保存次数锁 $id。' : '次数锁未通过当前合法变体/范围校验。';
+        if (ok) {
+          _selectedChoiceIds.clear();
+        }
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _submitting = false;
+        _message = '保存失败：$error';
+      });
+    }
+  }
+
+  Future<void> _delete(String lockId) async {
+    if (_submitting || widget.isComputing) {
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _message = null;
+    });
+    try {
+      final ok = await widget.onDeleteLock(lockId);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _submitting = false;
+        _message = ok ? '已删除次数锁 $lockId。' : '未找到要删除的次数锁。';
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _submitting = false;
+        _message = '删除失败：$error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.shebaColors;
+    final options = widget.legalChoices;
+    return ShebaSurfacePanel(
+      key: const Key('planner_run_lock_editor'),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('次数锁', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 6),
+          if (widget.existingLocks.isEmpty)
+            Text(
+              '尚未创建次数锁。选择当前合法变体并填写场次范围后保存。',
+              key: const Key('planner_lock_empty_hint'),
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else
+            for (final lock in widget.existingLocks)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      () {
+                        final done =
+                            widget.completedByLock[lock.lockId] ??
+                            lock.completedRuns;
+                        final min = lock.minTotalRuns;
+                        final max = lock.maxTotalRuns;
+                        final remMin = min == null
+                            ? null
+                            : (min - done < 0 ? 0 : min - done);
+                        return '${lock.lockId}${lock.label == null ? '' : ' · ${lock.label}'}（剩余 ${remMin ?? 0}/${max ?? '∞'}）';
+                      }(),
+                      key: Key('planner_lock_summary_${lock.lockId}'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    OutlinedButton(
+                      key: Key('planner_lock_edit_${lock.lockId}'),
+                      onPressed: _submitting ? null : () => _edit(lock),
+                      child: const Text('编辑'),
+                    ),
+                    OutlinedButton(
+                      key: Key('planner_lock_delete_${lock.lockId}'),
+                      onPressed: _submitting
+                          ? null
+                          : () => _delete(lock.lockId),
+                      child: const Text('删除'),
+                    ),
+                  ],
+                ),
+              ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              _lockLabeled(
+                '锁 ID',
+                SizedBox(
+                  width: 120,
+                  child: TextField(
+                    key: const Key('planner_lock_id_field'),
+                    controller: _idController,
+                    decoration: const InputDecoration(isDense: true),
+                  ),
+                ),
+              ),
+              _lockLabeled(
+                '最少场次',
+                SizedBox(
+                  width: 86,
+                  child: TextField(
+                    key: const Key('planner_lock_min_field'),
+                    controller: _minController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(isDense: true),
+                  ),
+                ),
+              ),
+              _lockLabeled(
+                '最多场次',
+                SizedBox(
+                  width: 86,
+                  child: TextField(
+                    key: const Key('planner_lock_max_field'),
+                    controller: _maxController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(isDense: true),
+                  ),
+                ),
+              ),
+              _lockLabeled(
+                '备注',
+                SizedBox(
+                  width: 150,
+                  child: TextField(
+                    key: const Key('planner_lock_label_field'),
+                    controller: _labelController,
+                    decoration: const InputDecoration(isDense: true),
+                  ),
+                ),
+              ),
+              OutlinedButton(
+                key: const Key('planner_lock_save_button'),
+                onPressed: (widget.isComputing || _submitting) ? null : _save,
+                child: const Text('保存次数锁'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '绑定当前合法变体（仅来自当前草稿编译的候选）：',
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+          const SizedBox(height: 4),
+          if (options.isEmpty)
+            Text(
+              '当前没有可绑定的合法变体（请先获得有效计划）。',
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: <Widget>[
+                for (final option in options)
+                  FilterChip(
+                    key: Key('planner_lock_choice_${option.choiceId}'),
+                    label: Text(option.label),
+                    selected: _selectedChoiceIds.contains(option.choiceId),
+                    onSelected: _submitting
+                        ? null
+                        : (selected) {
+                            setState(() {
+                              if (selected) {
+                                _selectedChoiceIds.add(option.choiceId);
+                              } else {
+                                _selectedChoiceIds.remove(option.choiceId);
+                              }
+                              _message = null;
+                            });
+                          },
+                  ),
+              ],
+            ),
+          if (_message != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _message!,
+              key: const Key('planner_lock_form_message'),
+              style: TextStyle(fontSize: 12, color: colors.dim),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _lockLabeled(String label, Widget child) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: Theme.of(context).textTheme.labelSmall),
+        const SizedBox(height: 3),
+        child,
+      ],
     );
   }
 }

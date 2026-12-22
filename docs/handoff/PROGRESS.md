@@ -75,6 +75,8 @@
 
 | P4.305 | 分段展示实际后排从者/礼装配置（S4） | 03 | VERIFIED | 新增 `PlannerFormationSlotState/PlannerChoiceFormation/PlannerFormationChange` 及 `PlannerProblemContext.choiceFormationById`：装配器按稳定 choiceId 从 `CandidateSegment.members/ceInstances` 与模板槽位角色携带真实槽位/从者/礼装身份；求值逐段计算从者（含实例ID，同名可区分）与礼装（id/名称/满破/助战/有无）差异，不读 bondDeltas；`_StepDetailTile` 首段显示实际配置/开放位人员与礼装（固定前排不重复列出成员，固定槽位礼装变化仍显示），后续显示 `换人`/`礼装变化` 或 `沿用上一步配置`。原始 S4 探针通过（3 段 U→V→沿用，bondDeltas 缺满绊 1003 但 formation 仍含）；新增 `p4_305_formation_detail_test.dart` 2/2（真实 SQLite+QuickJS+ShebaApp 保存重开逐段文本一致；直接控件渲染礼装变化/同名不同实例/沿用/满绊）；规划回归 18 文件 45/45；app analyze 0。CE 真实候选生成 E2E 未覆盖；未测真实账号/Release/实机。证据 `artifacts/P4.305/verification.md`。 |
 
+| P4.306 | 真实用户建锁与进度表单步骤/选择约束（S5/S6/R6） | 03 | VERIFIED | `PlanDraftConfig.userLocks` 入序列化/签名/持久化，装配取 draft.userLocks，锁编辑强制重装配；新增 `saveActiveRunLock/deleteActiveRunLock` 与 `PlannerRunLockEditorPanel`（ID/边界/备注/合法 choice chips/编辑/删除/摘要剩余 n/总）；`recordActivePlanProgress` 校验 step_N 存在且 actualChoice 与该步 event/window/quest 兼容、覆盖锁由实际 choice 推导、修订 1..当前；进度表单按步骤禁用不兼容 choice。新增 `p4_306_run_locks_test` 2/2（真实便携 UI 建 A/B 5/5，记 A=2→3/5、重试 dedupe、编辑、重启保持、UI 撤销 5/5、删除；重叠 lockAB 同计、跨重启第二次独立操作累计、事件去重、快照不变）。p4_206 3/3、p4_103/p4_07 通过；审计 S5/S6 通过；规划回归 20 文件 49/49；analyze 0。未测真实账号/Release/实机、锁失效变体专门 E2E 与不适用锁 UI 文案。证据 `artifacts/P4.306/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

@@ -465,6 +465,7 @@ final class WorkspaceController extends ChangeNotifier {
         const <PlannerStepBreakdown>[];
     PlannerStepBreakdown? matchedStep;
     final explicitChoice = actualChoiceId ?? choiceId;
+    final requestChoices = problem?.request.choices ?? const <SolverChoice>[];
     if (explicitChoice == null) {
       final trailing = RegExp(r'(\d+)$').firstMatch(stepId)?.group(1);
       final parsedIndex = trailing == null ? null : int.tryParse(trailing);
@@ -492,27 +493,100 @@ final class WorkspaceController extends ChangeNotifier {
       }
       matchedStep ??= steps.length == 1 ? steps.first : null;
     }
+    // P4.306: when real plan steps exist, numeric step ids must exist and an
+    // explicit actual choice must be a legal compiled choice compatible with
+    // that step's event/quest/window. step_0 + another stage is rejected.
+    PlannerStepBreakdown? stepForValidation;
+    if (steps.isNotEmpty) {
+      if (explicitChoice != null) {
+        final trailing = RegExp(r'(\d+)$').firstMatch(stepId)?.group(1);
+        final parsedIndex = trailing == null ? null : int.tryParse(trailing);
+        final isIndexedStep =
+            stepId.toLowerCase().startsWith('step_') && parsedIndex != null;
+        if (isIndexedStep) {
+          if (parsedIndex < 0 || parsedIndex >= steps.length) {
+            return false;
+          }
+          stepForValidation = steps[parsedIndex];
+        } else {
+          stepForValidation = steps
+              .where(
+                (s) =>
+                    s.choiceId == stepId ||
+                    s.questId == stepId ||
+                    (s.choiceId.isNotEmpty && stepId.contains(s.choiceId)),
+              )
+              .firstOrNull;
+        }
+      } else {
+        stepForValidation = matchedStep;
+        if (stepForValidation == null) {
+          return false;
+        }
+      }
+    }
+    if (explicitChoice != null && problem != null) {
+      final choice = requestChoices
+          .where((c) => c.id == explicitChoice)
+          .firstOrNull;
+      if (choice == null) {
+        return false;
+      }
+      if (stepForValidation != null) {
+        final stepRef = requestChoices
+            .where((c) => c.id == stepForValidation!.choiceId)
+            .firstOrNull;
+        final expectedWindow = stepForValidation.windowId.isNotEmpty
+            ? stepForValidation.windowId
+            : (stepRef?.window ?? '');
+        final expectedEvent = stepForValidation.eventId.isNotEmpty
+            ? stepForValidation.eventId
+            : (stepRef?.event ?? '');
+        final expectedQuest = stepForValidation.questId.isNotEmpty
+            ? stepForValidation.questId
+            : (stepRef?.quest ?? '');
+        if ((expectedWindow.isNotEmpty && choice.window != expectedWindow) ||
+            (expectedEvent.isNotEmpty && choice.event != expectedEvent) ||
+            (expectedQuest.isNotEmpty && choice.quest != expectedQuest)) {
+          return false;
+        }
+      }
+    }
     final resolvedChoiceId =
         explicitChoice ??
         matchedStep?.choiceId ??
-        ((problem?.request.choices.any((c) => c.id == stepId) ?? false)
+        ((requestChoices.any((c) => c.id == stepId))
             ? stepId
-            : ((problem?.request.choices.length ?? 0) == 1
-                  ? problem!.request.choices.first.id
-                  : ''));
-    final resolvedLocks = applicableLockIds != null
-        ? <String>{
-            for (final id in applicableLockIds)
-              if (id.trim().isNotEmpty) id,
-          }
-        : <String>{
-            for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
-              if (resolvedChoiceId.isNotEmpty &&
-                  lock.choiceIds.contains(resolvedChoiceId))
-                lock.lockId,
-          };
+            : (requestChoices.length == 1 ? requestChoices.first.id : ''));
+    if (resolvedChoiceId.isEmpty) {
+      return false;
+    }
+    if (problem != null &&
+        requestChoices.isNotEmpty &&
+        !requestChoices.any((c) => c.id == resolvedChoiceId)) {
+      return false;
+    }
+    // Covering locks are derived from the actual compiled choice; callers may
+    // not inject locks that do not cover that choice.
+    final coveringLocks = <String>{
+      for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
+        if (lock.choiceIds.contains(resolvedChoiceId)) lock.lockId,
+    };
+    if (applicableLockIds != null) {
+      for (final id in applicableLockIds) {
+        if (id.trim().isNotEmpty && !coveringLocks.contains(id)) {
+          return false;
+        }
+      }
+    }
+    final resolvedLocks = coveringLocks;
     final resolvedRevision = planRevision ?? problem?.planRevision ?? 1;
     if (resolvedRevision < 1) {
+      return false;
+    }
+    if (planRevision != null &&
+        problem != null &&
+        planRevision > problem.planRevision) {
       return false;
     }
 
@@ -998,7 +1072,14 @@ final class WorkspaceController extends ChangeNotifier {
     final ids = draft.events.isEmpty
         ? scope.selectedEventIds
         : _draftSelectedEventIds(draft.events);
-    return (ids.map((id) => id.value).toList()..sort()).join(',');
+    final lockPart = (draft.userLocks.toList()
+          ..sort((a, b) => a.lockId.compareTo(b.lockId)))
+        .map(
+          (l) =>
+              '${l.lockId}:${l.minTotalRuns ?? ''}..${l.maxTotalRuns ?? ''}:${l.label ?? ''}:${(l.choiceIds.toList()..sort()).join('+')}',
+        )
+        .join(';');
+    return '${(ids.map((id) => id.value).toList()..sort()).join(',')}|L$lockPart';
   }
 
   EventDropResolution _resolveEventDropResolution({
@@ -1149,7 +1230,9 @@ final class WorkspaceController extends ChangeNotifier {
       rewardBaselines: rewardBaselines,
       preservedLocks:
           replan?.locks ?? existing?.request.locks ?? const <SolverLock>[],
-      preservedUserLocks: existing?.userLocks ?? const <RunLockSpec>[],
+      // P4.306: draft-persisted user locks are the source of truth so locks
+      // created in the UI survive edits, save/reopen and replans.
+      preservedUserLocks: draft.userLocks,
       preservedScriptAttachments:
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
       runAtUtc: _effectiveEventEvaluationTimeUtc,
@@ -5395,6 +5478,88 @@ final class WorkspaceController extends ChangeNotifier {
     }
     notifyListeners();
     await _evaluateTab(current.key);
+  }
+
+  /// P4.306: creates or edits a user run-count lock on the active draft.
+  /// Choice ids must be legal compiled choices of the current problem, and the
+  /// lock is persisted inside the saved draft together with its bounds.
+  Future<bool> saveActiveRunLock({
+    required String lockId,
+    required List<String> choiceIds,
+    int? minTotalRuns,
+    int? maxTotalRuns,
+    String? label,
+  }) async {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null || tab.planDraft == null) {
+      return false;
+    }
+    final problem = _problemForActiveDraft(key);
+    if (problem == null) {
+      return false;
+    }
+    final id = lockId.trim();
+    if (id.isEmpty) {
+      return false;
+    }
+    final legalIds = <String>{
+      for (final choice in problem.request.choices) choice.id,
+    };
+    final selected = choiceIds.toSet().toList()..sort();
+    if (selected.isEmpty || selected.any((choice) => !legalIds.contains(choice))) {
+      return false;
+    }
+    if ((minTotalRuns != null && minTotalRuns < 0) ||
+        (maxTotalRuns != null && maxTotalRuns < 0) ||
+        (minTotalRuns != null &&
+            maxTotalRuns != null &&
+            maxTotalRuns < minTotalRuns)) {
+      return false;
+    }
+    if (minTotalRuns == null && maxTotalRuns == null) {
+      return false;
+    }
+    final RunLockSpec spec;
+    try {
+      spec = RunLockSpec(
+        lockId: id,
+        choiceIds: selected,
+        minTotalRuns: minTotalRuns,
+        maxTotalRuns: maxTotalRuns,
+        label: (label == null || label.trim().isEmpty) ? null : label.trim(),
+      );
+    } on ShebaError {
+      return false;
+    }
+    final nextLocks = <RunLockSpec>[
+      for (final existing in tab.planDraft!.userLocks)
+        if (existing.lockId != id) existing,
+      spec,
+    ];
+    await updateActivePlanDraft(
+      (draft) => draft.copyWith(userLocks: nextLocks),
+    );
+    return true;
+  }
+
+  Future<bool> deleteActiveRunLock(String lockId) async {
+    final tab = activeTab;
+    if (tab == null || tab.planDraft == null) {
+      return false;
+    }
+    final existing = tab.planDraft!.userLocks;
+    if (!existing.any((lock) => lock.lockId == lockId)) {
+      return false;
+    }
+    final nextLocks = <RunLockSpec>[
+      for (final lock in existing)
+        if (lock.lockId != lockId) lock,
+    ];
+    await updateActivePlanDraft(
+      (draft) => draft.copyWith(userLocks: nextLocks),
+    );
+    return true;
   }
 
   Future<void> undoActiveEdit() async {

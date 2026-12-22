@@ -440,6 +440,18 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 5. **验收实测**：原始审计 `review_flow_test.dart --plain-name "probe S4"` 通过：3 段文本含 `位置 4（可调羁绊位）：U计分从者（#1001）`、`换人 … U…#1001 → V…#1002`、`沿用上一步配置`；bondDeltas `[{1001:100},{1002:100},{1002:100}]`（1003 满绊不在增量但仍在 formation）。新增 `p4_305_formation_detail_test.dart` 2/2：真实生产链路（临时 SQLite/合成导出/真实 QuickJS/`ShebaApp`）断言配置逐段= `[1001,1002,1002]`、UI 文本可见、保存→卸载→同 DB 重开后逐段文本一致；直接渲染 `PlannerStepDetailList` 验证礼装变化（无→月灵髓液满破、午茶→贝拉丽莎满破助战）、同名不同实例 `#1001→#1002`、首段不重复固定前排成员、无变化沿用文案。app 规划回归 18 文件 45/45；app analyze 0。证据 `artifacts/P4.305/verification.md`。
 6. **未测**：CE 变化仅覆盖差异层与控件渲染层，端到端夹具未含由真实目录 CE 规则生成的礼装候选；真实账号/Release/实机未测。
 
+### P4.306 真实用户建锁与进度表单步骤/选择约束（S5/S6/R6）
+
+**范围**：次数锁正式创建/编辑/持久化入口；进度登记与覆盖锁校验；不改变求解目标/回放算法。
+
+1. 草稿模型 `PlanDraftConfig.userLocks`：`RunLockSpec` 列表进入 copyWith/deepCopy/toJson/fromJson/相等性/computeInputSignature，随 `saveActiveTab` 持久化；`_draftSelectionSignature` 纳入锁 id/边界/label/choiceIds，锁编辑后强制重装配。
+2. 控制器：`saveActiveRunLock` 校验锁 ID、choiceIds 必须全属当前 `request.choices`、边界非负且 max≥min、至少一个边界，经 `RunLockSpec` 校验后写入活动草稿并触发重求值；`deleteActiveRunLock`。装配 `preservedUserLocks` 改取 `draft.userLocks`（草稿为真相源）。
+3. `recordActivePlanProgress` 二次校验：数字 `step_N` 必须存在；显式 actualChoiceId 必须是当前合法 choice 且与该步骤 event/window/quest 兼容（步骤缺字段时回退其 choice 字段；非数字 legacy stepId 兼容）；禁止 `step_0` + 别关 choice 落库。覆盖锁由实际 choice 推导（`lock.choiceIds.contains(resolvedChoiceId)`），调用方传非覆盖 lockId 拒绝；修订须 1..当前 planRevision（历史修订可补记）。
+4. 进度表单：`PlannerProgressChoiceOption` 来自当前 problem.request.choices；按所选步骤过滤，不兼容选项禁用而非可选；切换步骤重置 choice；锁勾选覆盖由控制器推导。
+5. UI：新增 `PlannerRunLockEditorPanel`（key `planner_run_lock_editor`）：现有锁摘要（`planner_lock_summary_<id>`，剩余=min-completed / maxTotalRuns）、编辑 `planner_lock_edit_<id>`、删除 `planner_lock_delete_<id>`、ID/min/max/备注输入、合法变体 FilterChip `planner_lock_choice_<choiceId>`、保存 `planner_lock_save_button`、消息 `planner_lock_form_message`；保存成功清空选择。workspace_view 从当前编译步骤 choice 与现有锁 choice 构造选项。
+6. **验收实测**：`p4_306_run_locks_test.dart` 2/2：真实便携 SQLite+合成目录+QuickJS+`ShebaApp` 页面建 A/B(5/5) 并通过 UI 记 A=2 → SQLite events=1、映射 A=2/B=0、摘要 `剩余 3/5`；同 eventId 重试 false 仍 3/5；编辑备注、保存重启后锁与 3/5 保持、UI 撤销回 5/5、删除 lockB；第二例建重叠 `lockAB` 覆盖 A/B，记 A 2 后 lockA=2、lockAB=2、lockB=0，重开后新操作再记 1 累计 3（events 2 个不同 id），重复 dedupe 仍 3，快照 6501 仍 0。`p4_206_progress_test` 3/3、`p4_103`、`p4_07` 通过；审计 S5 探针通过（`saved=[] inserted=false count=0`）、S6 默认空集通过；规划回归 20 文件 49/49；app analyze 0。证据 `artifacts/P4.306/verification.md`。
+7. **未测**：真实账号/Release/实机；模板/事件变化致锁 choice 失效后重编译排除的专门 E2E；不适用锁的专门 UI 文案（仅控制器拒绝验证）。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

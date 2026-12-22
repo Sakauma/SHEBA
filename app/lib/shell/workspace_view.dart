@@ -3652,6 +3652,40 @@ final class _PrimaryPlanColumn extends StatelessWidget {
         : controller.adoptedStepsForTab(activeTab.key);
     final hasAnyEvents = draft.events.isNotEmpty;
     final noSelectedEvents = hasAnyEvents && draft.selectedEventCount == 0;
+    final activeProblem = controller.activeAccountKey == null
+        ? null
+        : controller.plannerProblemForAccount(controller.activeAccountKey!);
+    final availableChoiceIds = <String>{
+      for (final step
+          in payload?.stepBreakdowns ?? const <PlannerStepBreakdown>[])
+        if (step.choiceId.isNotEmpty) step.choiceId,
+      for (final lock in activeProblem?.userLocks ?? const <RunLockSpec>[])
+        ...lock.choiceIds,
+    };
+    final choiceById = <String, SolverChoice>{
+      for (final c
+          in activeProblem?.request.choices ?? const <SolverChoice>[])
+        c.id: c,
+    };
+    final progressChoices = <PlannerProgressChoiceOption>[];
+    for (final id in availableChoiceIds) {
+      final c = choiceById[id];
+      if (c == null) {
+        continue;
+      }
+      progressChoices.add(
+        PlannerProgressChoiceOption(
+          choiceId: id,
+          eventId: c.event,
+          windowId: c.window,
+          questId: c.quest,
+          teamId: c.team,
+          label:
+              '${activeProblem?.labelForTeam(c.team) ?? c.team} · '
+              '${activeProblem?.labelForQuest(c.quest) ?? c.quest}',
+        ),
+      );
+    }
 
     final chartData = _buildChartData(draft.metric, curve);
     final selectedPoint = _selectPoint(curve, draft.budgetUnits);
@@ -3694,6 +3728,8 @@ final class _PrimaryPlanColumn extends StatelessWidget {
                     .plannerProblemForAccount(controller.activeAccountKey!)
                     ?.userLocks ??
                 const <RunLockSpec>[],
+            legalChoices: progressChoices,
+            completedByLock: controller.activeCompletedRunsByLockId,
             allocateOperationId: controller.allocateExecutionOperationId,
             onRecordProgress: (submission) =>
                 controller.recordActivePlanProgress(
@@ -3708,6 +3744,27 @@ final class _PrimaryPlanColumn extends StatelessWidget {
                 unawaited(controller.revertLastActivePlanProgress()),
             onReplanSnapshot: () =>
                 unawaited(controller.replanActiveTabFromLatestSnapshot()),
+          ),
+          PlannerRunLockEditorPanel(
+            isComputing: isComputing,
+            existingLocks: activeProblem?.userLocks ?? const <RunLockSpec>[],
+            legalChoices: progressChoices,
+            completedByLock: controller.activeCompletedRunsByLockId,
+            onSaveLock:
+                ({
+                  required String lockId,
+                  required List<String> choiceIds,
+                  int? minTotalRuns,
+                  int? maxTotalRuns,
+                  String? label,
+                }) => controller.saveActiveRunLock(
+                  lockId: lockId,
+                  choiceIds: choiceIds,
+                  minTotalRuns: minTotalRuns,
+                  maxTotalRuns: maxTotalRuns,
+                  label: label,
+                ),
+            onDeleteLock: controller.deleteActiveRunLock,
           ),
           const SizedBox(height: 12),
         ],

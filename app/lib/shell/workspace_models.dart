@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'package:sheba_contracts/sheba_contracts.dart';
+import 'package:sheba_optimizer/sheba_optimizer.dart';
 
 import '../features/planner/planner_models.dart';
 
@@ -355,10 +356,12 @@ final class PlanDraftConfig {
     this.budgetUnitLabel = '枚',
     List<PlanEventToggle> events = const [],
     List<PlanTargetLine> targets = const [],
+    List<RunLockSpec> userLocks = const <RunLockSpec>[],
     this.baseSnapshotId,
     this.effectiveInputHash,
   }) : events = List<PlanEventToggle>.unmodifiable(events),
-       targets = List<PlanTargetLine>.unmodifiable(targets);
+       targets = List<PlanTargetLine>.unmodifiable(targets),
+       userLocks = List<RunLockSpec>.unmodifiable(userLocks);
 
   final PlannerPreferenceMode mode;
   final ChartMetricKind metric;
@@ -370,6 +373,9 @@ final class PlanDraftConfig {
   final String budgetUnitLabel;
   final List<PlanEventToggle> events;
   final List<PlanTargetLine> targets;
+  /// User-created run-count locks bound to legal compiled choice ids of this
+  /// draft. Persisted with the draft so save/reopen keeps the same locks.
+  final List<RunLockSpec> userLocks;
   final String? baseSnapshotId;
   final String? effectiveInputHash;
 
@@ -381,7 +387,13 @@ final class PlanDraftConfig {
         .map((e) => '${e.eventId}:${e.selected ? 1 : 0}:${e.hasStats ? 1 : 0}')
         .join(',');
     final tgtPart = targets.map((t) => '${t.itemId}:${t.requested}').join(',');
-    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|$budgetStep|$budgetUnitLabel|${baseSnapshotId ?? ''}|${effectiveInputHash ?? ''}|$evPart|$tgtPart';
+    final lockPart = userLocks
+        .map(
+          (l) =>
+              '${l.lockId}:${l.minTotalRuns ?? ''}..${l.maxTotalRuns ?? ''}:${l.choiceIds.join('+')}',
+        )
+        .join(';');
+    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|$budgetStep|$budgetUnitLabel|${baseSnapshotId ?? ''}|${effectiveInputHash ?? ''}|$evPart|$tgtPart|L$lockPart';
   }
 
   PlanDraftConfig deepCopy() {
@@ -396,6 +408,7 @@ final class PlanDraftConfig {
       budgetUnitLabel: budgetUnitLabel,
       events: [for (final e in events) e.copyWith()],
       targets: [for (final t in targets) t.copyWith()],
+      userLocks: userLocks,
       baseSnapshotId: baseSnapshotId,
       effectiveInputHash: effectiveInputHash,
     );
@@ -412,6 +425,7 @@ final class PlanDraftConfig {
     String? budgetUnitLabel,
     List<PlanEventToggle>? events,
     List<PlanTargetLine>? targets,
+    List<RunLockSpec>? userLocks,
     String? baseSnapshotId,
     String? effectiveInputHash,
     bool clearEffectiveInputHash = false,
@@ -427,6 +441,7 @@ final class PlanDraftConfig {
       budgetUnitLabel: budgetUnitLabel ?? this.budgetUnitLabel,
       events: events ?? [for (final e in this.events) e.copyWith()],
       targets: targets ?? [for (final t in this.targets) t.copyWith()],
+      userLocks: userLocks ?? this.userLocks,
       baseSnapshotId: baseSnapshotId ?? this.baseSnapshotId,
       effectiveInputHash: clearEffectiveInputHash
           ? null
@@ -445,6 +460,17 @@ final class PlanDraftConfig {
     'budgetUnitLabel': budgetUnitLabel,
     'events': [for (final e in events) e.toJson()],
     'targets': [for (final t in targets) t.toJson()],
+    'userLocks': [
+      for (final lock in userLocks)
+        <String, Object?>{
+          'lockId': lock.lockId,
+          'choiceIds': lock.choiceIds,
+          if (lock.minTotalRuns != null) 'minTotalRuns': lock.minTotalRuns,
+          if (lock.maxTotalRuns != null) 'maxTotalRuns': lock.maxTotalRuns,
+          if (lock.label != null) 'label': lock.label,
+          if (lock.completedRuns != 0) 'completedRuns': lock.completedRuns,
+        },
+    ],
     'baseSnapshotId': baseSnapshotId,
     'effectiveInputHash': effectiveInputHash,
   };
@@ -478,6 +504,12 @@ final class PlanDraftConfig {
             Map<String, Object?>.from(item! as Map<Object?, Object?>),
           ),
       ],
+      userLocks: <RunLockSpec>[
+        for (final raw in (json['userLocks'] as List<Object?>?) ?? const [])
+          _runLockSpecFromJson(
+            Map<String, Object?>.from(raw! as Map<Object?, Object?>),
+          ),
+      ],
       baseSnapshotId: json['baseSnapshotId'] as String?,
       effectiveInputHash: json['effectiveInputHash'] as String?,
     );
@@ -502,7 +534,8 @@ final class PlanDraftConfig {
         baseSnapshotId != other.baseSnapshotId ||
         effectiveInputHash != other.effectiveInputHash ||
         events.length != other.events.length ||
-        targets.length != other.targets.length) {
+        targets.length != other.targets.length ||
+        userLocks.length != other.userLocks.length) {
       return false;
     }
     for (var i = 0; i < events.length; i++) {
@@ -512,6 +545,11 @@ final class PlanDraftConfig {
     }
     for (var i = 0; i < targets.length; i++) {
       if (targets[i] != other.targets[i]) {
+        return false;
+      }
+    }
+    for (var i = 0; i < userLocks.length; i++) {
+      if (!_sameRunLock(userLocks[i], other.userLocks[i])) {
         return false;
       }
     }
@@ -532,7 +570,44 @@ final class PlanDraftConfig {
     effectiveInputHash,
     Object.hashAll(events),
     Object.hashAll(targets),
+    Object.hashAll(
+      userLocks.map(
+        (l) => Object.hash(
+          l.lockId,
+          l.minTotalRuns,
+          l.maxTotalRuns,
+          Object.hashAll(l.choiceIds),
+        ),
+      ),
+    ),
   );
+}
+
+RunLockSpec _runLockSpecFromJson(Map<String, Object?> json) => RunLockSpec(
+  lockId: (json['lockId'] as String?) ?? '',
+  choiceIds: <String>[
+    for (final c in (json['choiceIds'] as List<Object?>?) ?? const <Object?>[])
+      '$c',
+  ],
+  minTotalRuns: (json['minTotalRuns'] as num?)?.toInt(),
+  maxTotalRuns: (json['maxTotalRuns'] as num?)?.toInt(),
+  completedRuns: (json['completedRuns'] as num?)?.toInt() ?? 0,
+  label: json['label'] as String?,
+);
+
+bool _sameRunLock(RunLockSpec a, RunLockSpec b) {
+  if (a.lockId != b.lockId ||
+      a.minTotalRuns != b.minTotalRuns ||
+      a.maxTotalRuns != b.maxTotalRuns ||
+      a.choiceIds.length != b.choiceIds.length) {
+    return false;
+  }
+  for (var i = 0; i < a.choiceIds.length; i++) {
+    if (a.choiceIds[i] != b.choiceIds[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /// Open object tab in the desktop workspace.
