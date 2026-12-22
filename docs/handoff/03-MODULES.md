@@ -429,6 +429,17 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
    - 100 人压力：8192 候选 truncated；draft 639ms；立即改 mode 取消并重算累计 5851ms；再改 AP 预算并延迟曲线累计 17333ms；`candidate`、runs=1；切走并丢弃新草稿不复活、迟到结果不覆盖、最终签名与当前草稿一致；RSS 289→375MiB。
 6. **回归**：Node optimizer+windows 27/27（含 120 seeded 独立整数穷举）；Dart optimizer 28/28、solver_js 3/3、js_host 4/4；app 规划回归 18 文件 45/45；app analyze 0。未新增 S8 专门的第二窗口/返还/锁/CE/低 Cost/R9 变体端到端用例（由既有 optimizer 套件覆盖），未测真实账号/Release/实机。证据 `artifacts/P4.304/verification.md`。
 
+### P4.305 分段展示实际后排从者/礼装配置（S4）
+
+**范围**：纯展示与配置身份携带；求解/回放/候选生成语义未改。
+
+1. 模型：`PlannerFormationSlotState`（slotIndex、roleCode/Label、实际 servantId/Name、ceId/Name、ceIsMlb、ceIsSupport）、`PlannerChoiceFormation`（templateId/revision/name、slots、formationFingerprint）、`PlannerFormationChange`（槽位旧→新从者/礼装及满破/助战差异）；`PlannerStepBreakdown` 增 `formation`/`formationChanges`；`PlannerProblemContext.choiceFormationById`。
+2. 装配：`PlannerProblemAssembler` 以候选段 `choiceId` 为键，从 `CandidateSegment.members`（6 槽）、`ceInstances`（CePlacement）与模板 `TeamSlotSpec.role` 构造真实槽位/礼装配置，名称取 `catalog.servantsById`/`craftEssencesById`。
+3. 求值：`_deriveStepBreakdowns` 用 `problem.choiceFormationById[choiceId]` 取当段配置，并对相邻段比较从者身份（含实例 ID，区分同名）与礼装（ID/名称/满破/助战/有无）；首段不产生 diff，后续无变化为空；不读 `bondDeltas` 推断配置，满羁绊固定从者仍保留在 formation 中。
+4. UI：`_StepDetailTile` 新增 `planner_step_formation_<index>` Text：首段显示实际配置（模板名/修订）、非固定槽位实际从者 `名（#ID）`、角色与礼装、固定槽位实际礼装（不重复列出固定前排成员）；后续显示 `换人 · 位置…`、`礼装变化 · 位置…`；无变化显示 `沿用上一步配置（无换人、无礼装变化）`。关卡/模板/场次/苹果/收益保持原控件。
+5. **验收实测**：原始审计 `review_flow_test.dart --plain-name "probe S4"` 通过：3 段文本含 `位置 4（可调羁绊位）：U计分从者（#1001）`、`换人 … U…#1001 → V…#1002`、`沿用上一步配置`；bondDeltas `[{1001:100},{1002:100},{1002:100}]`（1003 满绊不在增量但仍在 formation）。新增 `p4_305_formation_detail_test.dart` 2/2：真实生产链路（临时 SQLite/合成导出/真实 QuickJS/`ShebaApp`）断言配置逐段= `[1001,1002,1002]`、UI 文本可见、保存→卸载→同 DB 重开后逐段文本一致；直接渲染 `PlannerStepDetailList` 验证礼装变化（无→月灵髓液满破、午茶→贝拉丽莎满破助战）、同名不同实例 `#1001→#1002`、首段不重复固定前排成员、无变化沿用文案。app 规划回归 18 文件 45/45；app analyze 0。证据 `artifacts/P4.305/verification.md`。
+6. **未测**：CE 变化仅覆盖差异层与控件渲染层，端到端夹具未含由真实目录 CE 规则生成的礼装候选；真实账号/Release/实机未测。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

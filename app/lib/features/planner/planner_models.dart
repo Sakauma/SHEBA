@@ -43,6 +43,8 @@ final class PlannerProblemContext {
     Map<String, DateTime> windowDateUtcById = const <String, DateTime>{},
     List<ByproductProjection> byproducts = const <ByproductProjection>[],
     Map<String, String> choiceIdBySignature = const <String, String>{},
+    Map<String, PlannerChoiceFormation> choiceFormationById =
+        const <String, PlannerChoiceFormation>{},
     List<ReplanMaterialBaseline> materialBaselines =
         const <ReplanMaterialBaseline>[],
     List<RunLockSpec> userLocks = const <RunLockSpec>[],
@@ -66,6 +68,9 @@ final class PlannerProblemContext {
        byproducts = List<ByproductProjection>.unmodifiable(byproducts),
        choiceIdBySignature = Map<String, String>.unmodifiable(
          choiceIdBySignature,
+       ),
+       choiceFormationById = Map<String, PlannerChoiceFormation>.unmodifiable(
+         choiceFormationById,
        ),
        materialBaselines = List<ReplanMaterialBaseline>.unmodifiable(
          materialBaselines,
@@ -100,6 +105,9 @@ final class PlannerProblemContext {
   final Map<String, DateTime> windowDateUtcById;
   final List<ByproductProjection> byproducts;
   final Map<String, String> choiceIdBySignature;
+  /// Actual formation per compiled solver choice identity (stable across
+  /// replans because it is keyed by the same choiceId in the request).
+  final Map<String, PlannerChoiceFormation> choiceFormationById;
   final List<ReplanMaterialBaseline> materialBaselines;
   final List<RunLockSpec> userLocks;
   final List<PlanScriptAttachment> scriptAttachments;
@@ -135,6 +143,7 @@ final class PlannerProblemContext {
       windowDateUtcById: windowDateUtcById,
       byproducts: byproducts,
       choiceIdBySignature: choiceIdBySignature,
+      choiceFormationById: choiceFormationById,
       materialBaselines: materialBaselines,
       userLocks: userLocks ?? this.userLocks,
       scriptAttachments: scriptAttachments ?? this.scriptAttachments,
@@ -183,6 +192,95 @@ final class PlannerBondStoneCrossing {
   final DateTime? estimatedDateUtc;
 }
 
+/// One real slot of a compiled candidate segment: template role, actual
+/// servant instance and equipped craft essence. Carried by stable choice
+/// identity, never reconstructed from display names or bond deltas.
+final class PlannerFormationSlotState {
+  const PlannerFormationSlotState({
+    required this.slotIndex,
+    required this.roleCode,
+    required this.roleLabel,
+    this.servantId,
+    this.servantName,
+    this.ceId,
+    this.ceName,
+    this.ceIsMlb = false,
+    this.ceIsSupport = false,
+  });
+
+  final int slotIndex;
+  final String roleCode;
+  final String roleLabel;
+  final String? servantId;
+  final String? servantName;
+  final String? ceId;
+  final String? ceName;
+  final bool ceIsMlb;
+  final bool ceIsSupport;
+}
+
+/// Complete actual formation for one compiled choice identity.
+final class PlannerChoiceFormation {
+  PlannerChoiceFormation({
+    required this.templateId,
+    required this.templateRevision,
+    required this.templateName,
+    required List<PlannerFormationSlotState> slots,
+    this.formationFingerprint = '',
+  }) : slots = List<PlannerFormationSlotState>.unmodifiable(slots);
+
+  final String templateId;
+  final int templateRevision;
+  final String templateName;
+  final List<PlannerFormationSlotState> slots;
+  final String formationFingerprint;
+}
+
+/// Slot/CE difference between a step and the preceding step. First segments
+/// carry the full open-position configuration in [PlannerStepBreakdown.formation].
+final class PlannerFormationChange {
+  const PlannerFormationChange({
+    required this.slotIndex,
+    required this.roleLabel,
+    this.previousServantId,
+    this.previousServantName,
+    this.servantId,
+    this.servantName,
+    this.previousCeId,
+    this.previousCeName,
+    this.previousCeIsMlb = false,
+    this.previousCeIsSupport = false,
+    this.ceId,
+    this.ceName,
+    this.ceIsMlb = false,
+    this.ceIsSupport = false,
+  });
+
+  final int slotIndex;
+  final String roleLabel;
+  final String? previousServantId;
+  final String? previousServantName;
+  final String? servantId;
+  final String? servantName;
+  final String? previousCeId;
+  final String? previousCeName;
+  final bool previousCeIsMlb;
+  final bool previousCeIsSupport;
+  final String? ceId;
+  final String? ceName;
+  final bool ceIsMlb;
+  final bool ceIsSupport;
+
+  bool get servantChanged =>
+      previousServantId != servantId || previousServantName != servantName;
+
+  bool get ceChanged =>
+      previousCeId != ceId ||
+      previousCeName != ceName ||
+      previousCeIsMlb != ceIsMlb ||
+      previousCeIsSupport != ceIsSupport;
+}
+
 /// Per-segment execution delta derived strictly by differencing consecutive
 /// `plan.steps[i].after` cumulative states (`docs/handoff/02-OPTIMIZER.md`).
 final class PlannerStepBreakdown {
@@ -209,6 +307,9 @@ final class PlannerStepBreakdown {
     required Map<String, double> byproductDeltas,
     required Map<String, int> bondDeltas,
     required List<PlannerBondStoneCrossing> crossedStones,
+    this.formation,
+    List<PlannerFormationChange> formationChanges =
+        const <PlannerFormationChange>[],
   }) : applesUsedDelta = Map<String, int>.unmodifiable(applesUsedDelta),
        applesReturnedDelta = Map<String, int>.unmodifiable(applesReturnedDelta),
        materialDeltas = Map<String, double>.unmodifiable(materialDeltas),
@@ -216,7 +317,9 @@ final class PlannerStepBreakdown {
        bondDeltas = Map<String, int>.unmodifiable(bondDeltas),
        crossedStones = List<PlannerBondStoneCrossing>.unmodifiable(
          crossedStones,
-       );
+       ),
+       formationChanges =
+           List<PlannerFormationChange>.unmodifiable(formationChanges);
 
   final int stepIndex;
   final String choiceId;
@@ -240,6 +343,11 @@ final class PlannerStepBreakdown {
   final Map<String, double> byproductDeltas;
   final Map<String, int> bondDeltas;
   final List<PlannerBondStoneCrossing> crossedStones;
+  /// Actual slot/role/servant/CE configuration for this segment's choice.
+  final PlannerChoiceFormation? formation;
+  /// Changes relative to the previous segment; empty on the first segment or
+  /// when the configuration is fully carried over.
+  final List<PlannerFormationChange> formationChanges;
 
   int get totalBondDelta => bondDeltas.values.fold<int>(0, (sum, v) => sum + v);
 }

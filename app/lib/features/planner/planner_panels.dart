@@ -466,6 +466,63 @@ final class _StepDetailTile extends StatelessWidget {
         )
         .join('，');
 
+    String servantLabel(String? id, String? name) =>
+        id == null ? '空位' : '${name ?? id}（#$id）';
+    String ceLabel(String? id, String? name, bool mlb, bool support) {
+      if (id == null) {
+        return '无礼装';
+      }
+      return '${name ?? id}（#$id${mlb ? ' · 满破' : ''}${support ? ' · 助战' : ''}）';
+    }
+
+    final formation = step.formation;
+    final formationLines = <String>[];
+    if (formation != null) {
+      formationLines.add(
+        '实际配置：${formation.templateName}（r${formation.templateRevision}）',
+      );
+      if (step.stepIndex == 0) {
+        var listedOpen = false;
+        for (final s in formation.slots) {
+          if (s.roleCode == 'fixed_owned') {
+            continue;
+          }
+          listedOpen = true;
+          final servant =
+              '${servantLabel(s.servantId, s.servantName)}${s.ceId == null ? '' : ' · 礼装 ${ceLabel(s.ceId, s.ceName, s.ceIsMlb, s.ceIsSupport)}'}';
+          formationLines.add(
+            '位置 ${s.slotIndex + 1}（${s.roleLabel}）：$servant',
+          );
+        }
+        if (!listedOpen) {
+          formationLines.add('固定前排沿用模板配置（无开放位变更）');
+        }
+        for (final s in formation.slots) {
+          if (s.roleCode != 'fixed_owned' || s.ceId == null) {
+            continue;
+          }
+          formationLines.add(
+            '礼装 · 位置 ${s.slotIndex + 1}（${s.roleLabel}）：${ceLabel(s.ceId, s.ceName, s.ceIsMlb, s.ceIsSupport)}',
+          );
+        }
+      } else if (step.formationChanges.isEmpty) {
+        formationLines.add('沿用上一步配置（无换人、无礼装变化）');
+      } else {
+        for (final c in step.formationChanges) {
+          if (c.servantChanged) {
+            formationLines.add(
+              '换人 · 位置 ${c.slotIndex + 1}（${c.roleLabel}）：${servantLabel(c.previousServantId, c.previousServantName)} → ${servantLabel(c.servantId, c.servantName)}',
+            );
+          }
+          if (c.ceChanged) {
+            formationLines.add(
+              '礼装变化 · 位置 ${c.slotIndex + 1}（${c.roleLabel}）：${ceLabel(c.previousCeId, c.previousCeName, c.previousCeIsMlb, c.previousCeIsSupport)} → ${ceLabel(c.ceId, c.ceName, c.ceIsMlb, c.ceIsSupport)}',
+            );
+          }
+        }
+      }
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -504,6 +561,14 @@ final class _StepDetailTile extends StatelessWidget {
             '预计掉落：$materialDropText',
             key: Key('planner_step_drops_${step.stepIndex}'),
             style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+        if (formationLines.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            formationLines.join('\n'),
+            key: Key('planner_step_formation_${step.stepIndex}'),
+            style: TextStyle(fontSize: 12, color: colors.dim),
           ),
         ],
         if (byproductText.isNotEmpty) ...[

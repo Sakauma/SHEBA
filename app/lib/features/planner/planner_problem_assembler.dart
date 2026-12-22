@@ -857,6 +857,66 @@ abstract final class PlannerProblemAssembler {
       }
     }
 
+    // P4.305: carry the real slot/role/servant/CE configuration of every
+    // compiled candidate, keyed by the same stable choiceId used by the solver
+    // plan steps. UI detail comes from this identity, never from bond deltas.
+    final templateByRevisionKey = <String, TeamTemplate>{
+      for (final t in templates) '${t.templateId}@${t.revision}': t,
+    };
+    final choiceFormationById = <String, PlannerChoiceFormation>{};
+    String? formationLabel(String? name, String? id) =>
+        name ?? id;
+    for (final entry in candidateMeta) {
+      final segment = entry.segment;
+      final template =
+          templateByRevisionKey['${segment.templateId}@${segment.templateRevision}'];
+      final ceBySlot = <int, CePlacement>{
+        for (final ce in segment.ceInstances) ce.slotIndex: ce,
+      };
+      final slots = <PlannerFormationSlotState>[];
+      for (var slot = 0; slot < 6; slot++) {
+        final role = template != null && slot < template.slots.length
+            ? template.slots[slot].role
+            : SlotRole.explicitEmpty;
+        final member = slot < segment.members.length
+            ? segment.members[slot]
+            : null;
+        final ce = ceBySlot[slot];
+        final hasContent = member != null || ce != null;
+        final isOpenRole =
+            role == SlotRole.adjustableBond || role == SlotRole.support;
+        if (!hasContent && !isOpenRole) {
+          continue;
+        }
+        final servantName = member == null
+            ? null
+            : (catalog.findServant(member)?.name ?? member.value);
+        final ceName = ce == null
+            ? null
+            : (catalog.craftEssencesById[ce.ceId]?.name ?? ce.ceId.value);
+        slots.add(
+          PlannerFormationSlotState(
+            slotIndex: slot,
+            roleCode: role.code,
+            roleLabel: role.label,
+            servantId: member?.value,
+            servantName: formationLabel(servantName, member?.value),
+            ceId: ce?.ceId.value,
+            ceName: ceName,
+            ceIsMlb: ce?.isMlb ?? false,
+            ceIsSupport: ce?.isSupport ?? false,
+          ),
+        );
+      }
+      choiceFormationById[entry.candidate.choiceId] = PlannerChoiceFormation(
+        templateId: segment.templateId,
+        templateRevision: segment.templateRevision,
+        templateName: template?.name ?? segment.templateId,
+        slots: slots,
+        formationFingerprint: segment.formationFingerprint,
+      );
+    }
+
     for (final itemId in positiveTargetIds) {
       final hasSource = candidateMeta.any(
         (entry) =>
@@ -1126,6 +1186,7 @@ abstract final class PlannerProblemAssembler {
       windowDateUtcById: windowDateUtcById,
       byproducts: bundle.byproductsByItemId.values.toList(growable: false),
       choiceIdBySignature: choiceIdBySignature,
+      choiceFormationById: choiceFormationById,
       materialBaselines: materialBaselines,
       userLocks: preservedUserLocks,
       scriptAttachments: preservedScriptAttachments,

@@ -1273,6 +1273,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     var prevApplesReturned = <String, int>{};
     var prevMaterials = <String, int>{};
     var prevBond = <String, int>{};
+    PlannerChoiceFormation? previousFormation;
 
     final breakdowns = <PlannerStepBreakdown>[];
     for (var i = 0; i < rawSteps.length; i++) {
@@ -1357,6 +1358,11 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         }
       }
 
+      final formation = problem.choiceFormationById[choiceId];
+      final formationChanges = i == 0 || formation == null
+          ? const <PlannerFormationChange>[]
+          : _formationChangesBetween(previousFormation, formation);
+
       breakdowns.add(
         PlannerStepBreakdown(
           stepIndex: i,
@@ -1381,6 +1387,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
           byproductDeltas: byproductDeltas,
           bondDeltas: bondDeltas,
           crossedStones: crossedStones,
+          formation: formation,
+          formationChanges: formationChanges,
         ),
       );
 
@@ -1391,8 +1399,63 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       prevApplesReturned = curApplesReturned;
       prevMaterials = curMaterials;
       prevBond = curBond;
+      previousFormation = formation;
     }
     return breakdowns;
+  }
+
+  /// Real slot/role/CE differences between two consecutive step choices.
+  /// Derived from the same stable choiceId -> compiled segment mapping that
+  /// carries actual members, roles and CE instances (not bond deltas).
+  static List<PlannerFormationChange> _formationChangesBetween(
+    PlannerChoiceFormation? previous,
+    PlannerChoiceFormation next,
+  ) {
+    final prevById = <int, PlannerFormationSlotState>{
+      if (previous != null)
+        for (final slot in previous.slots) slot.slotIndex: slot,
+    };
+    final nextById = <int, PlannerFormationSlotState>{
+      for (final slot in next.slots) slot.slotIndex: slot,
+    };
+    final indices = <int>{...prevById.keys, ...nextById.keys}.toList()..sort();
+    final changes = <PlannerFormationChange>[];
+    for (final slotIndex in indices) {
+      final before = prevById[slotIndex];
+      final after = nextById[slotIndex];
+      final roleLabel =
+          after?.roleLabel ?? before?.roleLabel ?? '位置 ${slotIndex + 1}';
+      final servantChanged =
+          before?.servantId != after?.servantId ||
+          before?.servantName != after?.servantName;
+      final ceChanged =
+          before?.ceId != after?.ceId ||
+          before?.ceName != after?.ceName ||
+          (before?.ceIsMlb ?? false) != (after?.ceIsMlb ?? false) ||
+          (before?.ceIsSupport ?? false) != (after?.ceIsSupport ?? false);
+      if (!servantChanged && !ceChanged) {
+        continue;
+      }
+      changes.add(
+        PlannerFormationChange(
+          slotIndex: slotIndex,
+          roleLabel: roleLabel,
+          previousServantId: before?.servantId,
+          previousServantName: before?.servantName,
+          servantId: after?.servantId,
+          servantName: after?.servantName,
+          previousCeId: before?.ceId,
+          previousCeName: before?.ceName,
+          previousCeIsMlb: before?.ceIsMlb ?? false,
+          previousCeIsSupport: before?.ceIsSupport ?? false,
+          ceId: after?.ceId,
+          ceName: after?.ceName,
+          ceIsMlb: after?.ceIsMlb ?? false,
+          ceIsSupport: after?.ceIsSupport ?? false,
+        ),
+      );
+    }
+    return changes;
   }
 
   List<PlanTargetLine> _buildTargetLines({

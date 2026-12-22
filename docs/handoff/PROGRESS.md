@@ -73,6 +73,8 @@
 
 | P4.304 | S8 端到端性能与最优性 | 03 | VERIFIED | 先分段测量后优化：JS 安全终态检查（跳过无剩余窗口状态，消除 n=24 layer2 约 6700 万次无效变体扫描）+ `key/int/sumVec/dot/apply` 热路径优化并重建 bundle/manifest/摘要；Dart `SolverRequest.toCanonicalJson` 缓存、筛选返回原对象、快速指纹 v4、装配恒等分支复用 base bundle；大候选首方案立即返回、曲线/对比独立 coordinator/worker 惰性且可取消、当前预算点复用主结果、迟到按 requestId/stamp/inputHash 拒绝。修后 S8 n=24 draft 553–742ms、首方案 2184–2506ms（修前 4260ms/107.658s 仍 computing），n=12 首方案 117–333ms；均得合法 1 场 40AP 0 苹果计划，n=24 截断诚实标 candidate 且对比非 optimal；100 人压力覆盖取消/改 mode/改预算/切走丢弃/迟到拒绝，candidate runs=1，RSS 289→375MiB。Node optimizer+windows 27/27、Dart optimizer 28/28、solver_js 3/3、js_host 4/4、app 规划回归 18 文件 45/45、analyze 0。证据 `artifacts/P4.304/verification.md`。未新增 S8 第二窗口/返还/锁/CE/低 Cost/R9 专门变体用例（既有套件覆盖）；未测真实账号/Release/实机。 |
 
+| P4.305 | 分段展示实际后排从者/礼装配置（S4） | 03 | VERIFIED | 新增 `PlannerFormationSlotState/PlannerChoiceFormation/PlannerFormationChange` 及 `PlannerProblemContext.choiceFormationById`：装配器按稳定 choiceId 从 `CandidateSegment.members/ceInstances` 与模板槽位角色携带真实槽位/从者/礼装身份；求值逐段计算从者（含实例ID，同名可区分）与礼装（id/名称/满破/助战/有无）差异，不读 bondDeltas；`_StepDetailTile` 首段显示实际配置/开放位人员与礼装（固定前排不重复列出成员，固定槽位礼装变化仍显示），后续显示 `换人`/`礼装变化` 或 `沿用上一步配置`。原始 S4 探针通过（3 段 U→V→沿用，bondDeltas 缺满绊 1003 但 formation 仍含）；新增 `p4_305_formation_detail_test.dart` 2/2（真实 SQLite+QuickJS+ShebaApp 保存重开逐段文本一致；直接控件渲染礼装变化/同名不同实例/沿用/满绊）；规划回归 18 文件 45/45；app analyze 0。CE 真实候选生成 E2E 未覆盖；未测真实账号/Release/实机。证据 `artifacts/P4.305/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。
