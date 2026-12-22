@@ -106,6 +106,10 @@ abstract final class PlannerInputIdentity {
       'evaluationTimeUtc',
       jsonEncode(problem.evaluationTimeUtc?.toUtc().toIso8601String()),
     );
+    line(
+      'planningValidUntilUtc',
+      jsonEncode(problem.planningValidUntilUtc?.toUtc().toIso8601String()),
+    );
     line('request', request.toCanonicalJson());
     line('options', jsonEncode(canonicalizeJsonValue(options.toJson())));
     line('appleUnitAp', '${problem.appleUnitAp}');

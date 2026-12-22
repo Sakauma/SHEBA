@@ -7,6 +7,7 @@ import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 import 'package:sheba_material/sheba_material.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
+import 'package:sheba_quartz/sheba_quartz.dart';
 
 import '../bond/bond_snapshot_mapper.dart';
 import '../bond/bond_template_state.dart';
@@ -695,7 +696,7 @@ abstract final class PlannerProblemAssembler {
       };
     }
 
-    final runAt = (runAtUtc ?? DateTime.now()).toUtc();
+    final runAt = asOfUtc;
     final candidates = <CompilerQuestCandidate>[];
     final candidateMeta =
         <
@@ -1273,11 +1274,23 @@ abstract final class PlannerProblemAssembler {
           ),
     ];
 
+    var planningValidUntilUtc = RegionCalendar.nextDailyLoginRolloverAfter(
+      region,
+      asOfUtc,
+    );
+    for (final boundary in cutTimes) {
+      if (boundary.isAfter(asOfUtc) &&
+          boundary.isBefore(planningValidUntilUtc)) {
+        planningValidUntilUtc = boundary;
+      }
+    }
+
     final problem = PlannerProblemContext(
       request: rewardBranchOptions.isNotEmpty
           ? rewardBranchOptions.first.bundle.request
           : bundle.request,
       evaluationTimeUtc: asOfUtc,
+      planningValidUntilUtc: planningValidUntilUtc,
       appleUnitAp: appleApValues.apFor(AppleKind.golden),
       beam: 0,
       maxNodes: 100000,

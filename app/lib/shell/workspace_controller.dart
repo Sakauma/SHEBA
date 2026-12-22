@@ -189,6 +189,7 @@ final class WorkspaceController extends ChangeNotifier {
   final Set<AccountKey> _eventScopeStatesLoaded = {};
   ShebaError? _eventScopeError;
   DateTime? _eventEvaluationTimeUtc;
+  DateTime Function()? _evaluationClock;
   EventDropResolution _activeEventDropResolution = EventDropResolution.empty(
     region: Region.cn,
   );
@@ -286,6 +287,8 @@ final class WorkspaceController extends ChangeNotifier {
   final Map<String, PlannerAssemblyResult> _draftAssembliesByPlanId = {};
   final Map<String, String> _draftSelectionByPlanId = {};
   final Map<String, int> _draftEpochByPlanId = {};
+  final Map<String, DateTime> _draftAssemblyAnchorByPlanId = {};
+  final Map<String, DateTime> _draftAssemblyValidUntilByPlanId = {};
   int _plannerFactsEpoch = 0;
   final Set<WorkspaceTabKey> _adoptedPlanTabs = {};
   final Map<WorkspaceTabKey, Set<int>> _adoptedStepsByTab = {};
@@ -1143,12 +1146,14 @@ final class WorkspaceController extends ChangeNotifier {
     required Region region,
     required Set<DecimalId> selectedEventIds,
     required EventScopeState scope,
+    DateTime? planningNowUtc,
   }) {
     return EventDropEngine.resolve(
       catalog: catalog,
       region: region,
       selectedEventIds: selectedEventIds,
-      checkFarmingWindowAtUtc: _effectiveEventEvaluationTimeUtc,
+      checkFarmingWindowAtUtc:
+          planningNowUtc ?? _effectiveEventEvaluationTimeUtc,
       bonusesByEventId: scope.bonusesByEventId,
       bonusesByQuestId: scope.bonusesByQuestId,
       overridesByQuestId: scope.overridesByQuestId,
@@ -1201,13 +1206,26 @@ final class WorkspaceController extends ChangeNotifier {
     final scopeState = _eventScopeStates[key] ?? EventScopeState();
     final selectionSignature = _draftSelectionSignature(draft, scopeState);
     final cached = _draftAssembliesByPlanId[planId];
+    final planningNow = _effectiveEventEvaluationTimeUtc;
+    final cachedAnchor = _draftAssemblyAnchorByPlanId[planId];
+    final cachedValidUntil = _draftAssemblyValidUntilByPlanId[planId];
+    final planningTimeValid =
+        cachedAnchor != null &&
+        _isPlanningTimeValid(cachedAnchor, cachedValidUntil, planningNow);
     if (!forceRebuild &&
         replan == null &&
         cached != null &&
         _draftSelectionByPlanId[planId] == selectionSignature &&
-        _draftEpochByPlanId[planId] == _plannerFactsEpoch) {
+        _draftEpochByPlanId[planId] == _plannerFactsEpoch &&
+        planningTimeValid) {
       _publishDraftAssembly(key, planId, cached);
       return cached;
+    }
+    if (!planningTimeValid &&
+        cached != null &&
+        _draftSelectionByPlanId[planId] == selectionSignature &&
+        _draftEpochByPlanId[planId] == _plannerFactsEpoch) {
+      _invalidateAdoptionsForAccount(key);
     }
     if (key != _activeAccountKey) {
       return cached ??
@@ -1238,6 +1256,7 @@ final class WorkspaceController extends ChangeNotifier {
             region: activeRosterRegion,
             selectedEventIds: planningSelected,
             scope: scopeState,
+            planningNowUtc: planningNow,
           );
     final effectiveStock = <DecimalId, DataPresence<int>>{
       ..._buildCurrentStockMap(),
@@ -1299,11 +1318,18 @@ final class WorkspaceController extends ChangeNotifier {
       ),
       preservedScriptAttachments:
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
-      runAtUtc: _effectiveEventEvaluationTimeUtc,
+      runAtUtc: planningNow,
     );
     _draftAssembliesByPlanId[planId] = result;
     _draftSelectionByPlanId[planId] = selectionSignature;
     _draftEpochByPlanId[planId] = _plannerFactsEpoch;
+    _draftAssemblyAnchorByPlanId[planId] = planningNow;
+    _draftAssemblyValidUntilByPlanId[planId] =
+        result.problem?.planningValidUntilUtc ??
+        RegionCalendar.nextDailyLoginRolloverAfter(
+          activeRosterRegion,
+          planningNow,
+        );
     if (result.problem == null) {
       _draftProblemsByPlanId.remove(planId);
     } else {
@@ -2019,13 +2045,45 @@ final class WorkspaceController extends ChangeNotifier {
   ShebaError? get eventScopeError => _eventScopeError;
 
   /// Explicit planning instant, or the authoritative snapshot clock. Never
-  /// null: missing clocks fall back to the import instant, so historic expired
-  /// activities can never be treated as farmable by default.
+  /// Uses an explicit planning instant when selected, otherwise the advancing
+  /// production clock. Snapshot server/import times are observations of the
+  /// past, never the default planning "now".
   DateTime get _effectiveEventEvaluationTimeUtc =>
-      _eventEvaluationTimeUtc ??
-      _activeAccountSnapshot?.serverAtUtc ??
-      _activeAccountSnapshot?.importedAtUtc ??
-      DateTime.now().toUtc();
+      _eventEvaluationTimeUtc ?? _clockNowUtc;
+
+  DateTime get _clockNowUtc {
+    final raw = (_evaluationClock?.call() ?? DateTime.now()).toUtc();
+    return DateTime.utc(
+      raw.year,
+      raw.month,
+      raw.day,
+      raw.hour,
+      raw.minute,
+      raw.second,
+    );
+  }
+
+  bool _isPlanningTimeValid(
+    DateTime anchor,
+    DateTime? validUntil,
+    DateTime planningNow,
+  ) {
+    final explicit = _eventEvaluationTimeUtc;
+    if (explicit != null) {
+      return anchor.toUtc() == planningNow.toUtc();
+    }
+    if (planningNow.isBefore(anchor)) {
+      return false;
+    }
+    if (RegionCalendar.gameLoginDay(activeRosterRegion, planningNow) !=
+        RegionCalendar.gameLoginDay(activeRosterRegion, anchor)) {
+      return false;
+    }
+    if (validUntil != null && !planningNow.isBefore(validUntil)) {
+      return false;
+    }
+    return true;
+  }
 
   DateTime get eventEvaluationTimeUtc => _effectiveEventEvaluationTimeUtc;
   LazyImageCache? get imageCache => _imageCache;
@@ -4398,6 +4456,16 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     _eventEvaluationTimeUtc = next;
+    _recomputeEventDrops();
+    notifyListeners();
+  }
+
+  /// Test/embedding seam for the advancing production clock. This is a clock
+  /// source, not an explicit planning instant; passing null restores local UTC.
+  void setEvaluationClock(DateTime Function()? clock) {
+    _evaluationClock = clock;
+    _adoptedPlanTabs.clear();
+    _adoptedStepsByTab.clear();
     _recomputeEventDrops();
     notifyListeners();
   }

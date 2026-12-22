@@ -83,6 +83,8 @@
 
 | P4.402 | 执行台账只接受有依据的操作 | 03 | VERIFIED | 根因：`recordActivePlanProgress` 在 `steps.isEmpty` 时跳过步骤校验，仅凭候选存在/数字后缀/单步猜测/旧修订放行并写 SQLite。修为仅接受当前账号/草稿/快照/有效输入指纹与回放有效结果 `_isEvaluationCurrentForTab`；纯精确 `step_<index>` 与步骤引用必须存在；actualChoice 必填且须在当前许可 request 中、事件/时窗/关卡一致（允许合法同关替代）；应用锁由实际选择推导并禁伪造；仅当前 `problem.planRevision`；操作 ID 全 plan 去重（同载荷幂等 false、异载荷拒绝），写库前二次复核并仅在 SQLite 插入成功后写内存。表单提交携带 accountKey/planId/inputHash 绑定。验证：原样 `audit_empty_test` 由 `accepted=true persisted=1` 修后为 `accepted=false persisted=0` 全绿；新增 `p4_402_progress_truth_test` 2/2（空/冲突/计算中/旧/伪造/跨草稿/跨服同名/许可移除均 0 写，合法同关替代/幂等/同ID异载荷/重启第二操作/撤销一致）；关联 7 文件 19/19、app analyze 0。证据 `artifacts/P4.402/verification.md`。 |
 
+| P4.403 | 分离库存观测与规划时间 | 03 | VERIFIED | 根因：默认规划时间取快照 `serverAtUtc/importedAtUtc`，2018 快照把过期活动当可刷。修为默认取可前进生产时钟（`setEvaluationClock` 可供测试/嵌入注入），显式规划起点优先；problem 记录锚定 `evaluationTimeUtc` 与 `planningValidUntilUtc`（未来活动/关卡边界+区服 04:00 日切），指纹纳入二者，缓存期内前进不重算，跨日切/截止/重开使旧评价与采用失效；快照时间仅保留观测事实。未来已确认有统计仍可规划；`EventScopeFilter` 整窗未开始时最终排除原因优先 `outsideFarmingWindow`，窗内未来视无统计仍 `futureSightWithoutStats`。验证：原样 `audit_stale_test` 修前 `productionClock=2018...eligible=2 adopted=true`，修后退出码 0、`productionClock=2026-12-22... eligible=0 adopted=false`；适配器测试 5/5；新增 `p4_403_planning_clock_test` 3/3、`event_scope_clock_priority_test` 2/2；game_data 11/11、material 6/6、关联 app 11/11、analyze 0。证据 `artifacts/P4.403/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

@@ -148,6 +148,10 @@ abstract final class EventScopeFilter {
         ..sort((a, b) => a.variantKey.compareTo(b.variantKey));
 
       var eventHasAnyEligible = false;
+      final entireEventBeforeStart =
+          checkFarmingWindowAtUtc != null &&
+          window.farmingStartUtc != null &&
+          window.farmingStartUtc!.isAfter(checkFarmingWindowAtUtc);
       var sawFutureSightNoStats = false;
       var sawMissingStats = false;
       var sawQuestOutsideWindow = false;
@@ -207,7 +211,10 @@ abstract final class EventScopeFilter {
       }
 
       if (!eventHasAnyEligible) {
-        if (sawFutureSightNoStats) {
+        if (entireEventBeforeStart) {
+          excludedEvents[event.eventId] =
+              EventExclusionReason.outsideFarmingWindow;
+        } else if (sawFutureSightNoStats) {
           excludedEvents[event.eventId] =
               EventExclusionReason.futureSightWithoutStats;
         } else if (sawMissingStats) {
