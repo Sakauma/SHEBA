@@ -136,7 +136,7 @@ final class WorkspaceController extends ChangeNotifier {
        ) {
     if (_evaluator is OptimizerWorkspaceEvaluator) {
       _evaluator.setProblemProvider(
-        (context, draft) => _plannerProblems[context.accountKey],
+        (context, draft) => _problemForEvaluation(context, draft),
       );
     }
     if (_startupError == null) {
@@ -279,7 +279,14 @@ final class WorkspaceController extends ChangeNotifier {
   final Map<AccountKey, PlannerProblemContext> _plannerProblems = {};
   final Set<AccountKey> _manualPlannerAccounts = <AccountKey>{};
   final Map<AccountKey, PlannerAssemblyResult> _plannerAssemblies = {};
-  final Set<AccountKey> _dirtyAutoPlannerAccounts = <AccountKey>{};
+  /// Per-plan compiled problems. A draft is an independent planning problem:
+  /// its selected events determine windows, rewards, tracks, shop branches, AP
+  /// and locks. Only account-level immutable facts are shared.
+  final Map<String, PlannerProblemContext> _draftProblemsByPlanId = {};
+  final Map<String, PlannerAssemblyResult> _draftAssembliesByPlanId = {};
+  final Map<String, String> _draftSelectionByPlanId = {};
+  final Map<String, int> _draftEpochByPlanId = {};
+  int _plannerFactsEpoch = 0;
   final Set<WorkspaceTabKey> _adoptedPlanTabs = {};
   final Map<WorkspaceTabKey, Set<int>> _adoptedStepsByTab = {};
   bool _comparisonVisible = false;
@@ -386,7 +393,7 @@ final class WorkspaceController extends ChangeNotifier {
       return const <String, int>{};
     }
     _hydrateExecutionLedger(key);
-    final problem = _plannerProblems[key];
+    final problem = _problemForActiveDraft(key);
     final lockIds = <String>[
       for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
         lock.lockId,
@@ -420,7 +427,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (key == null) {
       return const <PlanScriptAttachment>[];
     }
-    return _plannerProblems[key]?.scriptAttachments ??
+    return _problemForActiveDraft(key)?.scriptAttachments ??
         const <PlanScriptAttachment>[];
   }
 
@@ -452,7 +459,7 @@ final class WorkspaceController extends ChangeNotifier {
         eventId ?? operationId ?? 'exec_${++_execEventSerial}';
     _noteExecutionSerial(resolvedEventId);
     final nowUtc = DateTime.now().toUtc();
-    final problem = _plannerProblems[key];
+    final problem = _problemForActiveDraft(key);
     final steps =
         tab.evaluation?.solverPayload?.stepBreakdowns ??
         const <PlannerStepBreakdown>[];
@@ -677,7 +684,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (key == null || tab == null) {
       return null;
     }
-    final problem = _plannerProblems[key];
+    final problem = _problemForActiveDraft(key);
     if (problem == null) {
       return null;
     }
@@ -899,7 +906,7 @@ final class WorkspaceController extends ChangeNotifier {
       return _plannerProblems[accountKey];
     }
     if (accountKey == _activeAccountKey) {
-      _ensureAutoPlannerAssembly(accountKey);
+      return _problemForActiveDraft(accountKey);
     }
     return _plannerProblems[accountKey];
   }
@@ -931,7 +938,8 @@ final class WorkspaceController extends ChangeNotifier {
     if (_manualPlannerAccounts.contains(key)) {
       return;
     }
-    _dirtyAutoPlannerAccounts.add(key);
+    _plannerFactsEpoch++;
+    _plannerAssemblies.remove(key);
     _invalidateAdoptionsForAccount(key);
     if (!scheduleEvaluation || key != _activeAccountKey || _disposed) {
       return;
@@ -967,24 +975,6 @@ final class WorkspaceController extends ChangeNotifier {
     return result;
   }
 
-  Set<DecimalId> _selectedEventIdsForPlanning(
-    AccountKey key,
-    EventScopeState scope,
-  ) {
-    final bucket = _buckets[key];
-    final union = <DecimalId>{};
-    var hasDraftEvents = false;
-    for (final tab in bucket?.tabs ?? const <WorkspaceTab>[]) {
-      final draft = tab.planDraft;
-      if (draft == null || draft.events.isEmpty) {
-        continue;
-      }
-      hasDraftEvents = true;
-      union.addAll(_draftSelectedEventIds(draft.events));
-    }
-    return hasDraftEvents ? union : scope.selectedEventIds;
-  }
-
   Set<DecimalId> _selectedEventIdsForActiveDraft(
     AccountKey key,
     EventScopeState scope,
@@ -997,6 +987,18 @@ final class WorkspaceController extends ChangeNotifier {
       return scope.selectedEventIds;
     }
     return _draftSelectedEventIds(draft.events);
+  }
+
+  /// Canonical selection identity of one draft. Drafts never inherit another
+  /// draft's events; the account scope is only the default for empty drafts.
+  String _draftSelectionSignature(
+    PlanDraftConfig draft,
+    EventScopeState scope,
+  ) {
+    final ids = draft.events.isEmpty
+        ? scope.selectedEventIds
+        : _draftSelectedEventIds(draft.events);
+    return (ids.map((id) => id.value).toList()..sort()).join(',');
   }
 
   EventDropResolution _resolveEventDropResolution({
@@ -1022,15 +1024,9 @@ final class WorkspaceController extends ChangeNotifier {
     bool forceRebuild = false,
     _AutoReplanAssemblyOverlay? replan,
   }) {
-    final cached = _plannerAssemblies[key];
-    if (!forceRebuild &&
-        replan == null &&
-        cached != null &&
-        !_dirtyAutoPlannerAccounts.contains(key)) {
-      return cached;
-    }
-    if (key != _activeAccountKey) {
-      return cached ??
+    final tab = activeTab;
+    if (key != _activeAccountKey || tab == null || tab.planDraft == null) {
+      return _plannerAssemblies[key] ??
           PlannerAssemblyResult(
             problem: _plannerProblems[key],
             issues: const <PlannerAssemblyIssue>[],
@@ -1041,15 +1037,60 @@ final class WorkspaceController extends ChangeNotifier {
             selectedEventCount: 0,
           );
     }
+    return _ensureDraftAssembly(
+      key,
+      tab.key.instanceUuid,
+      tab.planDraft!,
+      forceRebuild: forceRebuild,
+      replan: replan,
+    );
+  }
+
+  /// Compiles (or reuses) the independent solver problem of one draft.
+  ///
+  /// Every draft selects its own event scope *before* compiling windows, AP,
+  /// legal choices, shops, reward tracks, rewards and locks. Only account-level
+  /// immutable facts are shared between drafts.
+  PlannerAssemblyResult _ensureDraftAssembly(
+    AccountKey key,
+    String planId,
+    PlanDraftConfig draft, {
+    bool forceRebuild = false,
+    _AutoReplanAssemblyOverlay? replan,
+  }) {
     _ensureMaterialStateLoaded(key);
     _ensureEventScopeStateLoaded(key);
     _ensureBondTemplateStateLoaded(key);
-    final existing = _plannerProblems[key] ?? cached?.problem;
-    final catalog = activeRosterCatalog;
     final scopeState = _eventScopeStates[key] ?? EventScopeState();
+    final selectionSignature = _draftSelectionSignature(draft, scopeState);
+    final cached = _draftAssembliesByPlanId[planId];
+    if (!forceRebuild &&
+        replan == null &&
+        cached != null &&
+        _draftSelectionByPlanId[planId] == selectionSignature &&
+        _draftEpochByPlanId[planId] == _plannerFactsEpoch) {
+      _publishDraftAssembly(key, planId, cached);
+      return cached;
+    }
+    if (key != _activeAccountKey) {
+      return cached ??
+          PlannerAssemblyResult(
+            problem: _draftProblemsByPlanId[planId],
+            issues: const <PlannerAssemblyIssue>[],
+            eligibleQuestCount: 0,
+            generatedSegmentCount: 0,
+            choiceCount: 0,
+            targetCount: 0,
+            selectedEventCount: 0,
+          );
+    }
+    final existing = _draftProblemsByPlanId[planId];
+    final catalog = activeRosterCatalog;
     final materialState = _materialStates[key] ?? MaterialDevelopmentState();
     final bondState = _bondTemplateStates[key] ?? BondTemplateState();
-    final planningSelected = _selectedEventIdsForPlanning(key, scopeState);
+    final planningSelected = draft.events.isEmpty
+        ? scopeState.selectedEventIds
+        : _draftSelectedEventIds(draft.events);
     final planningScope = scopeState.copyWith(
       selectedEventIds: planningSelected,
     );
@@ -1113,14 +1154,66 @@ final class WorkspaceController extends ChangeNotifier {
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
       runAtUtc: _eventEvaluationTimeUtc,
     );
-    _plannerAssemblies[key] = result;
+    _draftAssembliesByPlanId[planId] = result;
+    _draftSelectionByPlanId[planId] = selectionSignature;
+    _draftEpochByPlanId[planId] = _plannerFactsEpoch;
     if (result.problem == null) {
+      _draftProblemsByPlanId.remove(planId);
+    } else {
+      _draftProblemsByPlanId[planId] = result.problem!;
+    }
+    _publishDraftAssembly(key, planId, result);
+    return result;
+  }
+
+  void _publishDraftAssembly(
+    AccountKey key,
+    String planId,
+    PlannerAssemblyResult result,
+  ) {
+    if (key != _activeAccountKey || activeTab?.key.instanceUuid != planId) {
+      return;
+    }
+    _plannerAssemblies[key] = result;
+    final problem = result.problem;
+    if (problem == null) {
       _plannerProblems.remove(key);
     } else {
-      _plannerProblems[key] = result.problem!;
+      _plannerProblems[key] = problem;
     }
-    _dirtyAutoPlannerAccounts.remove(key);
-    return result;
+  }
+
+  PlannerProblemContext? _problemForEvaluation(
+    RequestContext context,
+    PlanDraftConfig draft,
+  ) {
+    final key = context.accountKey;
+    if (_manualPlannerAccounts.contains(key)) {
+      return _plannerProblems[key];
+    }
+    if (key != _activeAccountKey) {
+      return null;
+    }
+    final planId = context.planId ?? activeTab?.key.instanceUuid;
+    if (planId == null) {
+      return _ensureAutoPlannerAssembly(key).problem;
+    }
+    return _ensureDraftAssembly(key, planId, draft).problem;
+  }
+
+  PlannerProblemContext? _problemForActiveDraft(AccountKey key) {
+    if (_manualPlannerAccounts.contains(key)) {
+      return _plannerProblems[key];
+    }
+    final tab = activeTab;
+    if (key != _activeAccountKey || tab == null || tab.planDraft == null) {
+      return _plannerProblems[key];
+    }
+    return _ensureDraftAssembly(
+      key,
+      tab.key.instanceUuid,
+      tab.planDraft!,
+    ).problem;
   }
 
   List<PlanEventToggle> _planEventsFromScope() {
@@ -1208,7 +1301,6 @@ final class WorkspaceController extends ChangeNotifier {
 
   PlanDraftConfig _refreshDraftForEvaluation(
     AccountKey key,
-    WorkspaceTabKey tabKey,
     PlanDraftConfig draft,
   ) {
     var next = draft;
@@ -1225,18 +1317,7 @@ final class WorkspaceController extends ChangeNotifier {
         baseSnapshotId: currentSnapshotId ?? draft.baseSnapshotId,
       );
     }
-    final problem = _plannerProblems[key];
-    if (problem == null) {
-      return next.copyWith(clearEffectiveInputHash: true);
-    }
-    final hash = PlannerInputIdentity.fingerprint(
-      accountKey: key,
-      planId: tabKey.instanceUuid,
-      snapshotId: currentSnapshotId,
-      problem: problem,
-      draft: next,
-    );
-    return next.copyWith(effectiveInputHash: hash);
+    return next;
   }
 
   String? _currentEffectiveInputHash(WorkspaceTab tab) {
@@ -1245,14 +1326,14 @@ final class WorkspaceController extends ChangeNotifier {
     if (draft == null || key != _activeAccountKey) {
       return null;
     }
-    if (!_manualPlannerAccounts.contains(key)) {
-      _ensureAutoPlannerAssembly(key);
-    }
-    final problem = _plannerProblems[key];
+    final manual = _manualPlannerAccounts.contains(key);
+    final problem = manual
+        ? _plannerProblems[key]
+        : _ensureDraftAssembly(key, tab.key.instanceUuid, draft).problem;
     if (problem == null) {
       return null;
     }
-    final snapshotId = _manualPlannerAccounts.contains(key)
+    final snapshotId = manual
         ? draft.baseSnapshotId
         : _activeAccountSnapshot?.snapshotId;
     return PlannerInputIdentity.fingerprint(
@@ -1328,12 +1409,11 @@ final class WorkspaceController extends ChangeNotifier {
       _manualPlannerAccounts.remove(accountKey);
       _plannerProblems.remove(accountKey);
       _plannerAssemblies.remove(accountKey);
-      _dirtyAutoPlannerAccounts.add(accountKey);
+      _plannerFactsEpoch++;
     } else {
       _manualPlannerAccounts.add(accountKey);
       _plannerProblems[accountKey] = problem;
       _plannerAssemblies.remove(accountKey);
-      _dirtyAutoPlannerAccounts.remove(accountKey);
     }
     if (_activeAccountKey == accountKey) {
       final current = activeTab;
@@ -1397,7 +1477,9 @@ final class WorkspaceController extends ChangeNotifier {
         payload.solverInputHash != currentHash) {
       return false;
     }
-    final problem = _plannerProblems[key];
+    final problem = _manualPlannerAccounts.contains(key)
+        ? _plannerProblems[key]
+        : _ensureDraftAssembly(key, tab.key.instanceUuid, draft).problem;
     if (problem != null) {
       if (payload.solverDataVersion != null &&
           payload.solverDataVersion != problem.dataVersion) {
@@ -5352,19 +5434,40 @@ final class WorkspaceController extends ChangeNotifier {
     if (idx < 0) {
       return;
     }
-    if (!_manualPlannerAccounts.contains(tabKey.accountKey)) {
-      _ensureAutoPlannerAssembly(tabKey.accountKey);
-    }
     var tab = bucket.tabs[idx];
     final initialDraft = tab.planDraft;
     if (initialDraft == null) {
       return;
     }
-    final draft = _refreshDraftForEvaluation(
+    final manual = _manualPlannerAccounts.contains(tabKey.accountKey);
+    var fieldsDraft = _refreshDraftForEvaluation(
       tabKey.accountKey,
-      tabKey,
       initialDraft,
     );
+    final problem = manual
+        ? _plannerProblems[tabKey.accountKey]
+        : _ensureDraftAssembly(
+            tabKey.accountKey,
+            tabKey.instanceUuid,
+            fieldsDraft,
+          ).problem;
+    final currentSnapshotId = manual
+        ? fieldsDraft.baseSnapshotId
+        : _activeAccountSnapshot?.snapshotId;
+    final effectiveHash = problem == null
+        ? null
+        : PlannerInputIdentity.fingerprint(
+            accountKey: tabKey.accountKey,
+            planId: tabKey.instanceUuid,
+            snapshotId: currentSnapshotId,
+            problem: problem,
+            draft: fieldsDraft,
+          );
+    fieldsDraft = fieldsDraft.copyWith(
+      effectiveInputHash: effectiveHash,
+      clearEffectiveInputHash: effectiveHash == null,
+    );
+    final draft = fieldsDraft;
     if (draft != initialDraft) {
       tab = tab.copyWith(planDraft: draft);
       bucket.tabs[idx] = tab;

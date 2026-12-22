@@ -65,6 +65,8 @@
 
 | P4.207 | 独立验收与收口（J0–J4、全量审计与回归） | 03 | VERIFIED | 独立核算 J0–J4 页面/生产路径对照通过：J0 `A×T2×2+B×T1×1`，J1 1 苹果上限不可行，J2 新快照目标 `{X:1,Y:1}` 两关各1场且重复导入不重复扣，J3 重分配 `A×T1+A×T2+B×T2`，J4 取消 B 后无 B 候选、`target_source_missing:6502` 且不采纳旧计划。最终复跑：app analyze 0、app 119/119；9 包 analyze 0、包测试 150/150；审计 overlay 应用 13/13（R0–R10 含 R4b/R9base、R5/R6/R9）、性能探针 1/1（候选数 210/1001/3060/7315 不变，45/68/86/117ms vs 基线 99/331/1784/10072ms）；node check/demo 均0；P7.03 取消回收 3.38ms。证据 `artifacts/P4.207/verification.md`。未测：真实账号/Release/干净机/外部软件/跨机门槛；未新增单文件选择器串起 J0–J4 的合并整链路脚本（分项生产页面与 P1.02 导入预览测试分别通过）。 |
 
+| P4.301 | 草稿独立编译与资源隔离 | 03 | VERIFIED | 移除跨标签活动并集编译，新增 `_ensureDraftAssembly` 按每份草稿实际事件选择独立编译时间窗/AP/候选/商店与奖励分支/轨道/目标/锁；按选择签名+事实纪元缓存并在共享事实变更时强制重编译；provider、求值、指纹、采纳、进度与重排统一走当前草稿问题。原始 S 组 S0/S1/S3base/S3 全绿（S1 第二草稿 `conflict shopItems={} branches=1 canAdopt=false`；S3 Aalone `windows=[40] Bchoices=0 provenOptimal gross=40 bond=200`）；新增 `p4_301_draft_isolation_test.dart` 2/2（基线 0/2），覆盖标签开关/换序/重启/共享许可与库存/同原始货币 ID/跨草稿商店轨道隔离；既有规划回归+本卡 31/31；app analyze 0。证据 `artifacts/P4.301/verification.md`。未测真实账号/Release/干净机/外部软件。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

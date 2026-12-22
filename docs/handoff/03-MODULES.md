@@ -384,6 +384,15 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 - **审计 overlay**：隔离副本同步 HEAD 后 `ds_probe_test.dart` + `ds_shop_probe_test.dart` 13/13 全通过（R0–R10 含 R4b/R9base，R5/R6/R9 反例均转绿）；`ds_bounded_probe_test.dart` 1/1，候选数 210/1001/3060/7315 不变，wallMs 45/68/86/117 对基线 99/331/1784/10072（单机对照）。P7.03 取消回收 3.38ms。
 - **未测声明**：Release 实机、真实账号、干净机、BBChannel/外部软件、跨机性能门槛未验证；未新增单一文件选择器串联全部 J0–J4 的合并脚本（导入预览确认与生产规划/重排分别有生产页面测试，J2 快照通过 AccountStore 注入）。完整矩阵见 `artifacts/P4.207/verification.md`。
 
+### P4.301 草稿独立编译与资源隔离
+
+**范围**：只修账号与联合规划的草稿问题编译；保留 P4.201 的快照/草稿指纹与 P4.204/P4.205 的候选/分支回放语义。
+
+1. 移除 `WorkspaceController._selectedEventIdsForPlanning` 跨标签并集；一个草稿就是一个独立问题。新增 `_ensureDraftAssembly(accountKey, planId, draft)`：先取该草稿 `draft.events` 的实际选择（空草稿才回退账号 scope 默认值），再以该选择调用生产 `PlannerProblemAssembler.assemble` 重新编译时间窗、初始 AP、合法关卡/模板候选、商店/奖励分支、货币轨道、奖励、目标剩余量、次数锁与回放 bundle；账号仅共享不可变快照/图鉴/原始统计/已认可模板等事实。
+2. `_draftAssembliesByPlanId` 以草稿选择签名 + 事实纪元 `_plannerFactsEpoch` 缓存；任何共享事实变更经 `_markAutoPlannerDirty` 递增纪元并清发布装配，标签开关/换序改选择签名，均强制重编译。重排 overlay 仍保留同草稿 `locks/planRevision/userLocks/scriptAttachments`。
+3. `OptimizerWorkspaceEvaluator` 的 problem provider 改为按 `context.planId` 取该草稿装配；`_evaluateTab` 先编译再计算 `PlannerInputIdentity.fingerprint`；`plannerProblemForAccount`、`_currentEffectiveInputHash`、`_isEvaluationCurrentForTab`、`recordActivePlanProgress`、`replanActiveTabFromLatestSnapshot` 全部读取活动草稿的独立问题。手工 `setPlannerProblemForAccount` 仅保留给旧组件定位测试。
+4. **验收实测**：原始 S 组探针在隔离副本同步当前修复后 S0/S1/S3base/S3 全绿（S1 第二草稿 `selected=[8001] conflict shopItems={} branches=1 canAdopt=false`；S3 Aalone `windows=[40] Bchoices=0 provenOptimal gross=40 bond=200`）；新增长期回归 `p4_301_draft_isolation_test.dart` 2/2（基线副本 0/2），覆盖 B-only 与 A-only 草稿的窗口 AP/choices/商店分支/轨道/可采纳性隔离、标签开关、事件换序 canonical 不变、共享许可收紧与恢复、共享库存变化、显式空集、同原始货币 ID 的 B/C 商店轨道隔离、关闭重启重编译；既有规划回归 11 文件 + 本卡 31/31 通过；app analyze 0。证据 `artifacts/P4.301/verification.md`。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界
