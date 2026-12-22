@@ -93,6 +93,8 @@
 
 | P4.501 | 次数锁历史进度归属 | 04 | VERIFIED | 根因：`WorkspaceController._completedRunsByLocks` 以当前 choice 命中 OR 历史可复用 lockId 命中，编辑 A→B 或复用旧锁 ID 时把 A 的 2 场误扣给 B，编译剩余 3..3 并允许采用。修后只按有效 `actualChoiceId` 与当前锁 `choiceIds` 覆盖对账；缺 choice 的旧记录保留、不猜测，新增待核对状态并在锁编辑器明示；标签/额度不改范围保留进度，部分重叠按实际选择交集，重叠锁各计一次。验证：隔离原件 `audit4_binding_test` 修前 [3,3,5] fail→修后三组均 0/5..5/B=5/adopted=true pass；长期 `p4_401` 4/4（含真实页面混合编辑、重开、旧记录待核对）；关联 9/9；相关文件 analyze 0。证据 `artifacts/P4.501/verification.md`。 |
 
+| P4.502 | 关卡阶段与执行记账 | 04 | VERIFIED | 根因：编译 choice 的 phase/enemyVersion 未传入问题上下文、步骤拆分与 UI 选项，UI 和控制器只比较事件/窗口/关卡，允许同关异阶段/敌方版本跨步骤记账。修后汇编器写入选择级 phase/enemyVersion/关卡名元数据，context 结构化解析并保留旧稳定 ID 回退；新增共享 `PlannerExecutionCompatibility.matches`，UI 选项启用与控制器初次/SQLite 写前复核共用，阶段或敌方版本任一不同即拒绝，合法同阶段换队放行。验证：隔离原件 T2/T2b 修前 accepted=true/persisted=1、enabled=true→修后 accepted=false/persisted=0、enabled=false 均 pass；新增 `p4_502` 2/2 覆盖三负例、正例锁核算、重放与真实页面切换；关联 10/10（旧步骤/空解/跨关、双草稿、同名 CNJP、formation detail）；analyze 0。证据 `artifacts/P4.502/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

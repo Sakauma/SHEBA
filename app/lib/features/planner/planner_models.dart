@@ -28,6 +28,71 @@ abstract final class PlannerChoiceIdentity {
     return 'w:$windowId|e:$eventId|q:$questId|p:$phase|v:$enemyVersion'
         '|t:$templateId@r$templateRevision|b:$binding';
   }
+
+  /// Decode phase/enemyVersion from the exact stable identity token format.
+  /// Returns null when a legacy/custom choice id does not carry both fields.
+  static ({int phase, String enemyVersion})? stageFromChoiceId(
+    String choiceId,
+  ) {
+    int? phase;
+    String? enemyVersion;
+    for (final token in choiceId.split('|')) {
+      if (token.startsWith('p:')) {
+        phase = int.tryParse(token.substring(2));
+      } else if (token.startsWith('v:')) {
+        enemyVersion = token.substring(2);
+      }
+    }
+    if (phase == null || enemyVersion == null) {
+      return null;
+    }
+    return (phase: phase, enemyVersion: enemyVersion);
+  }
+}
+
+/// Shared UI/controller/DB-write compatibility predicate for one actual
+/// execution choice against the target plan step. Window/event/quest and the
+/// compiled stage (phase + enemyVersion) must all agree. Missing stage
+/// metadata is only compatible with another missing-stage legacy choice;
+/// one-sided or differing stage metadata is rejected.
+abstract final class PlannerExecutionCompatibility {
+  static bool matches({
+    required String actualWindowId,
+    required String actualEventId,
+    required String actualQuestId,
+    required int? actualPhase,
+    required String? actualEnemyVersion,
+    required String expectedWindowId,
+    required String expectedEventId,
+    required String expectedQuestId,
+    required int? expectedPhase,
+    required String? expectedEnemyVersion,
+  }) {
+    if (actualWindowId.isEmpty ||
+        actualEventId.isEmpty ||
+        actualQuestId.isEmpty ||
+        expectedWindowId.isEmpty ||
+        expectedEventId.isEmpty ||
+        expectedQuestId.isEmpty) {
+      return false;
+    }
+    if (actualWindowId != expectedWindowId ||
+        actualEventId != expectedEventId ||
+        actualQuestId != expectedQuestId) {
+      return false;
+    }
+    final actualHasStage = actualPhase != null && actualEnemyVersion != null;
+    final expectedHasStage =
+        expectedPhase != null && expectedEnemyVersion != null;
+    if (actualHasStage != expectedHasStage) {
+      return false;
+    }
+    if (!actualHasStage) {
+      return true;
+    }
+    return actualPhase == expectedPhase &&
+        actualEnemyVersion == expectedEnemyVersion;
+  }
 }
 
 /// One mutually exclusive reward/shop branch compiled into a full solver
@@ -73,6 +138,9 @@ final class PlannerProblemContext {
     Map<String, String> choiceIdBySignature = const <String, String>{},
     Map<String, PlannerChoiceFormation> choiceFormationById =
         const <String, PlannerChoiceFormation>{},
+    Map<String, int> choicePhaseById = const <String, int>{},
+    Map<String, String> choiceEnemyVersionById = const <String, String>{},
+    Map<String, String> choiceQuestNameById = const <String, String>{},
     List<ReplanMaterialBaseline> materialBaselines =
         const <ReplanMaterialBaseline>[],
     List<RunLockSpec> userLocks = const <RunLockSpec>[],
@@ -98,12 +166,19 @@ final class PlannerProblemContext {
        choiceIdBySignature = Map<String, String>.unmodifiable(
          choiceIdBySignature,
        ),
-       choiceFormationById = Map<String, PlannerChoiceFormation>.unmodifiable(
-         choiceFormationById,
-       ),
-       materialBaselines = List<ReplanMaterialBaseline>.unmodifiable(
-         materialBaselines,
-       ),
+        choiceFormationById = Map<String, PlannerChoiceFormation>.unmodifiable(
+          choiceFormationById,
+        ),
+        choicePhaseById = Map<String, int>.unmodifiable(choicePhaseById),
+        choiceEnemyVersionById = Map<String, String>.unmodifiable(
+          choiceEnemyVersionById,
+        ),
+        choiceQuestNameById = Map<String, String>.unmodifiable(
+          choiceQuestNameById,
+        ),
+        materialBaselines = List<ReplanMaterialBaseline>.unmodifiable(
+          materialBaselines,
+        ),
        userLocks = List<RunLockSpec>.unmodifiable(userLocks),
        scriptAttachments = List<PlanScriptAttachment>.unmodifiable(
          scriptAttachments,
@@ -141,6 +216,9 @@ final class PlannerProblemContext {
   /// Actual formation per compiled solver choice identity (stable across
   /// replans because it is keyed by the same choiceId in the request).
   final Map<String, PlannerChoiceFormation> choiceFormationById;
+  final Map<String, int> choicePhaseById;
+  final Map<String, String> choiceEnemyVersionById;
+  final Map<String, String> choiceQuestNameById;
   final List<ReplanMaterialBaseline> materialBaselines;
   final List<RunLockSpec> userLocks;
   final List<PlanScriptAttachment> scriptAttachments;
@@ -185,6 +263,9 @@ final class PlannerProblemContext {
       byproducts: byproducts,
       choiceIdBySignature: choiceIdBySignature,
       choiceFormationById: choiceFormationById,
+      choicePhaseById: choicePhaseById,
+      choiceEnemyVersionById: choiceEnemyVersionById,
+      choiceQuestNameById: choiceQuestNameById,
       materialBaselines: materialBaselines,
       userLocks: userLocks ?? this.userLocks,
       scriptAttachments: scriptAttachments ?? this.scriptAttachments,
@@ -210,8 +291,22 @@ final class PlannerProblemContext {
   String labelForItem(String id) => itemNames[id] ?? id;
   String labelForEvent(String id) => eventNames[id] ?? id;
   String labelForQuest(String id) => questNames[id] ?? id;
+  String questNameForChoice(String choiceId, String fallbackId) =>
+      choiceQuestNameById[choiceId] ?? labelForQuest(fallbackId);
   String labelForTeam(String id) => teamNames[id] ?? id;
   String labelForPerson(String id) => personNames[id] ?? id;
+
+  /// Resolve compiled stage metadata by stable choice id. Structured maps are
+  /// authoritative; legacy stable ids can be decoded from their exact token
+  /// format, otherwise the stage is unknown.
+  ({int phase, String enemyVersion})? stageForChoice(String choiceId) {
+    final phase = choicePhaseById[choiceId];
+    final enemyVersion = choiceEnemyVersionById[choiceId];
+    if (phase != null && enemyVersion != null) {
+      return (phase: phase, enemyVersion: enemyVersion);
+    }
+    return PlannerChoiceIdentity.stageFromChoiceId(choiceId);
+  }
 }
 
 /// Verified unlocked bond-stone threshold crossed during a specific step.
@@ -349,6 +444,8 @@ final class PlannerStepBreakdown {
     required Map<String, double> byproductDeltas,
     required Map<String, int> bondDeltas,
     required List<PlannerBondStoneCrossing> crossedStones,
+    this.phase,
+    this.enemyVersion,
     this.formation,
     List<PlannerFormationChange> formationChanges =
         const <PlannerFormationChange>[],
@@ -385,6 +482,8 @@ final class PlannerStepBreakdown {
   final Map<String, double> byproductDeltas;
   final Map<String, int> bondDeltas;
   final List<PlannerBondStoneCrossing> crossedStones;
+  final int? phase;
+  final String? enemyVersion;
   /// Actual slot/role/servant/CE configuration for this segment's choice.
   final PlannerChoiceFormation? formation;
   /// Changes relative to the previous segment; empty on the first segment or

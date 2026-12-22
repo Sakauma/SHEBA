@@ -1503,6 +1503,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       }
 
       final formation = problem.choiceFormationById[choiceId];
+      final stage = problem.stageForChoice(choiceId);
       final formationChanges = i == 0 || formation == null
           ? const <PlannerFormationChange>[]
           : _formationChangesBetween(previousFormation, formation);
@@ -1515,7 +1516,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
           eventId: eventId,
           eventName: problem.labelForEvent(eventId),
           questId: questId,
-          questName: problem.labelForQuest(questId),
+          questName: problem.questNameForChoice(choiceId, questId),
           teamId: teamId,
           teamName: problem.labelForTeam(teamId),
           setup: setup,
@@ -1531,6 +1532,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
           byproductDeltas: byproductDeltas,
           bondDeltas: bondDeltas,
           crossedStones: crossedStones,
+          phase: stage?.phase,
+          enemyVersion: stage?.enemyVersion,
           formation: formation,
           formationChanges: formationChanges,
         ),

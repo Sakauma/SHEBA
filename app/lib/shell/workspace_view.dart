@@ -3673,6 +3673,7 @@ final class _PrimaryPlanColumn extends StatelessWidget {
       if (c == null) {
         continue;
       }
+      final stage = activeProblem?.stageForChoice(id);
       progressChoices.add(
         PlannerProgressChoiceOption(
           choiceId: id,
@@ -3680,9 +3681,11 @@ final class _PrimaryPlanColumn extends StatelessWidget {
           windowId: c.window,
           questId: c.quest,
           teamId: c.team,
+          phase: stage?.phase,
+          enemyVersion: stage?.enemyVersion,
           label:
               '${activeProblem?.labelForTeam(c.team) ?? c.team} · '
-              '${activeProblem?.labelForQuest(c.quest) ?? c.quest}',
+              '${activeProblem?.questNameForChoice(c.id, c.quest) ?? c.quest}',
         ),
       );
     }

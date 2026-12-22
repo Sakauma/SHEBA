@@ -601,27 +601,7 @@ final class WorkspaceController extends ChangeNotifier {
         !request.windows.any((window) => window.id == choice.window)) {
       return false;
     }
-    final stepRef = request.choices
-        .where((candidate) => candidate.id == matchedStep.choiceId)
-        .firstOrNull;
-    if (stepRef == null) {
-      return false;
-    }
-    final expectedWindow = matchedStep.windowId.isNotEmpty
-        ? matchedStep.windowId
-        : stepRef.window;
-    final expectedEvent = matchedStep.eventId.isNotEmpty
-        ? matchedStep.eventId
-        : stepRef.event;
-    final expectedQuest = matchedStep.questId.isNotEmpty
-        ? matchedStep.questId
-        : stepRef.quest;
-    if (expectedWindow.isEmpty ||
-        expectedEvent.isEmpty ||
-        expectedQuest.isEmpty ||
-        choice.window != expectedWindow ||
-        choice.event != expectedEvent ||
-        choice.quest != expectedQuest) {
+    if (!_executionChoiceMatchesStep(problem, matchedStep, choice)) {
       return false;
     }
     // Covering locks are derived exclusively from the actual compiled choice;
@@ -678,6 +658,14 @@ final class WorkspaceController extends ChangeNotifier {
         .where((step) => stepId == 'step_${step.stepIndex}')
         .firstOrNull;
     if (liveStep == null || liveStep.choiceId != matchedStep.choiceId) {
+      return false;
+    }
+    final liveChoice = liveProblem.request.choices
+        .where((candidate) => candidate.id == explicitChoice)
+        .firstOrNull;
+    if (liveChoice == null ||
+        liveChoice.approved != true ||
+        !_executionChoiceMatchesStep(liveProblem, liveStep, liveChoice)) {
       return false;
     }
     final nowUtc = DateTime.now().toUtc();
@@ -1420,6 +1408,44 @@ final class WorkspaceController extends ChangeNotifier {
       for (final entry in totals.entries)
         entry.key: math.max(0, entry.value),
     };
+  }
+
+  bool _executionChoiceMatchesStep(
+    PlannerProblemContext problem,
+    PlannerStepBreakdown step,
+    SolverChoice choice,
+  ) {
+    final stepRef = problem.request.choices
+        .where((candidate) => candidate.id == step.choiceId)
+        .firstOrNull;
+    if (stepRef == null) {
+      return false;
+    }
+    final expectedWindow = step.windowId.isNotEmpty
+        ? step.windowId
+        : stepRef.window;
+    final expectedEvent = step.eventId.isNotEmpty
+        ? step.eventId
+        : stepRef.event;
+    final expectedQuest = step.questId.isNotEmpty
+        ? step.questId
+        : stepRef.quest;
+    final expectedStage = (step.phase != null && step.enemyVersion != null)
+        ? (phase: step.phase!, enemyVersion: step.enemyVersion!)
+        : problem.stageForChoice(step.choiceId);
+    final actualStage = problem.stageForChoice(choice.id);
+    return PlannerExecutionCompatibility.matches(
+      actualWindowId: choice.window,
+      actualEventId: choice.event,
+      actualQuestId: choice.quest,
+      actualPhase: actualStage?.phase,
+      actualEnemyVersion: actualStage?.enemyVersion,
+      expectedWindowId: expectedWindow,
+      expectedEventId: expectedEvent,
+      expectedQuestId: expectedQuest,
+      expectedPhase: expectedStage?.phase,
+      expectedEnemyVersion: expectedStage?.enemyVersion,
+    );
   }
 
   void _publishDraftAssembly(

@@ -881,10 +881,18 @@ abstract final class PlannerProblemAssembler {
       for (final t in templates) '${t.templateId}@${t.revision}': t,
     };
     final choiceFormationById = <String, PlannerChoiceFormation>{};
+    final choicePhaseById = <String, int>{};
+    final choiceEnemyVersionById = <String, String>{};
+    final choiceQuestNameById = <String, String>{};
     String? formationLabel(String? name, String? id) =>
         name ?? id;
     for (final entry in candidateMeta) {
       final segment = entry.segment;
+      choicePhaseById[entry.candidate.choiceId] = entry.profile.phase;
+      choiceEnemyVersionById[entry.candidate.choiceId] =
+          entry.profile.enemyVersion;
+      choiceQuestNameById[entry.candidate.choiceId] =
+          entry.profile.questName;
       final template =
           templateByRevisionKey['${segment.templateId}@${segment.templateRevision}'];
       final ceBySlot = <int, CePlacement>{
@@ -1307,6 +1315,9 @@ abstract final class PlannerProblemAssembler {
       byproducts: bundle.byproductsByItemId.values.toList(growable: false),
       choiceIdBySignature: choiceIdBySignature,
       choiceFormationById: choiceFormationById,
+      choicePhaseById: choicePhaseById,
+      choiceEnemyVersionById: choiceEnemyVersionById,
+      choiceQuestNameById: choiceQuestNameById,
       materialBaselines: materialBaselines,
       userLocks: preservedUserLocks,
       scriptAttachments: preservedScriptAttachments,

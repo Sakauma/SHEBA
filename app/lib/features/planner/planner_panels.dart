@@ -787,6 +787,8 @@ final class PlannerProgressChoiceOption {
     required this.questId,
     required this.teamId,
     required this.label,
+    this.phase,
+    this.enemyVersion,
   });
 
   final String choiceId;
@@ -795,6 +797,8 @@ final class PlannerProgressChoiceOption {
   final String questId;
   final String teamId;
   final String label;
+  final int? phase;
+  final String? enemyVersion;
 }
 
 /// Execution progress logging, snapshot replanning, template invalidation, and
@@ -954,6 +958,12 @@ final class _PlannerExecutionReplanPanelState
           : (selectedStep.questId.isNotEmpty
                 ? selectedStep.questId
                 : stepReference?.questId);
+      final expectedPhase = selectedStep == null
+          ? null
+          : (selectedStep.phase ?? stepReference?.phase);
+      final expectedEnemyVersion = selectedStep == null
+          ? null
+          : (selectedStep.enemyVersion ?? stepReference?.enemyVersion);
       for (final option in widget.legalChoices) {
         if (byChoice.containsKey(option.choiceId)) {
           continue;
@@ -963,15 +973,18 @@ final class _PlannerExecutionReplanPanelState
           teamId: option.teamId,
           label: option.label,
           enabled: !(selectedStep != null &&
-              ((expectedEvent != null &&
-                      expectedEvent.isNotEmpty &&
-                      option.eventId != expectedEvent) ||
-                  (expectedQuest != null &&
-                      expectedQuest.isNotEmpty &&
-                      option.questId != expectedQuest) ||
-                  (expectedWindow != null &&
-                      expectedWindow.isNotEmpty &&
-                      option.windowId != expectedWindow))),
+              !PlannerExecutionCompatibility.matches(
+                actualWindowId: option.windowId,
+                actualEventId: option.eventId,
+                actualQuestId: option.questId,
+                actualPhase: option.phase,
+                actualEnemyVersion: option.enemyVersion,
+                expectedWindowId: expectedWindow ?? '',
+                expectedEventId: expectedEvent ?? '',
+                expectedQuestId: expectedQuest ?? '',
+                expectedPhase: expectedPhase,
+                expectedEnemyVersion: expectedEnemyVersion,
+              )),
         );
       }
       if (selectedStep != null &&
