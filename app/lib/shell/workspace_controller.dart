@@ -193,6 +193,11 @@ final class WorkspaceController extends ChangeNotifier {
   EventDropResolution _activeEventDropResolution = EventDropResolution.empty(
     region: Region.cn,
   );
+  AccountKey? _eventDropAccountKey;
+  DateTime? _eventDropNextBoundaryUtc;
+  Timer? _timeBoundaryTimer;
+  bool _timeBoundaryWatchAttached = false;
+  bool _appForeground = true;
 
   ShellRoute _route = ShellRoute.workspace;
   ThemePreference _themePreference = ThemePreference.system;
@@ -1355,6 +1360,7 @@ final class WorkspaceController extends ChangeNotifier {
           activeRosterRegion,
           planningNow,
         );
+    _scheduleTimeBoundaryCheck();
     if (result.problem == null) {
       _draftProblemsByPlanId.remove(planId);
     } else {
@@ -2529,7 +2535,8 @@ final class WorkspaceController extends ChangeNotifier {
   }
 
   void selectRoute(ShellRoute next) {
-    if (_route == next) {
+    final changed = _syncTimeBoundaryState();
+    if (!changed && _route == next) {
       return;
     }
     _route = next;
@@ -2564,6 +2571,7 @@ final class WorkspaceController extends ChangeNotifier {
         !_accounts.any((account) => account.accountKey == accountKey)) {
       return;
     }
+    _cancelTimeBoundaryTimer();
     // Bump request sequence so any in-flight evaluation for the prior account
     // is invalidated on arrival.
     _requestSeq++;
@@ -2589,6 +2597,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (_startupError == null) {
       _accountSummaries.saveActiveAccountKey(accountKey);
     }
+    _scheduleTimeBoundaryCheck();
     notifyListeners();
   }
 
@@ -2604,6 +2613,7 @@ final class WorkspaceController extends ChangeNotifier {
         : List<AccountProfile>.unmodifiable(_accountStore.listProfiles());
     if (_activeAccountKey != null &&
         !_accounts.any((a) => a.accountKey == _activeAccountKey)) {
+      _cancelTimeBoundaryTimer();
       _requestSeq++;
       _activeAccountKey = _accounts.isEmpty ? null : _accounts.first.accountKey;
       _diffOlderSnapshotId = null;
@@ -2613,6 +2623,7 @@ final class WorkspaceController extends ChangeNotifier {
       _ensureBucketLoaded(_activeAccountKey!);
     }
     _reloadActiveAccountReport();
+    _scheduleTimeBoundaryCheck();
     notifyListeners();
   }
 
@@ -2655,6 +2666,7 @@ final class WorkspaceController extends ChangeNotifier {
         store.listProfiles(),
       );
       if (_activeAccountKey != profile.accountKey) {
+        _cancelTimeBoundaryTimer();
         _requestSeq++;
         _activeAccountKey = profile.accountKey;
         _diffOlderSnapshotId = null;
@@ -2663,6 +2675,7 @@ final class WorkspaceController extends ChangeNotifier {
         _accountSummaries.saveActiveAccountKey(profile.accountKey);
       }
       _reloadActiveAccountReport();
+      _scheduleTimeBoundaryCheck();
       notifyListeners();
       return profile;
     } on ShebaError catch (error) {
@@ -4491,9 +4504,16 @@ final class WorkspaceController extends ChangeNotifier {
     }
     if (catalog == null) {
       _activeEventDropResolution = EventDropResolution.empty(region: region);
+      _eventDropAccountKey = key;
+      _eventDropNextBoundaryUtc =
+          RegionCalendar.nextDailyLoginRolloverAfter(
+            region,
+            _effectiveEventEvaluationTimeUtc,
+          );
       if (key != null) {
         _markAutoPlannerDirty(key, scheduleEvaluation: scheduleEvaluation);
       }
+      _scheduleTimeBoundaryCheck();
       return;
     }
     final scopeState = key == null
@@ -4502,15 +4522,178 @@ final class WorkspaceController extends ChangeNotifier {
     final selectedIds = key == null
         ? scopeState.selectedEventIds
         : _selectedEventIdsForActiveDraft(key, scopeState);
-    _activeEventDropResolution = _resolveEventDropResolution(
+    final resolved = _resolveEventDropResolution(
       catalog: catalog,
       region: region,
       selectedEventIds: selectedIds,
       scope: scopeState,
     );
+    _activeEventDropResolution = resolved;
+    _eventDropAccountKey = key;
+    _eventDropNextBoundaryUtc = _nextEventBoundaryAfter(
+      _effectiveEventEvaluationTimeUtc,
+      resolved,
+    );
     if (key != null) {
       _markAutoPlannerDirty(key, scheduleEvaluation: scheduleEvaluation);
     }
+    _scheduleTimeBoundaryCheck();
+  }
+
+  DateTime? _nextEventBoundaryAfter(
+    DateTime fromUtc,
+    EventDropResolution resolution,
+  ) {
+    DateTime? next;
+    void consider(DateTime? candidate) {
+      if (candidate == null) return;
+      final utc = candidate.toUtc();
+      if (!utc.isAfter(fromUtc)) return;
+      if (next == null || utc.isBefore(next!)) {
+        next = utc;
+      }
+    }
+
+    consider(
+      RegionCalendar.nextDailyLoginRolloverAfter(
+        activeRosterRegion,
+        fromUtc,
+      ),
+    );
+    for (final view in resolution.eventViews) {
+      final window = view.window;
+      if (window != null) {
+        consider(window.farmingStartUtc);
+        consider(window.farmingEndUtc);
+        consider(window.shopCloseUtc);
+      }
+      for (final quest in view.quests) {
+        consider(quest.quest.openedAtUtc);
+        consider(quest.quest.closedAtUtc);
+      }
+    }
+    return next;
+  }
+
+  void _cancelTimeBoundaryTimer() {
+    _timeBoundaryTimer?.cancel();
+    _timeBoundaryTimer = null;
+  }
+
+  void _scheduleTimeBoundaryCheck() {
+    _cancelTimeBoundaryTimer();
+    if (_disposed ||
+        !_timeBoundaryWatchAttached ||
+        !_appForeground ||
+        _eventEvaluationTimeUtc != null) {
+      return;
+    }
+    final key = _activeAccountKey;
+    if (key == null || _eventDropAccountKey != key) {
+      return;
+    }
+    final now = _clockNowUtc;
+    var next = _eventDropNextBoundaryUtc;
+    if (next != null && !next.isAfter(now)) {
+      next = RegionCalendar.nextDailyLoginRolloverAfter(
+        activeRosterRegion,
+        now,
+      );
+    }
+    final tab = activeTab;
+    if (tab != null &&
+        tab.key.accountKey == key &&
+        tab.planDraft != null) {
+      final validUntil =
+          _draftAssemblyValidUntilByPlanId[tab.key.instanceUuid];
+      if (validUntil != null &&
+          validUntil.isAfter(now) &&
+          (next == null || validUntil.isBefore(next))) {
+        next = validUntil;
+      }
+    }
+    next ??= RegionCalendar.nextDailyLoginRolloverAfter(
+      activeRosterRegion,
+      now,
+    );
+    if (!next.isAfter(now)) {
+      return;
+    }
+    _timeBoundaryTimer = Timer(next.difference(now), () {
+      _timeBoundaryTimer = null;
+      if (_disposed) return;
+      final changed = _syncTimeBoundaryState();
+      if (changed) {
+        notifyListeners();
+      } else {
+        _scheduleTimeBoundaryCheck();
+      }
+    });
+  }
+
+  bool _syncTimeBoundaryState() {
+    if (_disposed) return false;
+    if (_eventEvaluationTimeUtc != null) {
+      _cancelTimeBoundaryTimer();
+      return false;
+    }
+    final now = _clockNowUtc;
+    final key = _activeAccountKey;
+    var expired = key != null && _eventDropAccountKey != key;
+    final eventBoundary = _eventDropNextBoundaryUtc;
+    if (eventBoundary != null && !now.isBefore(eventBoundary)) {
+      expired = true;
+    }
+    final tab = activeTab;
+    if (key != null &&
+        tab != null &&
+        tab.key.accountKey == key &&
+        tab.planDraft != null) {
+      final anchor =
+          _draftAssemblyAnchorByPlanId[tab.key.instanceUuid];
+      final validUntil =
+          _draftAssemblyValidUntilByPlanId[tab.key.instanceUuid];
+      if (anchor != null &&
+          !_isPlanningTimeValid(anchor, validUntil, now)) {
+        expired = true;
+      }
+    }
+    if (expired) {
+      _recomputeEventDrops();
+      return true;
+    }
+    _scheduleTimeBoundaryCheck();
+    return false;
+  }
+
+  /// Binds the live time-boundary watch to the mounted desktop shell.
+  void attachTimeBoundaryWatch() {
+    if (_disposed) return;
+    _timeBoundaryWatchAttached = true;
+    _appForeground = true;
+    _scheduleTimeBoundaryCheck();
+  }
+
+  /// Cancels live time-boundary work when the shell is destroyed.
+  void detachTimeBoundaryWatch() {
+    _timeBoundaryWatchAttached = false;
+    _cancelTimeBoundaryTimer();
+  }
+
+  /// Revalidates activity/planning boundaries when the app returns foreground.
+  void handleAppResumed() {
+    if (_disposed) return;
+    _appForeground = true;
+    final changed = _syncTimeBoundaryState();
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  /// Stops foreground timers while the app is hidden/paused.
+  void handleAppPaused() {
+    _appForeground = false;
+    _cancelTimeBoundaryTimer();
   }
 
   /// Sets an optional UTC evaluation instant used to distinguish active farming
@@ -5543,6 +5726,7 @@ final class WorkspaceController extends ChangeNotifier {
   /// Opens [tab] under its [WorkspaceTabKey.accountKey] or focuses the
   /// existing tab if an identical identity is already open (deduplication).
   void openOrFocusTab(WorkspaceTab tab, {bool triggerEvaluate = true}) {
+    _syncTimeBoundaryState();
     final bucket = _bucketFor(tab.key.accountKey);
     bucket.loadedFromDisk = true;
     final existingIdx = bucket.tabs.indexWhere((t) => t.key == tab.key);
@@ -5623,6 +5807,7 @@ final class WorkspaceController extends ChangeNotifier {
   }
 
   void activateTab(int index) {
+    final timeChanged = _syncTimeBoundaryState();
     final bucket = _activeBucket;
     if (bucket == null || index < 0 || index >= bucket.tabs.length) {
       return;
@@ -5632,6 +5817,7 @@ final class WorkspaceController extends ChangeNotifier {
       if (current.planDraft != null && _evaluationNeedsRecompute(current)) {
         unawaited(_evaluateTab(current.key));
       }
+      if (timeChanged) notifyListeners();
       return;
     }
     bucket.activeTabIndex = index;
@@ -5640,6 +5826,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (selected.planDraft != null && _evaluationNeedsRecompute(selected)) {
       unawaited(_evaluateTab(selected.key));
     }
+    _scheduleTimeBoundaryCheck();
     notifyListeners();
   }
 
@@ -7190,6 +7377,7 @@ final class WorkspaceController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelTimeBoundaryTimer();
     if (isCaptureRunning && _captureCoordinator != null) {
       unawaited(_captureCoordinator!.cancel(_activeCaptureTaskId));
     }

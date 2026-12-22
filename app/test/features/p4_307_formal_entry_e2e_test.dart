@@ -945,15 +945,8 @@ void main() {
           .widgetList<Text>(find.byType(Text))
           .map((t) => t.data ?? '')
           .join(' ');
-      expect(
-        pageText,
-        anyOf(
-          contains('素材乙'),
-          contains('6502'),
-          contains('缺少'),
-          contains('无法'),
-        ),
-      );
+      expect(pageText, contains('素材乙'));
+      expect(pageText, contains('没有可用掉落来源'));
       await _tapVisible(tester, find.byKey(const Key('nav_development')));
       expect(
         tester

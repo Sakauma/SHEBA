@@ -423,12 +423,13 @@ _setup(
   DateTime? serverTimeUtc,
   Region region = Region.cn,
   AccountChannel channel = AccountChannel.bilibiliAndroid,
+  List<_EventSpec>? specs,
 }) async {
   final tempDir = Directory.systemTemp.createTempSync('sheba_p4302_');
   addTearDown(() => tempDir.deleteSync(recursive: true));
   final deps = AppDependencies.createPortable(
     databasePath: '${tempDir.path}/userdata/sheba.db',
-    catalogTransport: _TimeCatalogTransport(),
+    catalogTransport: _TimeCatalogTransport(specs),
   );
   final ctrl = deps.workspaceController;
   final account = ctrl.registerAccount(
@@ -497,6 +498,36 @@ Future<WorkspaceTab?> _makeDraft(
 
 bool _hasPlan(WorkspaceController ctrl) =>
     ctrl.activeTab?.evaluation?.solverPayload?.hasPlan == true;
+
+Future<void> _waitForCondition(
+  WidgetTester tester,
+  bool Function() condition,
+) async {
+  for (var i = 0; i < 500; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    if (condition()) {
+      await tester.pump();
+      return;
+    }
+  }
+  fail('condition did not become true before timeout');
+}
+
+Future<void> _tapKey(WidgetTester tester, String key) async {
+  final target = find.byKey(Key(key));
+  await tester.ensureVisible(target);
+  await tester.pump();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+String _visiblePageText(WidgetTester tester) => tester
+    .widgetList<Text>(find.byType(Text))
+    .map((t) => t.data ?? '')
+    .join(' / ');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -917,6 +948,596 @@ void main() {
       expect(ctrl.activeTab!.planDraft!.maxBudgetUnits, 3);
       expect(ctrl.activeTab!.planDraft!.budgetUnits, 0);
       expect(tester.widget<OutlinedButton>(incr).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'P4.504 foreground cutoff invalidates active plan, event page 1->0, and rejects adoption/recording at and after boundary',
+    (tester) async {
+      tester.view.physicalSize = const Size(1550, 1024);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final end = DateTime.utc(2026, 12, 15);
+      final specs = <_EventSpec>[
+        _EventSpec(
+          8001,
+          9101,
+          '跨截止活动',
+          cnStart: DateTime.utc(2026, 12, 1),
+          cnEnd: end,
+          cnShopClose: DateTime.utc(2026, 12, 22),
+          quests: const <_QuestSpec>[
+            _QuestSpec(910101, 9101, '跨截止关卡', '6501'),
+          ],
+        ),
+      ];
+      final env = await _setup(
+        tester,
+        userId: '45041',
+        serverTimeUtc: DateTime.utc(2018, 12, 5),
+        specs: specs,
+      );
+      var closed = false;
+      addTearDown(() {
+        if (!closed) env.deps.dispose();
+      });
+      final ctrl = env.ctrl;
+      final key = env.account.accountKey;
+      var now = end.subtract(const Duration(seconds: 2));
+      ctrl.setEvaluationClock(() => now);
+      expect(ctrl.setEventSelected(DecimalId('8001'), true), isTrue);
+      expect(
+        ctrl.upsertManualDemandLine(
+          itemId: DecimalId('6501'),
+          requested: 1,
+          hard: true,
+        ),
+        isTrue,
+      );
+      await _makeDraft(tester, ctrl);
+      await tester.pumpWidget(ShebaApp(dependencies: env.deps));
+      await tester.pumpAndSettle();
+      await _settle(tester, ctrl);
+      expect(ctrl.activeEventDropResolution.eligibleQuestProfiles, hasLength(1));
+      expect(_hasPlan(ctrl), isTrue);
+      expect(ctrl.adoptActivePlan(), isTrue);
+      expect(ctrl.isTabAdopted(ctrl.activeTab!.key), isTrue);
+      final pendingOperation = ctrl.allocateExecutionOperationId();
+      await _tapKey(tester, 'nav_events');
+      final beforeText = _visiblePageText(tester);
+      expect(beforeText, contains('合格可刷关卡'));
+      expect(beforeText, contains('1 关'));
+
+      // No per-frame recomputation or notification while the clock has not
+      // reached a boundary.
+      final resolutionBefore = ctrl.activeEventDropResolution;
+      var notifications = 0;
+      void listener() => notifications++;
+      ctrl.addListener(listener);
+      await tester.pump();
+      await tester.pump();
+      expect(ctrl.activeEventDropResolution, same(resolutionBefore));
+      expect(notifications, 0);
+      ctrl.removeListener(listener);
+
+      now = end;
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      await _waitForCondition(
+        tester,
+        () =>
+            ctrl.activeEventDropResolution.eligibleQuestProfiles.isEmpty &&
+            !_hasPlan(ctrl),
+      );
+      expect(ctrl.isTabAdopted(ctrl.activeTab!.key), isFalse);
+      expect(ctrl.adoptActivePlan(), isFalse);
+      expect(ctrl.activeTab!.jobStatus, isNot(WorkspaceJobStatus.provenOptimal));
+      expect(
+        ctrl.activeTab!.planDraft!.targets.any(
+          (t) => t.itemId == '6501' && t.requested == 1,
+        ),
+        isTrue,
+      );
+      final atBoundaryText = _visiblePageText(tester);
+      expect(atBoundaryText, contains('0 关'));
+      expect(atBoundaryText, contains('兑换期（不可刷本）'));
+      final executionsBefore = env.deps.accountStore!
+          .listExecutions(
+            accountKey: key,
+            planId: ctrl.activeTab!.key.instanceUuid,
+          )
+          .length;
+      final recordAtBoundary = await tester.runAsync(
+        () => ctrl.recordActivePlanProgress(
+          operationId: pendingOperation,
+          stepId: 'step_0',
+          runsDelta: 1,
+        ),
+      );
+      expect(recordAtBoundary, isFalse);
+      expect(
+        env.deps.accountStore!
+            .listExecutions(
+              accountKey: key,
+              planId: ctrl.activeTab!.key.instanceUuid,
+            )
+            .length,
+        executionsBefore,
+      );
+
+      now = end.add(const Duration(seconds: 1));
+      await _tapKey(tester, 'nav_events');
+      await _waitForCondition(
+        tester,
+        () => ctrl.activeEventDropResolution.eligibleQuestProfiles.isEmpty,
+      );
+      expect(ctrl.adoptActivePlan(), isFalse);
+      expect(
+        env.deps.accountStore!
+            .listExecutions(
+              accountKey: key,
+              planId: ctrl.activeTab!.key.instanceUuid,
+            )
+            .length,
+        executionsBefore,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        env.deps.dispose();
+        closed = true;
+      });
+    },
+  );
+
+  testWidgets(
+    'P4.504 exchange-only window and expired quest phase exclude only the stale items while sibling phase stays plannable',
+    (tester) async {
+      tester.view.physicalSize = const Size(1550, 1024);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final phaseClose = DateTime.utc(2026, 12, 10);
+      final specs = <_EventSpec>[
+        _EventSpec(
+          8003,
+          9103,
+          '仅兑换期活动',
+          cnStart: DateTime.utc(2026, 12, 1),
+          cnEnd: DateTime.utc(2026, 12, 4),
+          cnShopClose: DateTime.utc(2026, 12, 10),
+          quests: const <_QuestSpec>[
+            _QuestSpec(930301, 9103, '兑换关卡', '6503'),
+          ],
+        ),
+        _EventSpec(
+          8004,
+          9104,
+          '双阶段活动',
+          cnStart: DateTime.utc(2026, 12, 1),
+          cnEnd: DateTime.utc(2026, 12, 20),
+          cnShopClose: DateTime.utc(2026, 12, 22),
+          quests: <_QuestSpec>[
+            _QuestSpec(
+              940401,
+              9104,
+              '一阶段',
+              '6501',
+              openedAtUtc: DateTime.utc(2026, 12, 1),
+              closedAtUtc: phaseClose,
+            ),
+            _QuestSpec(
+              940402,
+              9104,
+              '二阶段',
+              '6502',
+              openedAtUtc: DateTime.utc(2026, 12, 1),
+              closedAtUtc: DateTime.utc(2026, 12, 20),
+            ),
+          ],
+        ),
+      ];
+      final env = await _setup(
+        tester,
+        userId: '45042',
+        specs: specs,
+      );
+      var closed = false;
+      addTearDown(() {
+        if (!closed) env.deps.dispose();
+      });
+      final ctrl = env.ctrl;
+      final key = env.account.accountKey;
+      var now = DateTime.utc(2026, 12, 5, 12);
+      ctrl.setEvaluationClock(() => now);
+      expect(ctrl.setEventSelected(DecimalId('8003'), true), isTrue);
+      expect(ctrl.activeEventDropResolution.eligibleQuestProfiles, isEmpty);
+      expect(
+        ctrl.activeEventDropResolution.eventViews
+            .firstWhere((v) => v.event.eventId == DecimalId('8003'))
+            .isExchangeOnlyAtCheckTime,
+        isTrue,
+      );
+      expect(
+        ctrl.upsertManualDemandLine(
+          itemId: DecimalId('6503'),
+          requested: 1,
+          hard: true,
+        ),
+        isTrue,
+      );
+      await _makeDraft(tester, ctrl);
+      await tester.pumpWidget(ShebaApp(dependencies: env.deps));
+      await tester.pumpAndSettle();
+      await _settle(tester, ctrl);
+      expect(_hasPlan(ctrl), isFalse);
+      await _tapKey(tester, 'nav_events');
+      final exchangeText = _visiblePageText(tester);
+      expect(exchangeText, contains('兑换期（不可刷本）'));
+      expect(exchangeText, contains('0 关'));
+
+      ctrl.removeDemandLine(DecimalId('6503'));
+      expect(ctrl.setEventSelected(DecimalId('8003'), false), isTrue);
+      now = phaseClose.subtract(const Duration(seconds: 2));
+      ctrl.setEvaluationClock(() => now);
+      expect(ctrl.setEventSelected(DecimalId('8004'), true), isTrue);
+      expect(
+        ctrl.upsertManualDemandLine(
+          itemId: DecimalId('6502'),
+          requested: 1,
+          hard: true,
+        ),
+        isTrue,
+      );
+      await _tapKey(tester, 'nav_workspace');
+      await _settle(tester, ctrl);
+      expect(ctrl.activeEventDropResolution.eligibleQuestProfiles, hasLength(2));
+      expect(_hasPlan(ctrl), isTrue);
+      expect(ctrl.adoptActivePlan(), isTrue);
+
+      final phaseTabKey = ctrl.activeTab!.key;
+      now = phaseClose.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      await _waitForCondition(tester, () {
+        final problem = ctrl.plannerProblemForAccount(key);
+        return ctrl.activeEventDropResolution.eligibleQuestProfiles.length ==
+                1 &&
+            problem != null &&
+            !problem.request.choices.any((c) => c.quest == '940401');
+      });
+      await _settle(tester, ctrl);
+      expect(ctrl.isTabAdopted(phaseTabKey), isFalse);
+      final remaining =
+          ctrl.activeEventDropResolution.eligibleQuestProfiles.single;
+      expect(remaining.questId, DecimalId('940402'));
+      final problem = ctrl.plannerProblemForAccount(key)!;
+      expect(problem.request.choices.any((c) => c.quest == '940401'), isFalse);
+      expect(problem.request.choices.any((c) => c.quest == '940402'), isTrue);
+      expect(_hasPlan(ctrl), isTrue);
+      expect(ctrl.adoptActivePlan(), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        env.deps.dispose();
+        closed = true;
+      });
+    },
+  );
+
+  testWidgets(
+    'P4.504 daily login rollover crosses while foreground and invalidates old adoption without dropping still-open event',
+    (tester) async {
+      tester.view.physicalSize = const Size(1550, 1024);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final specs = <_EventSpec>[
+        _EventSpec(
+          8001,
+          9101,
+          '跨登录日活动',
+          cnStart: DateTime.utc(2026, 12, 14, 12),
+          cnEnd: DateTime.utc(2026, 12, 16),
+          cnShopClose: DateTime.utc(2026, 12, 17),
+          quests: const <_QuestSpec>[
+            _QuestSpec(910101, 9101, '跨日关卡', '6501'),
+          ],
+        ),
+      ];
+      final env = await _setup(tester, userId: '45043', specs: specs);
+      var closed = false;
+      addTearDown(() {
+        if (!closed) env.deps.dispose();
+      });
+      final ctrl = env.ctrl;
+      // 2026-12-15 04:00 Asia/Shanghai == 2026-12-14 20:00 UTC.
+      final resetUtc = DateTime.utc(2026, 12, 14, 20);
+      var now = resetUtc.subtract(const Duration(seconds: 2));
+      ctrl.setEvaluationClock(() => now);
+      expect(ctrl.setEventSelected(DecimalId('8001'), true), isTrue);
+      expect(
+        ctrl.upsertManualDemandLine(
+          itemId: DecimalId('6501'),
+          requested: 1,
+          hard: true,
+        ),
+        isTrue,
+      );
+      await _makeDraft(tester, ctrl);
+      await tester.pumpWidget(ShebaApp(dependencies: env.deps));
+      await tester.pumpAndSettle();
+      await _settle(tester, ctrl);
+      expect(ctrl.adoptActivePlan(), isTrue);
+      final tabKey = ctrl.activeTab!.key;
+      now = resetUtc.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      await _waitForCondition(
+        tester,
+        () =>
+            ctrl.activeTab!.jobStatus != WorkspaceJobStatus.computing &&
+            _hasPlan(ctrl),
+      );
+      await _settle(tester, ctrl);
+      expect(ctrl.isTabAdopted(tabKey), isFalse);
+      expect(ctrl.activeEventDropResolution.eligibleQuestProfiles, hasLength(1));
+      expect(_hasPlan(ctrl), isTrue);
+      expect(ctrl.adoptActivePlan(), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        env.deps.dispose();
+        closed = true;
+      });
+    },
+  );
+
+  testWidgets(
+    'P4.504 lifecycle pause cancels foreground timer and resume refreshes after deadline',
+    (tester) async {
+      tester.view.physicalSize = const Size(1550, 1024);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final end = DateTime.utc(2026, 12, 15);
+      final specs = <_EventSpec>[
+        _EventSpec(
+          8001,
+          9101,
+          '恢复前台活动',
+          cnStart: DateTime.utc(2026, 12, 1),
+          cnEnd: end,
+          cnShopClose: DateTime.utc(2026, 12, 22),
+          quests: const <_QuestSpec>[
+            _QuestSpec(910101, 9101, '恢复关卡', '6501'),
+          ],
+        ),
+      ];
+      final env = await _setup(tester, userId: '45044', specs: specs);
+      var closed = false;
+      addTearDown(() {
+        if (!closed) env.deps.dispose();
+      });
+      final ctrl = env.ctrl;
+      var now = end.subtract(const Duration(seconds: 2));
+      ctrl.setEvaluationClock(() => now);
+      expect(ctrl.setEventSelected(DecimalId('8001'), true), isTrue);
+      expect(
+        ctrl.upsertManualDemandLine(
+          itemId: DecimalId('6501'),
+          requested: 1,
+          hard: true,
+        ),
+        isTrue,
+      );
+      await _makeDraft(tester, ctrl);
+      await tester.pumpWidget(ShebaApp(dependencies: env.deps));
+      await tester.pumpAndSettle();
+      await _settle(tester, ctrl);
+      expect(ctrl.adoptActivePlan(), isTrue);
+      final tabKey = ctrl.activeTab!.key;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      now = end.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 3));
+      expect(ctrl.activeEventDropResolution.eligibleQuestProfiles, hasLength(1));
+      expect(ctrl.isTabAdopted(tabKey), isTrue);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await _waitForCondition(
+        tester,
+        () =>
+            ctrl.activeEventDropResolution.eligibleQuestProfiles.isEmpty &&
+            !_hasPlan(ctrl),
+      );
+      expect(ctrl.isTabAdopted(tabKey), isFalse);
+      expect(ctrl.adoptActivePlan(), isFalse);
+      await _tapKey(tester, 'nav_events');
+      expect(_visiblePageText(tester), contains('0 关'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        env.deps.dispose();
+        closed = true;
+      });
+    },
+  );
+
+  testWidgets(
+    'P4.504 cold reopen and account switch cancel old timers and never restore expired adoptability',
+    (tester) async {
+      tester.view.physicalSize = const Size(1550, 1024);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final end = DateTime.utc(2026, 12, 15);
+      final specs = <_EventSpec>[
+        _EventSpec(
+          8001,
+          9101,
+          '重启计时活动',
+          cnStart: DateTime.utc(2026, 12, 1),
+          cnEnd: end,
+          cnShopClose: DateTime.utc(2026, 12, 22),
+          quests: const <_QuestSpec>[
+            _QuestSpec(910101, 9101, '重启关卡', '6501'),
+          ],
+        ),
+      ];
+      final env = await _setup(tester, userId: '45045', specs: specs);
+      final dbPath = '${env.tempDir.path}/userdata/sheba.db';
+      var closed = false;
+      addTearDown(() {
+        if (!closed) env.deps.dispose();
+      });
+      final ctrl = env.ctrl;
+      final key = env.account.accountKey;
+      var now = end.subtract(const Duration(seconds: 2));
+      ctrl.setEvaluationClock(() => now);
+      expect(ctrl.setEventSelected(DecimalId('8001'), true), isTrue);
+      expect(
+        ctrl.upsertManualDemandLine(
+          itemId: DecimalId('6501'),
+          requested: 1,
+          hard: true,
+        ),
+        isTrue,
+      );
+      await _makeDraft(tester, ctrl);
+      await tester.pumpWidget(ShebaApp(dependencies: env.deps));
+      await tester.pumpAndSettle();
+      await _settle(tester, ctrl);
+      expect(ctrl.adoptActivePlan(), isTrue);
+      expect(
+        await tester.runAsync(() => ctrl.saveActiveTab()),
+        isTrue,
+      );
+
+      // Destroying the shell cancels its scheduled boundary timer.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      now = end.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 5));
+      expect(ctrl.activeEventDropResolution.eligibleQuestProfiles, hasLength(1));
+
+      // Reopen the same database after the cutoff: the stale plan cannot be
+      // adopted or revived from persisted state.
+      await tester.runAsync(() async {
+        env.deps.dispose();
+        closed = true;
+      });
+      final reopened = AppDependencies.createPortable(
+        databasePath: dbPath,
+        catalogTransport: _TimeCatalogTransport(specs),
+      );
+      addTearDown(reopened.dispose);
+      final ctrl2 = reopened.workspaceController;
+      ctrl2.refreshAccounts();
+      if (ctrl2.tabs.isEmpty) ctrl2.selectAccount(key);
+      await tester.pumpWidget(ShebaApp(dependencies: reopened));
+      await _settle(tester, ctrl2);
+      ctrl2.setEvaluationClock(() => now);
+      await _settle(tester, ctrl2);
+      expect(
+        ctrl2.activeEventDropResolution.eligibleQuestProfiles,
+        isEmpty,
+      );
+      expect(_hasPlan(ctrl2), isFalse);
+      expect(ctrl2.adoptActivePlan(), isFalse);
+      expect(ctrl2.isTabAdopted(ctrl2.activeTab!.key), isFalse);
+
+      // Account switch cancels the old account's timer too.
+      final other = ctrl2.registerAccount(
+        region: Region.cn,
+        channel: AccountChannel.bilibiliAndroid,
+        rawGameUserId: '45046',
+        alias: 'P4.504 other',
+      )!;
+      expect(ctrl2.activeAccountKey, other.accountKey);
+      now = end.add(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
+      ctrl2.selectAccount(key);
+      await tester.pumpAndSettle();
+      await _tapKey(tester, 'nav_events');
+      await _waitForCondition(
+        tester,
+        () => ctrl2.activeEventDropResolution.eligibleQuestProfiles.isEmpty,
+      );
+      expect(ctrl2.adoptActivePlan(), isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'P4.504 switching accounts cancels the previous account timer and returning reconciles the crossed deadline',
+    (tester) async {
+      tester.view.physicalSize = const Size(1550, 1024);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final end = DateTime.utc(2026, 12, 15);
+      final specs = <_EventSpec>[
+        _EventSpec(
+          8001,
+          9101,
+          '切号计时活动',
+          cnStart: DateTime.utc(2026, 12, 1),
+          cnEnd: end,
+          cnShopClose: DateTime.utc(2026, 12, 22),
+          quests: const <_QuestSpec>[
+            _QuestSpec(910101, 9101, '切号关卡', '6501'),
+          ],
+        ),
+      ];
+      final env = await _setup(tester, userId: '45047', specs: specs);
+      var closed = false;
+      addTearDown(() {
+        if (!closed) env.deps.dispose();
+      });
+      final ctrl = env.ctrl;
+      final key = env.account.accountKey;
+      var now = end.subtract(const Duration(seconds: 2));
+      ctrl.setEvaluationClock(() => now);
+      expect(ctrl.setEventSelected(DecimalId('8001'), true), isTrue);
+      expect(
+        ctrl.upsertManualDemandLine(
+          itemId: DecimalId('6501'),
+          requested: 1,
+          hard: true,
+        ),
+        isTrue,
+      );
+      await _makeDraft(tester, ctrl);
+      await tester.pumpWidget(ShebaApp(dependencies: env.deps));
+      await tester.pumpAndSettle();
+      await _settle(tester, ctrl);
+      expect(ctrl.adoptActivePlan(), isTrue);
+
+      final other = ctrl.registerAccount(
+        region: Region.cn,
+        channel: AccountChannel.bilibiliAndroid,
+        rawGameUserId: '45048',
+        alias: 'P4.504 switch other',
+      )!;
+      expect(ctrl.activeAccountKey, other.accountKey);
+      expect(ctrl.activeEventDropResolution.eligibleQuestProfiles, isEmpty);
+      now = end.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 3));
+      expect(ctrl.activeEventDropResolution.eligibleQuestProfiles, isEmpty);
+
+      ctrl.selectAccount(key);
+      await tester.pumpAndSettle();
+      await _tapKey(tester, 'nav_events');
+      await _waitForCondition(
+        tester,
+        () => ctrl.activeEventDropResolution.eligibleQuestProfiles.isEmpty,
+      );
+      expect(ctrl.adoptActivePlan(), isFalse);
+      expect(ctrl.isTabAdopted(ctrl.activeTab!.key), isFalse);
+      expect(find.byKey(const Key('nav_workspace')), findsWidgets);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        env.deps.dispose();
+        closed = true;
+      });
     },
   );
 }

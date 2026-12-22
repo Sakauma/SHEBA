@@ -10,7 +10,7 @@ import 'shell/workspace_view.dart';
 export 'shell/workspace_view.dart' show kShebaAppTitle;
 
 /// Root Flutter desktop application widget for SHEBA.
-final class ShebaApp extends StatelessWidget {
+final class ShebaApp extends StatefulWidget {
   const ShebaApp({
     super.key,
     required this.dependencies,
@@ -19,8 +19,49 @@ final class ShebaApp extends StatelessWidget {
   final AppDependencies dependencies;
 
   @override
+  State<ShebaApp> createState() => _ShebaAppState();
+}
+
+final class _ShebaAppState extends State<ShebaApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.dependencies.workspaceController.attachTimeBoundaryWatch();
+  }
+
+  @override
+  void didUpdateWidget(covariant ShebaApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dependencies != widget.dependencies) {
+      oldWidget.dependencies.workspaceController.detachTimeBoundaryWatch();
+      widget.dependencies.workspaceController.attachTimeBoundaryWatch();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.dependencies.workspaceController.detachTimeBoundaryWatch();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final controller = widget.dependencies.workspaceController;
+    if (state == AppLifecycleState.resumed) {
+      controller.handleAppResumed();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      controller.handleAppPaused();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final controller = dependencies.workspaceController;
+    final controller = widget.dependencies.workspaceController;
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
