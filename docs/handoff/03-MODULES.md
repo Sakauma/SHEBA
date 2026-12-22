@@ -357,6 +357,15 @@ if (result.feeds?.length) throw Error('unconfirmed_unlock');
 4. **显式资源护栏与截断贯穿**：新增可选 `maxCombinations`/`maxCandidateSegments`/`shouldCancel`，结果新增 `truncated`/`truncationReason`（含既有 `maxCandidateServantsPool` 的 `servant_pool_limit`）。自动组装与羁绊预览显式设置 8192 组合/8192 候选段护栏，截断写入 `candidate_generation_truncated` 问题/`PlannerProblemContext.candidateGenerationTruncated` 并进入完整指纹；评估器对截断有解把 `optimal` 降级 `candidate/currentBest`、`isExhaustive=false`，截断无解返回 `waitingData` 而非证明冲突，奖励分支同步；控制器预览结果在 `bond_overview_view.dart` 展示 `bond_candidate_truncated_notice`。取消回调返回 `cancelled` 截断，调用方不得当完备证明；求解/重放继续按实际请求约束逐场复核。
 5. **验收实测**：`p4_204_candidate_exact_test.dart` 6/6（U/V、共享组 200/5 场、独立小规模穷举 cost/storage/required/excluded/full、池/组合/段/取消四种截断、礼装锁/单份实例、n=60 四槽护栏 128 候选 20ms）；bond 全量 21/21、analyze 0；`p4_204_truncation_test.dart` 1/1、app 全量 110/110、analyze 0；原始审计应用探针 `+11 -1`：R9/R9base 通过（`bond=300`），剩余仅 R6（P4.206）。同环境审计性能探针 n=10/14/18/22 候选数 210/1001/3060/7315 不变，wallMs `99/331/1784/10072` → `52/75/92/116`（单次本机对照，不作跨机器门槛）；n=60 四槽护栏 20ms/128 候选/`combination_limit`。未执行 Release 实机/真实账号/外部软件，未单独测峰值内存。
 
+### P4.205 商店分支重排与现金流回放
+
+**落点**：`app/lib/shell/workspace_controller.dart`、`app/lib/features/planner/{planner_problem_assembler,optimizer_workspace_evaluator,planner_models}.dart`、`packages/optimizer/lib/src/replay_verifier.dart`、新增回归 `app/test/features/p4_205_shop_replan_replay_test.dart`、`app/test/features/p4_205_replay_evaluator_test.dart` 与 `packages/optimizer/test/window_cashflow_test.dart` 追加用例。
+
+1. **重排不再固定首支/清空分支（R5）**：`replanActiveTabFromLatestSnapshot` 对自动规划账号通过 `_AutoReplanAssemblyOverlay` 把 `ExecutionReplanEngine` 的最新 `nextRevision`、快照 ID、显式库存覆盖、已领奖励、剩余需求与 `replannedRequest.locks` 传回生产 assembler，从最新活动基线重新编译全部互斥商店/抽箱分支与 bundle；手动问题仍走原有请求重排。`PlannerProblemAssembler` 支持 `remainingNeedOverrideByItemId` / `alreadyClaimedBondRewardIds` 并始终保留至少一个编译分支（单分支也有完整 bundle）；`buildEventRewardPreview` 支持显式库存覆盖（在配置基线之后生效）与 `preClaimedRewardIds`，已购次数/已领 ordinal/不同货币命名空间由原基线编译路径执行。
+2. **整案和逐场回放**：`CashflowReplayVerifier.verify` 支持 `requestOverride`，除整案守恒/材料/苹果/羁绊/奖励唯一领取/茶过期/不可借未来 AP 外，逐 `steps[i].after` 核对 runs、usedAp、gross/net AppleAp、leftAp、各苹果使用与返还、材料、有效羁绊总值/权重/圣石；整案补苹果使用表核对。单分支也执行回放，多分支在比较前逐支回放。
+3. **无效回放降级与采纳护栏**：多分支先剔除违规分支；仍有合法备选时只在合法分支间比较，因无效/截断证据存在强制 `candidate` 且 payload `rewardBranchWasTruncated=true`；全部无效返回 `waitingData` + `optimizer.replay_invalid` 明确失败原因（`nextAction` 说明不代表已证明无解）；单分支违规同样不可采纳。`PlannerSolverPayload.canAdopt => hasPlan && replayViolations.isEmpty`；截断分支空间无可行解返回 waitingData 不冒充 conflict/infeasible；单分支保留编译 bundle 确保缩放/查询表可精确回放，手工无 bundle 时保留 AP/苹果/茶/奖励/羁绊回放而不伪造材料缩放。
+4. **验收实测**：原始 R5 探针通过（12 分支、选中 branch_5、`immediateItems={6502:1,6503:1}`；`AUDIT R5 before={6502:1,6503:1} after={6502:1,6503:1} branchesAfter=12 status=provenOptimal`）；`p4_205_shop_replan_replay_test.dart` 2/2（R5 同输入连续重排两次仍各买一件；10 币/已购量/重复领取两次/最新消费余额覆盖无超支、无零分支）；`p4_205_replay_evaluator_test.dart` 4/4（单分支违规、多分支剔除违规选合法备选、全部违规、截断不证明不可行）；optimizer 真实 Node 正例 + 逐场故障注入通过、全量 28/28、analyze 0；app 全量 116/116、analyze 0；审计探针 `+11 -1`（R5 通过，仅余 R6 归 P4.206）。未执行 Release 实机/真实账号/外部软件，未新增独立双活动不同货币应用级用例。
+
 ## P5｜Laplace 最低伤害与可编辑战斗时间线
 
 ### P5.01 Laplace 运行边界

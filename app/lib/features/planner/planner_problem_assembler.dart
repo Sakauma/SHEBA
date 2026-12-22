@@ -111,6 +111,8 @@ abstract final class PlannerProblemAssembler {
     required Map<DecimalId, CeRuleSpec> ceRules,
     required Map<DecimalId, BondCraftEssenceStockInput> ceStockById,
     required Map<DecimalId, RewardState> rewardBaselines,
+    Map<DecimalId, int>? remainingNeedOverrideByItemId,
+    Set<String> alreadyClaimedBondRewardIds = const <String>{},
     List<SolverLock> preservedLocks = const <SolverLock>[],
     List<RunLockSpec> preservedUserLocks = const <RunLockSpec>[],
     List<PlanScriptAttachment> preservedScriptAttachments =
@@ -146,6 +148,10 @@ abstract final class PlannerProblemAssembler {
       final projection = projectionsByItem[line.itemId];
       remainingNeedByItemId[line.itemId] =
           projection?.remaining ?? line.requested;
+      final override = remainingNeedOverrideByItemId?[line.itemId];
+      if (override != null && override >= 0) {
+        remainingNeedByItemId[line.itemId] = override;
+      }
     }
     final positiveTargetIds = <DecimalId>{
       for (final line in targetLines)
@@ -850,6 +856,7 @@ abstract final class PlannerProblemAssembler {
       tracks: tracksById.values.toList(),
       rewards: rewards,
       locks: preservedLocks,
+      alreadyClaimedBondRewardIds: alreadyClaimedBondRewardIds,
     );
 
     final CompiledSolverBundle bundle;
@@ -943,12 +950,13 @@ abstract final class PlannerProblemAssembler {
           tracks: branch.tracks,
           rewards: branch.rewards,
           locks: preservedLocks,
+          alreadyClaimedBondRewardIds: alreadyClaimedBondRewardIds,
         ),
       );
     }
 
     final rewardBranchOptions = <PlannerRewardBranchOption>[];
-    if (combinedBranches.length > 1) {
+    if (combinedBranches.isNotEmpty) {
       final profilesByChoiceId = <String, QuestProfile>{
         for (final entry in candidateMeta)
           entry.candidate.choiceId: entry.profile,

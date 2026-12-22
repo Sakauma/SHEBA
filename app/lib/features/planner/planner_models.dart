@@ -395,7 +395,10 @@ final class PlannerSolverPayload {
   final int rewardBranchesEvaluated;
   final bool rewardBranchWasTruncated;
 
-  bool get canAdopt => hasPlan;
+  /// A plan may be adopted only when it exists AND independent cashflow/drop
+  /// replay produced zero violations. Invalid replays are never downgraded to
+  /// an adoptable ordinary candidate.
+  bool get canAdopt => hasPlan && replayViolations.isEmpty;
 
   PlannerComparisonSnapshot toComparisonSnapshot(String label) {
     final runs = stepBreakdowns.fold<int>(0, (s, b) => s + b.runs);

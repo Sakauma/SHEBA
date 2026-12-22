@@ -92,11 +92,12 @@ abstract final class CashflowReplayVerifier {
     required CompiledSolverBundle bundle,
     required SolverSolveResponse response,
     required Map<String, QuestProfile> questProfileByChoiceId,
+    SolverRequest? requestOverride,
     int? grossLimit,
     int? appleCountLimit,
   }) {
     final List<String> violations = <String>[];
-    final SolverRequest req = bundle.request;
+    final SolverRequest req = requestOverride ?? bundle.request;
     final Map<String, Object?>? plan = response.plan;
 
     if (plan == null) {
@@ -181,6 +182,9 @@ abstract final class CashflowReplayVerifier {
       final String winId = (step['window'] as String?) ?? '';
       final String choiceId = (step['choice'] as String?) ?? '';
       final int runs = (step['runs'] as num?)?.toInt() ?? 0;
+      if (runs <= 0) {
+        violations.add('step[$sIdx]: non-positive runs $runs');
+      }
 
       final int? targetWinIdx = windowIdxById[winId];
       final SolverChoice? choice = choiceById[choiceId];
@@ -191,6 +195,12 @@ abstract final class CashflowReplayVerifier {
       if (choice == null) {
         violations.add('step[$sIdx]: unknown choice $choiceId');
         continue;
+      }
+      if (step.containsKey('tea') &&
+          (step['tea'] == true) != choice.tea) {
+        violations.add(
+          'step[$sIdx]: reported tea ${step['tea']} != choice tea ${choice.tea}',
+        );
       }
       if (targetWinIdx < currentWindowIdx) {
         violations.add(
@@ -406,6 +416,111 @@ abstract final class CashflowReplayVerifier {
         }
       }
 
+      // P4.205: verify the cumulative after-step snapshot as well as the whole
+      // plan. Real solver plans always carry these fields; synthetic legacy
+      // fixtures that omit a field are still accepted, but every supplied
+      // field is checked against the independent replay.
+      final Map<String, Object?> afterCheck = _asMap(step['after']);
+      void checkInt(String key, int expected) {
+        final Object? raw = afterCheck[key];
+        if (raw is num && raw.toInt() != expected) {
+          violations.add(
+            'step[$sIdx]: $key mismatch: replayed $expected != reported ${raw.toInt()}',
+          );
+        }
+      }
+
+      checkInt('runs', totalRuns);
+      checkInt('usedAp', totalApSpent);
+      checkInt('grossAppleAp', grossAppleAp);
+      checkInt('netAppleAp', grossAppleAp - returnedAppleAp);
+      checkInt('leftAp', endingApCheck(totalRuns, currentAp));
+      final int stepTotalBond =
+          bondGained.values.fold<int>(0, (a, b) => a + b);
+      final int stepWeightedBond = req.people.fold<int>(
+        0,
+        (sum, p) => sum + (bondGained[p.id] ?? 0) * p.weight,
+      );
+      final int stepStones = req.people.fold<int>(
+        0,
+        (sum, p) =>
+            sum +
+            p.stones
+                .where((ms) => (bondGained[p.id] ?? 0) >= ms.at)
+                .fold<int>(0, (s, ms) => s + ms.amount),
+      );
+      checkInt('totalBond', stepTotalBond);
+      checkInt('weightedBond', stepWeightedBond);
+      checkInt('stones', stepStones);
+
+      final Map<String, Object?> afterBond = _asMap(afterCheck['bond']);
+      for (final entry in afterBond.entries) {
+        final Object? raw = entry.value;
+        if (raw is num && raw.toInt() != (bondGained[entry.key] ?? 0)) {
+          violations.add(
+            'step[$sIdx]: bond[${entry.key}] mismatch: replayed ${bondGained[entry.key] ?? 0} != reported ${raw.toInt()}',
+          );
+        }
+      }
+      final Map<String, Object?> afterUsed =
+          _asMap(afterCheck['apples']);
+      for (final entry in afterUsed.entries) {
+        final Object? raw = entry.value;
+        if (raw is num && raw.toInt() != (usedApples[entry.key] ?? 0)) {
+          violations.add(
+            'step[$sIdx]: apples[${entry.key}] mismatch: replayed ${usedApples[entry.key] ?? 0} != reported ${raw.toInt()}',
+          );
+        }
+      }
+      final Map<String, Object?> afterReturned =
+          _asMap(afterCheck['returned']);
+      for (final entry in afterReturned.entries) {
+        final Object? raw = entry.value;
+        if (raw is num &&
+            raw.toInt() != (returnedApples[entry.key] ?? 0)) {
+          violations.add(
+            'step[$sIdx]: returned[${entry.key}] mismatch: replayed ${returnedApples[entry.key] ?? 0} != reported ${raw.toInt()}',
+          );
+        }
+      }
+      final Map<String, Object?> afterMaterials =
+          _asMap(afterCheck['materials']);
+      if (afterMaterials.isNotEmpty) {
+        for (final SolverTarget t in req.targets) {
+          if (!afterMaterials.containsKey(t.id)) continue;
+          final DecimalId? itemId =
+              bundle.lookupTable.itemBySolverId[t.id];
+          final FixedScaleEntry? scaleEntry = bundle.scaleTable[t.id];
+          if (itemId == null || scaleEntry == null) continue;
+          final RationalQuantity replayed =
+              exactTargeted[itemId] ?? RationalQuantity(0, 1);
+          final int reportedScaled =
+              (afterMaterials[t.id] as num?)?.toInt() ?? 0;
+          final RationalQuantity reported =
+              RationalQuantity(reportedScaled, scaleEntry.scale);
+          if (scaleEntry.isExact) {
+            if (replayed != reported) {
+              violations.add(
+                'step[$sIdx]: material[${t.id}] mismatch: replayed $replayed != reported $reported',
+              );
+            }
+          } else {
+            final double diff =
+                (replayed.toDisplayDouble() - reported.toDisplayDouble())
+                    .abs();
+            final double bound =
+                scaleEntry.maxPerRunRoundingError.toDisplayDouble() *
+                        totalRuns +
+                    1e-9;
+            if (diff > bound) {
+              violations.add(
+                'step[$sIdx]: material[${t.id}] rounding drift $diff > $bound',
+              );
+            }
+          }
+        }
+      }
+
       stepRecords.add(
         ReplayStepRecord(
           stepIndex: sIdx,
@@ -524,6 +639,8 @@ abstract final class CashflowReplayVerifier {
     }
 
     // Verify per-apple conservation: `initialSpendable - used + returned == endingSpendable`.
+    final Map<String, Object?> reportedUsedApples =
+        _asMap(plan['apples']);
     for (final SolverApple a in req.apples) {
       final int initialSpend = a.stock - a.reserve;
       final int used = usedApples[a.id] ?? 0;
@@ -532,6 +649,13 @@ abstract final class CashflowReplayVerifier {
       if (initialSpend - used + ret != end) {
         violations.add(
           'apple conservation violated for ${a.id}: $initialSpend - $used + $ret != $end',
+        );
+      }
+      final int reportedUsed =
+          (reportedUsedApples[a.id] as num?)?.toInt() ?? 0;
+      if (used != reportedUsed) {
+        violations.add(
+          'used apple mismatch for ${a.id}: replayed $used != solver $reportedUsed',
         );
       }
       final Map<String, Object?> reportedRet = _asMap(plan['returned']);

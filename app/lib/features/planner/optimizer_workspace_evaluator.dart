@@ -6,6 +6,7 @@ import 'dart:math' as math;
 
 import 'package:sheba_adapter_solver_js/sheba_adapter_solver_js.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
+import 'package:sheba_material/sheba_material.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
 
 import '../../shell/workspace_models.dart';
@@ -186,7 +187,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       );
     }
     if ((problem.restrictedByMissingActMax ||
-            problem.candidateGenerationTruncated) &&
+            problem.candidateGenerationTruncated ||
+            problem.rewardBranchesTruncated) &&
         response.plan == null) {
       return PlanEvaluationResult(
         stamp: context,
@@ -197,6 +199,37 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         ),
         remainingBudget: DataPresence<int>.present(draft.budgetUnits),
       );
+    }
+    final singleOption = problem.rewardBranches.isEmpty
+        ? null
+        : problem.rewardBranches.first;
+    var singleReplayViolations = const <String>[];
+    if (response.plan != null) {
+      final replayBundle =
+          singleOption?.bundle ??
+          _verificationOnlyBundle(problem, filteredRequest);
+      final replay = CashflowReplayVerifier.verify(
+        bundle: replayBundle,
+        response: response,
+        requestOverride: filteredRequest,
+        questProfileByChoiceId:
+            singleOption?.questProfilesByChoiceId ??
+            const <String, QuestProfile>{},
+        grossLimit: options.grossLimit,
+        appleCountLimit: options.appleCountLimit,
+      );
+      if (!replay.isValid) {
+        return _replayFailureResult(
+          context: context,
+          draft: draft,
+          problem: problem,
+          request: filteredRequest,
+          violations: replay.violations,
+          attemptedBranches: 1,
+          branchSpaceTruncated: problem.rewardBranchesTruncated,
+        );
+      }
+      singleReplayViolations = replay.violations;
     }
 
     // 2. Populate or reuse cached discrete marginal curve.
@@ -298,16 +331,57 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       );
     }
 
+    SolverSolveResponse effectiveResponse = response;
+    final plan = response.plan;
+    var immediateShopItems = const <String, int>{};
+    var immediateShopApples = const <String, int>{};
+    if (plan != null && singleOption != null) {
+      final branch = singleOption.branch;
+      effectiveResponse = SolverSolveResponse(
+        stamp: response.stamp,
+        status: response.status,
+        exhaustive: response.exhaustive,
+        truncated: response.truncated,
+        pruned: response.pruned,
+        visited: response.visited,
+        skipped: response.skipped,
+        plan: _includeImmediateRewardsInPlan(
+          plan: plan,
+          branch: branch,
+          branchBundle: singleOption.bundle,
+          problem: problem,
+        ),
+        closest: response.closest,
+        beforeSwitchReduction: response.beforeSwitchReduction,
+        frontier: response.frontier,
+        rawResult: response.rawResult,
+      );
+      immediateShopItems = <String, int>{
+        for (final e in branch.immediateShopItems.entries)
+          e.key.value: e.value,
+      };
+      immediateShopApples = <String, int>{
+        for (final e in branch.immediateShopApples.entries)
+          e.key.code: e.value,
+      };
+    }
     return _buildEvaluationResult(
       context: context,
       draft: draft,
       problem: problem,
       request: filteredRequest,
-      response: response,
+      response: effectiveResponse,
       curvePoints: curvePoints,
       curveFromCache: curveFromCache,
       conflictAnalysis: conflictAnalysis,
       solverStamp: response.stamp,
+      rewardBranchId: singleOption?.branch.branchId,
+      rewardBranchDescription: singleOption?.branch.description,
+      immediateShopItems: immediateShopItems,
+      immediateShopApples: immediateShopApples,
+      replayViolations: singleReplayViolations,
+      rewardBranchesEvaluated: singleOption == null ? 0 : 1,
+      rewardBranchWasTruncated: problem.rewardBranchesTruncated,
     );
   }
 
@@ -321,6 +395,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     required String effectiveInputHash,
   }) async {
     final results = <BranchSolveResult>[];
+    final verifiedReplay = <String, CashflowReplayReport>{};
+    final rejectedBranchViolations = <String>[];
     final optionByBranchId = <String, PlannerRewardBranchOption>{};
     for (final option in problem.rewardBranches) {
       final branchRequest = PlannerInputIdentity.filterRequestForDraft(
@@ -376,10 +452,42 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
           discarded: true,
         );
       }
+      if (response.plan != null) {
+        final replay = CashflowReplayVerifier.verify(
+          bundle: option.bundle,
+          response: response,
+          requestOverride: branchRequest,
+          questProfileByChoiceId: option.questProfilesByChoiceId,
+          grossLimit: options.grossLimit,
+          appleCountLimit: options.appleCountLimit,
+        );
+        if (!replay.isValid) {
+          rejectedBranchViolations.addAll(
+            replay.violations.map(
+              (v) => '${option.branch.branchId}: $v',
+            ),
+          );
+          // Invalid replay evidence is excluded BEFORE branch comparison and
+          // can never be selected as a candidate or adopted.
+          continue;
+        }
+        verifiedReplay[option.branch.branchId] = replay;
+      }
       results.add(BranchSolveResult(branch: option.branch, response: response));
       optionByBranchId[option.branch.branchId] = option;
     }
     if (results.isEmpty) {
+      if (rejectedBranchViolations.isNotEmpty) {
+        return _replayFailureResult(
+          context: context,
+          draft: draft,
+          problem: problem,
+          request: baseRequest,
+          violations: rejectedBranchViolations,
+          attemptedBranches: problem.rewardBranches.length,
+          branchSpaceTruncated: problem.rewardBranchesTruncated,
+        );
+      }
       return PlanEvaluationResult(
         stamp: context,
         status: WorkspaceJobStatus.waitingData,
@@ -392,11 +500,14 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
             .ceil(),
     };
     final fallbackScale = problem.rewardBranches.first.bundle.scaleTable;
+    final branchSpaceIncomplete =
+        problem.rewardBranchesTruncated ||
+        rejectedBranchViolations.isNotEmpty;
     final selectedOutcome = RewardCompiler.selectBestBranch(
       results: results,
       originalTargetNeeds: originalNeeds,
       scaleTable: fallbackScale,
-      wasTruncated: problem.rewardBranchesTruncated,
+      wasTruncated: branchSpaceIncomplete,
       mode: options.mode,
       scaleTableResolver: (result) =>
           optionByBranchId[result.branch.branchId]?.bundle.scaleTable ??
@@ -404,8 +515,21 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     );
     final selected = selectedOutcome.selected;
     if (selected == null) {
+      if (rejectedBranchViolations.isNotEmpty) {
+        return _replayFailureResult(
+          context: context,
+          draft: draft,
+          problem: problem,
+          request: baseRequest,
+          violations: rejectedBranchViolations,
+          attemptedBranches: problem.rewardBranches.length,
+          branchSpaceTruncated: problem.rewardBranchesTruncated,
+        );
+      }
       if (problem.restrictedByMissingActMax ||
-          problem.candidateGenerationTruncated) {
+          problem.candidateGenerationTruncated ||
+          problem.rewardBranchesTruncated ||
+          selectedOutcome.effectiveStatus == 'unknown') {
         return PlanEvaluationResult(
           stamp: context,
           status: WorkspaceJobStatus.waitingData,
@@ -439,22 +563,13 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         conflictAnalysis: null,
         solverStamp: baseResponse.stamp,
         rewardBranchesEvaluated: results.length,
-        rewardBranchWasTruncated: problem.rewardBranchesTruncated,
+        rewardBranchWasTruncated: branchSpaceIncomplete,
       );
     }
     final option = optionByBranchId[selected.branch.branchId]!;
     final selectedResponse = selected.response;
-    final replay = CashflowReplayVerifier.verify(
-      bundle: option.bundle,
-      response: selectedResponse,
-      questProfileByChoiceId: option.questProfilesByChoiceId,
-      grossLimit: options.grossLimit,
-      appleCountLimit: options.appleCountLimit,
-    );
+    final replay = verifiedReplay[selected.branch.branchId]!;
     var effectiveStatus = selectedOutcome.effectiveStatus;
-    if (!replay.isValid && effectiveStatus == 'optimal') {
-      effectiveStatus = 'candidate';
-    }
     final enrichedPlan = _includeImmediateRewardsInPlan(
       plan: selectedResponse.plan!,
       branch: option.branch,
@@ -497,7 +612,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       },
       replayViolations: replay.violations,
       rewardBranchesEvaluated: results.length,
-      rewardBranchWasTruncated: problem.rewardBranchesTruncated,
+      rewardBranchWasTruncated: branchSpaceIncomplete,
     );
   }
 
@@ -1175,5 +1290,90 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       hash = ((hash ^ BigInt.from(b)) * prime) & mask;
     }
     return hash.toRadixString(16).padLeft(16, '0');
+  }
+
+  /// Verification-only bundle for single-branch/manual problems whose original
+  /// compiled scale/lookup tables are not stored in [PlannerProblemContext].
+  /// AP, apples, tea, rewards, bond and returns are still replayed exactly;
+  /// material rational checks are skipped rather than inventing scales.
+  CompiledSolverBundle _verificationOnlyBundle(
+    PlannerProblemContext problem,
+    SolverRequest request,
+  ) {
+    return CompiledSolverBundle(
+      accountKey: AccountKey('replay-verification-only'),
+      region: Region.cn,
+      planRevision: problem.planRevision,
+      dataVersion: problem.dataVersion,
+      ruleVersion: problem.ruleVersion,
+      request: request,
+      canonicalJson: request.toCanonicalJson(),
+      inputHash: '',
+      scaleTable: FixedScaleTable(const <String, FixedScaleEntry>{}),
+      lookupTable: SolverIdLookupTable(
+        itemBySolverId: const <String, DecimalId>{},
+        bondGroupBySolverId: const <String, DecimalId>{},
+        eventBySolverId: const <String, DecimalId>{},
+        questBySolverId: const <String, DecimalId>{},
+        appleBySolverId: const <String, AppleKind>{},
+        templateByChoiceId: const <String, String>{},
+      ),
+      byproductsByItemId: const <DecimalId, ByproductProjection>{},
+      skippedChoices: const <SkippedChoiceDiagnostic>[],
+      excludedBonds: const <ExcludedBondDiagnostic>[],
+    );
+  }
+
+  /// No replay-valid plan/branch exists. This is an explicit integrity failure
+  /// (waitingData + actionable cause), NEVER a proven infeasible conflict and
+  /// never an adoptable ordinary candidate.
+  PlanEvaluationResult _replayFailureResult({
+    required RequestContext context,
+    required PlanDraftConfig draft,
+    required PlannerProblemContext problem,
+    required SolverRequest request,
+    required List<String> violations,
+    required int attemptedBranches,
+    required bool branchSpaceTruncated,
+  }) {
+    final naturalAp = request.windows.fold<int>(0, (sum, w) => sum + w.ap);
+    final preview = violations.take(5).join('；');
+    return PlanEvaluationResult(
+      stamp: context,
+      status: WorkspaceJobStatus.waitingData,
+      targets: _buildTargetLines(
+        request: request,
+        draftTargets: draft.targets,
+        problem: problem,
+        materialsMap: const <String, Object?>{},
+      ),
+      naturalAp: DataPresence<int>.present(naturalAp),
+      remainingBudget: DataPresence<int>.present(draft.budgetUnits),
+      conflict: ShebaError(
+        kind: ShebaFailureKind.invalidInput,
+        summary: '求解结果未通过逐场回放校验，不能采纳为可行方案：$preview',
+        nextAction: '请重新求解或检查输入事实；这只是缺少合法回放证据，不代表问题已证明无解。',
+        causeCode: 'optimizer.replay_invalid',
+      ),
+      solverPayload: PlannerSolverPayload(
+        solverStatus: 'replay_invalid',
+        isExhaustive: false,
+        hasPlan: false,
+        grossAppleAp: 0,
+        returnedAppleAp: 0,
+        netAppleAp: 0,
+        leftAp: 0,
+        swaps: 0,
+        totalBond: 0,
+        weightedBond: 0,
+        stones: 0,
+        materialRate: 0,
+        curveFromCache: false,
+        itemNames: problem.itemNames,
+        replayViolations: violations,
+        rewardBranchesEvaluated: attemptedBranches,
+        rewardBranchWasTruncated: branchSpaceTruncated,
+      ),
+    );
   }
 }

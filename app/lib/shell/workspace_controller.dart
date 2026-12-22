@@ -710,12 +710,38 @@ final class WorkspaceController extends ChangeNotifier {
     );
 
     _lastReplanByAccount[key] = compiled;
-    final updatedProblem = problem.copyWith(
-      request: compiled.replannedRequest,
-      planRevision: nextRevision,
-      clearRewardBranches: true,
-    );
-    _plannerProblems[key] = updatedProblem;
+    if (_manualPlannerAccounts.contains(key)) {
+      final updatedProblem = problem.copyWith(
+        request: compiled.replannedRequest,
+        planRevision: nextRevision,
+        clearRewardBranches: true,
+      );
+      _plannerProblems[key] = updatedProblem;
+    } else {
+      final stockOverrideByItemId = <DecimalId, int>{
+        if (snapshotStockOverride != null)
+          for (final entry in snapshotStockOverride.entries)
+            if (int.tryParse(entry.key) != null)
+            DecimalId(entry.key): entry.value,
+      };
+      final remainingOverride = <DecimalId, int>{
+        for (final entry in compiled.remainingByTargetId.entries)
+          if (int.tryParse(entry.key) != null)
+            DecimalId(entry.key): entry.value,
+      };
+      _ensureAutoPlannerAssembly(
+        key,
+        forceRebuild: true,
+        replan: _AutoReplanAssemblyOverlay(
+          planRevision: nextRevision,
+          baseSnapshotId: latestSnapId,
+          stockOverrideByItemId: stockOverrideByItemId,
+          claimedRewardIds: Set<String>.of(effectiveClaimedRewardIds),
+          remainingNeedOverrideByItemId: remainingOverride,
+          locks: compiled.replannedRequest.locks,
+        ),
+      );
+    }
 
     // Persist Layer-3 revision metadata in SQLite when AccountStore is present.
     if (store != null) {
@@ -962,9 +988,16 @@ final class WorkspaceController extends ChangeNotifier {
     );
   }
 
-  PlannerAssemblyResult _ensureAutoPlannerAssembly(AccountKey key) {
+  PlannerAssemblyResult _ensureAutoPlannerAssembly(
+    AccountKey key, {
+    bool forceRebuild = false,
+    _AutoReplanAssemblyOverlay? replan,
+  }) {
     final cached = _plannerAssemblies[key];
-    if (cached != null && !_dirtyAutoPlannerAccounts.contains(key)) {
+    if (!forceRebuild &&
+        replan == null &&
+        cached != null &&
+        !_dirtyAutoPlannerAccounts.contains(key)) {
       return cached;
     }
     if (key != _activeAccountKey) {
@@ -999,12 +1032,25 @@ final class WorkspaceController extends ChangeNotifier {
             selectedEventIds: planningSelected,
             scope: scopeState,
           );
+    final effectiveStock = <DecimalId, DataPresence<int>>{
+      ..._buildCurrentStockMap(),
+    };
+    final stockOverride = replan?.stockOverrideByItemId;
+    if (stockOverride != null) {
+      for (final entry in stockOverride.entries) {
+        effectiveStock[entry.key] = DataPresence<int>.present(entry.value);
+      }
+    }
     final rewardBaselines = <DecimalId, RewardState>{};
     if (catalog != null) {
       final selectedIds = planningSelected.toList()
         ..sort((a, b) => a.value.compareTo(b.value));
       for (final eventId in selectedIds) {
-        final preview = buildEventRewardPreview(eventId);
+        final preview = buildEventRewardPreview(
+          eventId,
+          stockOverrideByItemId: replan?.stockOverrideByItemId,
+          extraClaimedRewardIds: replan?.claimedRewardIds,
+        );
         if (preview != null) {
           rewardBaselines[eventId] = preview.baselineState;
         }
@@ -1013,22 +1059,26 @@ final class WorkspaceController extends ChangeNotifier {
     final result = PlannerProblemAssembler.assemble(
       accountKey: key,
       region: activeRosterRegion,
-      planRevision: existing?.planRevision ?? 1,
-      baseSnapshotId: _activeAccountSnapshot?.snapshotId,
+      planRevision: replan?.planRevision ?? existing?.planRevision ?? 1,
+      baseSnapshotId:
+          replan?.baseSnapshotId ?? _activeAccountSnapshot?.snapshotId,
       catalog: catalog,
       bondState: bondState,
       eventResolution: planningResolution,
       eventScopeState: planningScope,
       materialState: materialState,
       demandProjections: _activeDemandProjections,
-      currentStockByItemId: _buildCurrentStockMap(),
+      currentStockByItemId: effectiveStock,
+      remainingNeedOverrideByItemId: replan?.remainingNeedOverrideByItemId,
+      alreadyClaimedBondRewardIds: replan?.claimedRewardIds ?? const <String>{},
       actMax: _activeAccountSnapshot?.actMax.valueOrNull,
       bondAccount: _activeBondAccountInput,
       bondOverview: _activeBondOverview,
       ceRules: _activeBondCeRules,
       ceStockById: _activeBondCeStockById,
       rewardBaselines: rewardBaselines,
-      preservedLocks: existing?.request.locks ?? const <SolverLock>[],
+      preservedLocks:
+          replan?.locks ?? existing?.request.locks ?? const <SolverLock>[],
       preservedUserLocks: existing?.userLocks ?? const <RunLockSpec>[],
       preservedScriptAttachments:
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
@@ -4275,7 +4325,11 @@ final class WorkspaceController extends ChangeNotifier {
   /// Computes an offline, replayable P2.04 event reward, mutually exclusive
   /// shop branch, lottery box, and AP/apple cashflow preview for [eventId]
   /// strictly under the active account and region.
-  EventRewardPreview? buildEventRewardPreview(DecimalId eventId) {
+  EventRewardPreview? buildEventRewardPreview(
+    DecimalId eventId, {
+    Map<DecimalId, int>? stockOverrideByItemId,
+    Set<String>? extraClaimedRewardIds,
+  }) {
     final catalog = activeRosterCatalog;
     if (catalog == null) {
       return null;
@@ -4288,7 +4342,14 @@ final class WorkspaceController extends ChangeNotifier {
     final scopeState = activeEventScopeState;
     final config = scopeState.rewardConfigFor(eventId);
 
-    final stockMap = _buildCurrentStockMap();
+    final stockMap = <DecimalId, DataPresence<int>>{
+      ..._buildCurrentStockMap(),
+    };
+    if (stockOverrideByItemId != null) {
+      for (final entry in stockOverrideByItemId.entries) {
+        stockMap[entry.key] = DataPresence<int>.present(entry.value);
+      }
+    }
     final mergedCurrencies = <DecimalId, int>{};
     var hasSnapshotCurrencyBaseline = false;
 
@@ -4306,6 +4367,14 @@ final class WorkspaceController extends ChangeNotifier {
     for (final entry in config.startingCurrencyBalances.entries) {
       mergedCurrencies[entry.key] = entry.value;
     }
+    if (stockOverrideByItemId != null) {
+      for (final currencyId in referencedCurrencies) {
+        final override = stockOverrideByItemId[currencyId];
+        if (override != null) {
+          mergedCurrencies[currencyId] = override;
+        }
+      }
+    }
 
     final mergedPoints = <DecimalId, int>{};
     for (final milestone in event.pointMilestones) {
@@ -4317,6 +4386,14 @@ final class WorkspaceController extends ChangeNotifier {
     }
     for (final entry in config.startingPointTotals.entries) {
       mergedPoints[entry.key] = entry.value;
+    }
+    if (stockOverrideByItemId != null) {
+      for (final milestone in event.pointMilestones) {
+        final override = stockOverrideByItemId[milestone.pointItemId];
+        if (override != null) {
+          mergedPoints[milestone.pointItemId] = override;
+        }
+      }
     }
 
     final lotteryStates = <DecimalId, LotteryProgressState>{};
@@ -4345,6 +4422,8 @@ final class WorkspaceController extends ChangeNotifier {
       pointTotals: mergedPoints,
       lotteryStates: lotteryStates,
       completedMissionIds: config.completedMissionIds,
+      preClaimedRewardIds:
+          extraClaimedRewardIds ?? const <String>{},
       baseSnapshotId: _activeAccountSnapshot?.snapshotId,
     );
 
@@ -6456,4 +6535,26 @@ final class WorkspaceController extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+/// Latest-fact overlays used only while rebuilding an auto planner problem
+/// during [WorkspaceController.replanActiveTabFromLatestSnapshot]. Every
+/// reward branch is compiled again from the latest baseline, claims, remaining
+/// demand and locks instead of retaining a previous winner or the first branch.
+final class _AutoReplanAssemblyOverlay {
+  const _AutoReplanAssemblyOverlay({
+    required this.planRevision,
+    required this.baseSnapshotId,
+    required this.stockOverrideByItemId,
+    required this.claimedRewardIds,
+    required this.remainingNeedOverrideByItemId,
+    required this.locks,
+  });
+
+  final int planRevision;
+  final String? baseSnapshotId;
+  final Map<DecimalId, int> stockOverrideByItemId;
+  final Set<String> claimedRewardIds;
+  final Map<DecimalId, int> remainingNeedOverrideByItemId;
+  final List<SolverLock> locks;
 }

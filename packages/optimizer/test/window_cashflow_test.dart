@@ -671,5 +671,192 @@ void main() {
         );
       },
     );
+
+    test(
+      'P4.205 live Node positive replay plus per-step fault injection catches runs/AP/apples/returns/material/tea tampering',
+      () async {
+        final DecimalId itemX = DecimalId('6501');
+        final DecimalId target = itemX;
+        final QuestProfile q1 = _quest(
+          eventId: '9001',
+          questId: '910101',
+          apCost: 40,
+          rates: <DecimalId, RationalQuantity>{
+            itemX: RationalQuantity(1, 1),
+          },
+        );
+        final CompiledSolverBundle bundle = OptimizerInputBuilder.compile(
+          OptimizerCompileInput(
+            accountKey: AccountKey('acct-p4205-fault'),
+            region: Region.cn,
+            planRevision: 1,
+            dataVersion: 'p4.205-fault',
+            selectedEventIds: <DecimalId>{DecimalId('9001')},
+            demandLines: <DemandLine>[
+              DemandLine(
+                itemId: target,
+                source: DemandSource.manual,
+                requested: 1,
+                baseStock: const DataPresence<int>.present(0),
+                hard: true,
+              ),
+            ],
+            bondCatalogBySvtId: const <DecimalId, BondServantCatalog>{},
+            bondServants: const <BondAccountServantInput>[],
+            appleBudgets: const <AppleKind, AppleBudgetSpec>{
+              AppleKind.golden: AppleBudgetSpec(stock: 1, reserve: 0),
+            },
+            appleApValues: AppleApValues(maxAp: 120),
+            windows: <CompilerWindowSpec>[
+              CompilerWindowSpec(windowId: 'W1', naturalAp: 20, maxRuns: 1),
+            ],
+            candidates: <CompilerQuestCandidate>[
+              CompilerQuestCandidate(
+                choiceId: 'c1',
+                windowId: 'W1',
+                questProfile: q1,
+                segment: _seg('s1', '910101', 'T1'),
+                approved: true,
+              ),
+            ],
+          ),
+        );
+        final Map<String, Object?> raw = await _solveViaNode(
+          bundle,
+          SolverOptions(mode: SolverMode.material, beam: 0),
+        );
+        final SolverJobStamp stamp = SolverJobStamp(
+          requestId: 1,
+          accountKey: bundle.accountKey,
+          snapshotId: null,
+          planRevision: 1,
+          dataVersion: bundle.dataVersion,
+          ruleVersion: bundle.ruleVersion,
+          inputHash: bundle.inputHash,
+        );
+        final SolverSolveResponse response = SolverSolveResponse.fromRaw(
+          stamp: stamp,
+          raw: raw,
+        );
+        final Map<String, QuestProfile> profiles = <String, QuestProfile>{
+          'c1': q1,
+        };
+        final valid = CashflowReplayVerifier.verify(
+          bundle: bundle,
+          response: response,
+          questProfileByChoiceId: profiles,
+        );
+        expect(valid.isValid, isTrue, reason: valid.violations.join('\n'));
+        expect(valid.stepRecords, isNotEmpty);
+
+        Map<String, Object?> clonePlan() =>
+            Map<String, Object?>.from(
+              jsonDecode(jsonEncode(response.plan)) as Map,
+            );
+        SolverSolveResponse tampered(
+          Map<String, Object?> plan,
+        ) =>
+            SolverSolveResponse(
+              stamp: stamp,
+              status: 'optimal',
+              exhaustive: true,
+              truncated: false,
+              pruned: false,
+              visited: response.visited,
+              skipped: const <String>[],
+              plan: plan,
+              frontier: const <Map<String, Object?>>[],
+              rawResult: response.rawResult,
+            );
+        List<String> violationsFor(Map<String, Object?> plan) {
+          final report = CashflowReplayVerifier.verify(
+            bundle: bundle,
+            response: tampered(plan),
+            questProfileByChoiceId: profiles,
+          );
+          return report.violations;
+        }
+
+        Map<String, Object?> step0(Map<String, Object?> plan) =>
+            ((plan['steps'] as List<Object?>).first as Map)
+                .cast<String, Object?>();
+        Map<String, Object?> after0(Map<String, Object?> plan) =>
+            (step0(plan)['after'] as Map).cast<String, Object?>();
+
+        final pRuns = clonePlan();
+        after0(pRuns)['runs'] =
+            ((after0(pRuns)['runs'] as num).toInt() + 1);
+        expect(
+          violationsFor(pRuns).any((v) => v.contains('runs mismatch')),
+          isTrue,
+        );
+
+        final pAp = clonePlan();
+        after0(pAp)['usedAp'] =
+            ((after0(pAp)['usedAp'] as num).toInt() + 1);
+        expect(
+          violationsFor(pAp).any((v) => v.contains('usedAp mismatch')),
+          isTrue,
+        );
+
+        final pLeft = clonePlan();
+        after0(pLeft)['leftAp'] =
+            ((after0(pLeft)['leftAp'] as num).toInt() + 1);
+        expect(
+          violationsFor(pLeft).any((v) => v.contains('leftAp mismatch')),
+          isTrue,
+        );
+
+        final pMaterial = clonePlan();
+        final mats = Map<String, Object?>.from(
+          after0(pMaterial)['materials'] as Map,
+        );
+        mats['6501'] = ((mats['6501'] as num).toInt() + 1);
+        after0(pMaterial)['materials'] = mats;
+        expect(
+          violationsFor(pMaterial).any(
+            (v) => v.contains('material[6501] mismatch'),
+          ),
+          isTrue,
+        );
+
+        final pTea = clonePlan();
+        step0(pTea)['tea'] = true;
+        expect(
+          violationsFor(pTea).any((v) => v.contains('reported tea')),
+          isTrue,
+        );
+
+        final pApples = clonePlan();
+        final apples = Map<String, Object?>.from(
+          after0(pApples)['apples'] as Map,
+        );
+        apples['golden'] = 0;
+        after0(pApples)['apples'] = apples;
+        final appleViolations = violationsFor(pApples);
+        expect(appleViolations, isNotEmpty);
+        expect(
+          appleViolations.any(
+            (v) =>
+                v.contains('insufficient AP liquidity') ||
+                v.contains('apples[golden] mismatch'),
+          ),
+          isTrue,
+        );
+
+        final pReturned = clonePlan();
+        final returned = Map<String, Object?>.from(
+          after0(pReturned)['returned'] as Map,
+        );
+        returned['golden'] = 1;
+        after0(pReturned)['returned'] = returned;
+        expect(
+          violationsFor(pReturned).any(
+            (v) => v.contains('returned[golden] mismatch'),
+          ),
+          isTrue,
+        );
+      },
+    );
   });
 }
