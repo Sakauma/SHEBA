@@ -656,6 +656,7 @@ void main() {
       );
       addTearDown(reopened.dispose);
       final ctrl2 = reopened.workspaceController;
+      ctrl2.setEventEvaluationTimeUtc(DateTime.utc(2026, 12, 5));
       await tester.runAsync(() async {
         ctrl2.refreshAccounts();
         if (ctrl2.tabs.isEmpty) {

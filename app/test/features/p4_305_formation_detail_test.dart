@@ -461,6 +461,7 @@ void main() {
         catalogTransport: _FormationCatalogTransport(),
       );
       final reopened = deps.workspaceController;
+      reopened.setEventEvaluationTimeUtc(DateTime.utc(2026, 12, 5));
       addTearDown(deps.dispose);
       await tester.runAsync(() async {
         reopened.refreshAccounts();

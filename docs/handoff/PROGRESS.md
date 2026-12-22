@@ -89,6 +89,8 @@
 
 | P4.405 | QuickJS 取消、关闭与生命周期 | 03 | VERIFIED | 根因：`QuickJsHost.dispose` 用未共享的 2 秒 `timeout` 等待 dispose 回复与 isolate 退出，活动 JS 阻塞时只能超时后杀；controller/evaluator 丢弃 dispose Future；worker/coordinator 并发关闭不同步，测试结束残留计时器。修为 host 共享 `_disposeFuture`、空闲显式 dispose+超时兜底并正常取消计时器、有在途命令立即杀 isolate+失败 pending+关端口；worker `Isolate.exit(reply)` 明确退出；新增 `abortSync/disposeNow` 同步硬中止链（host→worker→coordinator→evaluator→controller）；worker/coordinator/evaluator 关闭共享 Future，销毁后在途/迟到结果取消丢弃，不允许新建 worker。验证：新增 js_host 9/9、solver_js 7/7、app 并发主解/对比/曲线 dispose/disposeNow 1/1；P403 3/3、P404 1/1（已删除 pump 排空计时器）；J1/J2 受控时钟等价探针通过无 timer；原样 R6 在 P402 契约处 accepted=false（无 timer，原件未改），仅参数适配的 R6 等价副本连续 3 次关闭/重开 1→2 通过无 timer；三包与 app analyze 0。证据 `artifacts/P4.405/verification.md`。 |
 
+| P4.406 | 正式页面验收与批末全量回归 | 03 | VERIFIED | 正式页面长期测试：P4.307 扩为 J0/J1/J2/J3/J4（J4 从原 J0 单因素取消 B，具冲突反馈、Y 硬需求仍在、无旧采用）+ 同账号双草稿（不同活动/预算/偏好，快速切换编辑、保存冷重开）+ 删除重开前手调刷新/选账号；新增后排/礼装链（固定锚点1003、CE5001 MLB/5002 非MLB锁定、后排 U/V/W，COST44→80 合法集合与 bond200→300，锁 W max1 改解，页面进度/重试去重/新快照/保存冷重开保持锁余额、CE 实例、分配与持久修订）；新增同名 CN/JP 页面登记切换重开；独立小 ID/数量穷举对照 optimizer 33/33；受控迟到组件 P4.102 与页面回归分列。批末：app analyze 0、全量 app **151/151 pass**（修 3 个旧日期夹具仅注入受控时钟）；game_data17/material18/optimizer33/bond21/chaldea7 + solver_js7/js_host9 全 pass；Node check 27/27、demo PASS。隔离原件：stale1/1、empty1/1、lock 原件懒加载查找失败1、j12/cold 原件固定日期过期2 fail（受控时钟等价各1/1）、R/S 24/25（R6 仅 P402 旧无参契约失败且无 timer；等价 R6 三连 pass）、budget_scale2/2、P1/1，原始合计 29 pass/4 fail/0 skip，兼容组 5/5。未测：真实账号、原生/Release 实机、干净机、外部程序。证据 `artifacts/P4.406/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

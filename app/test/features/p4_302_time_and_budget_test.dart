@@ -516,7 +516,9 @@ void main() {
       final ctrl = env.ctrl;
       final key = env.account.accountKey;
 
-      // No manual time setter: authoritative snapshot server time is used.
+      // P4.403: the production clock is the real advancing clock; this
+      // fixed-date fixture injects only the allowed external evaluation clock.
+      ctrl.setEvaluationClock(() => DateTime.utc(2026, 12, 5));
       expect(ctrl.eventEvaluationTimeUtc, DateTime.utc(2026, 12, 5));
 
       // Expired 2018 event: selectable or rejected, but never plannable.
@@ -681,6 +683,7 @@ void main() {
         );
         addTearDown(env.deps.dispose);
         final ctrl = env.ctrl;
+        ctrl.setEvaluationClock(() => DateTime.utc(2026, 12, 5));
         expect(ctrl.setEventSelected(DecimalId('8007'), true), isTrue);
         expect(
           ctrl.upsertManualDemandLine(

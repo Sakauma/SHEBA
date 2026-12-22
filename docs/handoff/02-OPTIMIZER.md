@@ -104,6 +104,7 @@ Flutter 经宿主在专用工作线程一次加载固定脚本，调用全局 SH
 - **P4.403（规划时钟）**：默认规划时间改为可前进生产时钟（`setEvaluationClock` 注入点），不再回退到快照 `serverAtUtc/importedAtUtc`；显式 `setEventEvaluationTimeUtc` 优先。`PlannerProblemContext` 保存锚定 `evaluationTimeUtc` 与 `planningValidUntilUtc`（最早未来活动/关卡边界与区服 04:00 日切），并纳入输入指纹。缓存有效期内不因时钟秒/毫秒变化重算；跨边界或重开使旧评价/采用失效并重建。`EventScopeFilter` 对整窗未开始的活动最终原因优先 `outsideFarmingWindow`，未来已确认有统计仍可规划。详见 `artifacts/P4.403/verification.md`。
 - **P4.404（零预算性能与曲线隔离）**：`sheba.js` 在扩展状态前计算当前预算点的安全乐观 AP 上界（当前 AP + 未来各窗口自然 AP + 当前库存及全部可达奖励/返还苹果 AP，分别受 `appleCountLimit`、`grossLimit`、每类苹果 `limit` 和库存/储备约束）；仅当该上界小于全局最低单场 AP 时跳过该状态。编译器保留库存 horizon 上界，不删除其他预算点库存/变体。`OptimizerWorkspaceEvaluator` 只对候选数≤200 且候选×预算格点≤4000 的小问题同步内联曲线，其余先发布当前预算方案再惰性附加曲线。bundle 与摘要由 `build_bundles.cjs` 重建。详见 `artifacts/P4.404/verification.md`。
 - **P4.405（QuickJS 关闭）**：`QuickJsHost.dispose` 共享 Future；空闲时发送 `dispose` 并等待明确 isolate 退出（正常路径取消失效 timeout 计时器），有在途命令时立即杀 isolate、失败 pending、关端口。`abortSync` 供同步 owner 释放；`QuickJsSolverWorker`、`SolverJobCoordinator`、`OptimizerWorkspaceEvaluator` 均共享关闭 Future 并提供同步中止路径；`WorkspaceController.dispose` 走 `disposeNow`，迟到/在途结果取消且不能复活。详见 `artifacts/P4.405/verification.md`。
+- **P4.406（验收闭环）**：正式页面长期覆盖 J0–J4、后排/锁定礼装实例/次数锁/页面进度/新快照/冷重开、双草稿与同名 CN/JP；跨区服与真实固定日期夹具统一使用外部受控时钟，不再依赖快照时间冻结。批末全量 app 151/151、全部包与适配器测试及分析通过，独立隔离原始审计 29/4/0 且兼容组 5/5。详见 `artifacts/P4.406/verification.md`。
 
 ### 已交付的独立检查（不抵消 P4 接入验收）
 
