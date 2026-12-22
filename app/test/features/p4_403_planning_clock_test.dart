@@ -487,9 +487,6 @@ void main() {
       await _waitForSettled(tester, ctrl2);
       expect(ctrl2.plannerProblemForAccount(key)!.evaluationTimeUtc, reopenedNow);
       expect(ctrl2.adoptActivePlan(), isTrue);
-      // P4.405 owns QuickJS dispose-timer cleanup; drain its 2s guard here so
-      // this clock test isolates clock semantics only.
-      await tester.pump(const Duration(seconds: 3));
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

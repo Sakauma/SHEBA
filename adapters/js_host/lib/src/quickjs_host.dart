@@ -56,6 +56,12 @@ final class QuickJsHost implements JsHostPort {
   Isolate? _isolate;
   SendPort? _workerPort;
   ReceivePort? _exitPort;
+  ReceivePort? _readyPort;
+  Completer<Object?>? _readyCompleter;
+  Timer? _startupTimer;
+  Future<SendPort>? _workerStartFuture;
+  final Set<_PendingHostCommand> _pendingCommands = <_PendingHostCommand>{};
+  Future<void>? _disposeFuture;
   bool _disposed = false;
   bool _assetLoaded = false;
   String? _loadedAssetId;
@@ -64,42 +70,140 @@ final class QuickJsHost implements JsHostPort {
   bool get isLoaded => _assetLoaded;
   String? get loadedAssetId => _loadedAssetId;
 
+  ShebaError _disposedError([String cause = 'js_host.disposed']) => ShebaError(
+    kind: ShebaFailureKind.userCanceled,
+    summary: 'JS host is shutting down.',
+    causeCode: cause,
+  );
+
+  void _cancelPendingCommands(ShebaError error) {
+    for (final pending in _pendingCommands.toList()) {
+      pending.fail(error);
+    }
+    _pendingCommands.clear();
+  }
+
+  void _closeStartupWait([ShebaError? error]) {
+    _startupTimer?.cancel();
+    _startupTimer = null;
+    final completer = _readyCompleter;
+    _readyCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      if (error != null) {
+        completer.completeError(error);
+      } else {
+        completer.complete(null);
+      }
+    }
+    final ready = _readyPort;
+    _readyPort = null;
+    try {
+      ready?.close();
+    } catch (_) {}
+  }
+
   Future<SendPort> _ensureWorker() async {
     if (_disposed) {
-      throw const ShebaError(
-        kind: ShebaFailureKind.userCanceled,
-        summary: 'JS host has already been disposed.',
-        causeCode: 'js_host.disposed',
-      );
+      throw _disposedError();
     }
     if (_workerPort != null) {
       return _workerPort!;
     }
-    final ReceivePort readyPort = ReceivePort();
-    final ReceivePort exitPort = ReceivePort();
-    _exitPort = exitPort;
-    _isolate = await Isolate.spawn<Map<String, Object?>>(
-      _quickJsWorkerMain,
-      <String, Object?>{
-        'replyPort': readyPort.sendPort,
-        'stackSizeBytes': stackSizeBytes,
-      },
-      onExit: exitPort.sendPort,
-      errorsAreFatal: true,
+    final future = _workerStartFuture ??= _startWorker();
+    try {
+      return await future;
+    } catch (_) {
+      if (identical(_workerStartFuture, future)) {
+        _workerStartFuture = null;
+      }
+      final iso = _isolate;
+      final exitPort = _exitPort;
+      _isolate = null;
+      _exitPort = null;
+      _workerPort = null;
+      iso?.kill(priority: Isolate.immediate);
+      try {
+        exitPort?.close();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<SendPort> _startWorker() async {
+    final readyPort = ReceivePort();
+    final exitPort = ReceivePort();
+    final readyCompleter = Completer<Object?>();
+    _readyPort = readyPort;
+    _readyCompleter = readyCompleter;
+    final readyFuture = readyCompleter.future;
+    // Abort/dispose may fail this completer before _startWorker reaches the
+    // await below; keep that interruption observed so it is never reported
+    // as an unhandled async error in a zone that owns the host.
+    unawaited(
+      readyFuture.then<void>(
+        (_) {},
+        onError: (Object _, StackTrace _) {},
+      ),
     );
-    final Object? first = await readyPort.first;
-    readyPort.close();
-    if (first is Map<String, Object?> && first['error'] != null) {
-      await dispose();
+    _exitPort = exitPort;
+    readyPort.listen((Object? message) {
+      if (!readyCompleter.isCompleted) {
+        readyCompleter.complete(message);
+      }
+    });
+    _startupTimer = Timer(const Duration(seconds: 5), () {
+      if (!readyCompleter.isCompleted) {
+        readyCompleter.completeError(
+          TimeoutException('QuickJS worker startup timed out'),
+        );
+      }
+    });
+    try {
+      final Isolate isolate = await Isolate.spawn<Map<String, Object?>>(
+        _quickJsWorkerMain,
+        <String, Object?>{
+          'replyPort': readyPort.sendPort,
+          'stackSizeBytes': stackSizeBytes,
+        },
+        onExit: exitPort.sendPort,
+        errorsAreFatal: true,
+      );
+      if (_disposed) {
+        isolate.kill(priority: Isolate.immediate);
+        throw _disposedError();
+      }
+      _isolate = isolate;
+      final Object? first;
+      try {
+        first = await readyFuture;
+      } finally {
+        _closeStartupWait();
+      }
+      if (_disposed) {
+        isolate.kill(priority: Isolate.immediate);
+        throw _disposedError();
+      }
+      if (first is Map<String, Object?> && first['error'] != null) {
+        isolate.kill(priority: Isolate.immediate);
+        throw ShebaError(
+          kind: ShebaFailureKind.externalSourceUnavailable,
+          summary: 'Failed to initialize QuickJS worker isolate.',
+          diagnosticDetail: '${first['error']}',
+          causeCode: 'js_host.worker_init_failed',
+        );
+      }
+      _workerPort = first! as SendPort;
+      return _workerPort!;
+    } on TimeoutException {
+      _isolate?.kill(priority: Isolate.immediate);
       throw ShebaError(
         kind: ShebaFailureKind.externalSourceUnavailable,
         summary: 'Failed to initialize QuickJS worker isolate.',
-        diagnosticDetail: '${first['error']}',
-        causeCode: 'js_host.worker_init_failed',
+        causeCode: 'js_host.worker_init_timeout',
       );
+    } finally {
+      _closeStartupWait();
     }
-    _workerPort = first! as SendPort;
-    return _workerPort!;
   }
 
   @override
@@ -109,11 +213,7 @@ final class QuickJsHost implements JsHostPort {
     Future<String> Function(String assetKey)? assetLoader,
   }) async {
     if (_disposed) {
-      throw const ShebaError(
-        kind: ShebaFailureKind.userCanceled,
-        summary: 'Cannot load JS asset into a disposed host.',
-        causeCode: 'js_host.disposed',
-      );
+      throw _disposedError();
     }
 
     final TrustedJsAsset? pinned = TrustedJsAssets.byId[asset.id];
@@ -174,6 +274,9 @@ final class QuickJsHost implements JsHostPort {
     }
 
     final SendPort port = await _ensureWorker();
+    if (_disposed) {
+      throw _disposedError();
+    }
     final Map<String, Object?> response = await _sendCommand(
       port,
       <String, Object?>{
@@ -182,6 +285,9 @@ final class QuickJsHost implements JsHostPort {
         'script': scriptText,
       },
     );
+    if (_disposed) {
+      throw _disposedError();
+    }
     if (response['ok'] != true) {
       throw ShebaError(
         kind: ShebaFailureKind.externalSourceUnavailable,
@@ -291,17 +397,66 @@ final class QuickJsHost implements JsHostPort {
   }
 
   @override
-  Future<void> dispose() async {
-    if (_disposed) return;
+  Future<void> dispose() {
+    final existing = _disposeFuture;
+    if (existing != null) {
+      return existing;
+    }
     _disposed = true;
     _assetLoaded = false;
-    final SendPort? port = _workerPort;
-    final Isolate? iso = _isolate;
-    final ReceivePort? exitPort = _exitPort;
+    final future = _performDispose();
+    _disposeFuture = future;
+    return future;
+  }
+
+  /// Synchronous hard abort for owner teardown paths that cannot await.
+  /// Pending command completers are failed with a cancellation error, the
+  /// isolate is killed immediately and all owned receive ports are closed.
+  void abortSync() {
+    _disposed = true;
+    _assetLoaded = false;
+    final error = _disposedError();
+    _closeStartupWait(error);
+    _cancelPendingCommands(error);
+    final isolate = _isolate;
+    final exitPort = _exitPort;
     _workerPort = null;
     _isolate = null;
     _exitPort = null;
+    _workerStartFuture = null;
+    isolate?.kill(priority: Isolate.immediate);
+    try {
+      exitPort?.close();
+    } catch (_) {}
+    _disposeFuture ??= Future<void>.value();
+  }
 
+  Future<void> _performDispose() async {
+    final startup = _workerStartFuture;
+    if (startup != null) {
+      try {
+        await startup;
+      } catch (_) {}
+    }
+    _closeStartupWait(_disposedError());
+    final port = _workerPort;
+    final isolate = _isolate;
+    final exitPort = _exitPort;
+    _workerPort = null;
+    _isolate = null;
+    _exitPort = null;
+    _workerStartFuture = null;
+    final hadActiveCommands = _pendingCommands.isNotEmpty;
+    if (hadActiveCommands) {
+      // A worker executing JS cannot process a dispose command until the call
+      // returns; cancel/close must kill it immediately instead of waiting.
+      isolate?.kill(priority: Isolate.immediate);
+      _cancelPendingCommands(_disposedError());
+      try {
+        exitPort?.close();
+      } catch (_) {}
+      return;
+    }
     if (port != null) {
       try {
         await _sendCommand(
@@ -309,20 +464,27 @@ final class QuickJsHost implements JsHostPort {
           const <String, Object?>{'cmd': 'dispose'},
         ).timeout(const Duration(seconds: 2));
       } catch (_) {
-        iso?.kill(priority: Isolate.immediate);
+        isolate?.kill(priority: Isolate.immediate);
       }
     } else {
-      iso?.kill(priority: Isolate.immediate);
+      isolate?.kill(priority: Isolate.immediate);
     }
-
     if (exitPort != null) {
       try {
         await exitPort.first.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        isolate?.kill(priority: Isolate.immediate);
       } catch (_) {
-        // Ignore shutdown timeout if isolate already exited.
+        // The exit port may already have closed during a concurrent abort.
       } finally {
-        exitPort.close();
+        try {
+          exitPort.close();
+        } catch (_) {}
       }
+    } else {
+      try {
+        exitPort?.close();
+      } catch (_) {}
     }
   }
 
@@ -349,16 +511,75 @@ final class QuickJsHost implements JsHostPort {
     Map<String, Object?> command,
   ) async {
     final ReceivePort reply = ReceivePort();
+    final pending = _PendingHostCommand(reply);
+    _pendingCommands.add(pending);
     try {
       port.send(<String, Object?>{
         ...command,
         'reply': reply.sendPort,
       });
-      final Object? raw = await reply.first;
+      final Object? raw = await pending.future;
       return Map<String, Object?>.from(raw! as Map<Object?, Object?>);
+    } on ShebaError {
+      rethrow;
+    } catch (error) {
+      if (_disposed) {
+        throw _disposedError();
+      }
+      rethrow;
     } finally {
-      reply.close();
+      _pendingCommands.remove(pending);
+      pending.close();
     }
+  }
+}
+
+final class _PendingHostCommand {
+  _PendingHostCommand(this._port) {
+    _subscription = _port.listen(
+      (Object? message) {
+        if (!_completer.isCompleted) {
+          _completer.complete(message);
+        }
+      },
+      onDone: () {
+        if (!_closed && !_completer.isCompleted) {
+          _completer.completeError(
+            const ShebaError(
+              kind: ShebaFailureKind.userCanceled,
+              summary: 'QuickJS worker closed before replying.',
+              causeCode: 'js_host.worker_closed',
+            ),
+          );
+        }
+      },
+    );
+  }
+
+  final ReceivePort _port;
+  late final StreamSubscription<Object?> _subscription;
+  final Completer<Object?> _completer = Completer<Object?>();
+  bool _closed = false;
+
+  Future<Object?> get future => _completer.future;
+
+  void fail(ShebaError error) {
+    if (_closed) return;
+    if (!_completer.isCompleted) {
+      _completer.completeError(error);
+    }
+    close();
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    try {
+      _subscription.cancel();
+    } catch (_) {}
+    try {
+      _port.close();
+    } catch (_) {}
   }
 }
 
@@ -462,20 +683,22 @@ void _quickJsWorkerMain(Map<String, Object?> init) {
 
   cmdPort.listen((Object? message) {
     final Map<Object?, Object?> msg = message! as Map<Object?, Object?>;
-    final SendPort reply = msg['reply']! as SendPort;
+    final SendPort? reply = msg['reply'] as SendPort?;
     final String cmd = msg['cmd']! as String;
 
     if (cmd == 'dispose') {
       freeAll();
-      reply.send(const <String, Object?>{'ok': true});
       cmdPort.close();
-      return;
+      if (reply != null) {
+        Isolate.exit(reply, const <String, Object?>{'ok': true});
+      }
+      Isolate.exit();
     }
 
     final Pointer<JSRuntime>? curRt = rt;
     final Pointer<JSContext>? curCtx = ctx;
     if (curRt == null || curCtx == null) {
-      reply.send(const <String, Object?>{
+      reply?.send(const <String, Object?>{
         'ok': false,
         'error': 'QuickJS runtime is closed',
       });
@@ -493,7 +716,7 @@ void _quickJsWorkerMain(Map<String, Object?> init) {
       final Pointer<JSValue> evalRet = evalText(curCtx, script, name);
       try {
         if (jsIsException(evalRet) != 0) {
-          reply.send(<String, Object?>{
+          reply?.send(<String, Object?>{
             'ok': false,
             'error': readException(curCtx),
           });
@@ -511,7 +734,7 @@ void _quickJsWorkerMain(Map<String, Object?> init) {
       );
       if (jsIsException(fnHandle) != 0) {
         jsFreeValueNative(curCtx, fnHandle, 1);
-        reply.send(<String, Object?>{
+        reply?.send(<String, Object?>{
           'ok': false,
           'error': readException(curCtx),
         });
@@ -519,21 +742,21 @@ void _quickJsWorkerMain(Map<String, Object?> init) {
       }
       if (jsIsFunction(curCtx, fnHandle) == 0) {
         jsFreeValueNative(curCtx, fnHandle, 1);
-        reply.send(const <String, Object?>{
+        reply?.send(const <String, Object?>{
           'ok': false,
           'error': 'Bundle did not register globalThis.__shebaDispatch',
         });
         return;
       }
       dispatchFn = fnHandle;
-      reply.send(const <String, Object?>{'ok': true});
+      reply?.send(const <String, Object?>{'ok': true});
       return;
     }
 
     if (cmd == 'call') {
       final Pointer<JSValue>? fn = dispatchFn;
       if (fn == null || fn == nullptr) {
-        reply.send(const <String, Object?>{
+        reply?.send(const <String, Object?>{
           'ok': false,
           'error': 'No JS dispatcher loaded',
         });
@@ -571,7 +794,7 @@ void _quickJsWorkerMain(Map<String, Object?> init) {
 
       try {
         if (jsIsException(callRet) != 0) {
-          reply.send(<String, Object?>{
+          reply?.send(<String, Object?>{
             'ok': false,
             'error': readException(curCtx),
           });
@@ -579,14 +802,14 @@ void _quickJsWorkerMain(Map<String, Object?> init) {
         }
         final Pointer<Utf8> strPtr = jsToCStringNative(curCtx, callRet);
         if (strPtr == nullptr) {
-          reply.send(const <String, Object?>{
+          reply?.send(const <String, Object?>{
             'ok': false,
             'error': 'Dispatcher returned non-string result',
           });
           return;
         }
         try {
-          reply.send(<String, Object?>{
+          reply?.send(<String, Object?>{
             'ok': true,
             'result': strPtr.toDartString(),
           });
@@ -599,7 +822,7 @@ void _quickJsWorkerMain(Map<String, Object?> init) {
       return;
     }
 
-    reply.send(<String, Object?>{
+    reply?.send(<String, Object?>{
       'ok': false,
       'error': 'Unknown worker command: $cmd',
     });

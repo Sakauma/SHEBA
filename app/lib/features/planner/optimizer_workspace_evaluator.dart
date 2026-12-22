@@ -58,6 +58,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
 
   int _curveCacheHits = 0;
   int _curveCacheMisses = 0;
+  bool _disposed = false;
+  Future<void>? _disposeFuture;
 
   int get curveCacheHits => _curveCacheHits;
   int get curveCacheMisses => _curveCacheMisses;
@@ -67,6 +69,13 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   }
 
   SolverWorkerPort _ensureWorker() {
+    if (_disposed) {
+      throw const ShebaError(
+        kind: ShebaFailureKind.userCanceled,
+        summary: '规划评估器已释放。',
+        causeCode: 'optimizer.evaluator_disposed',
+      );
+    }
     if (_injectedWorker != null) {
       return _injectedWorker;
     }
@@ -82,6 +91,13 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   /// separate QuickJS worker because one worker host processes one call at a
   /// time. Injected test workers are shared deliberately.
   SolverJobCoordinator _ensureAuxCoordinator() {
+    if (_disposed) {
+      throw const ShebaError(
+        kind: ShebaFailureKind.userCanceled,
+        summary: '规划评估器已释放。',
+        causeCode: 'optimizer.evaluator_disposed',
+      );
+    }
     if (_auxCoordinator != null) {
       return _auxCoordinator!;
     }
@@ -92,6 +108,13 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   /// Curve points run on their own coordinator/worker so they never block or
   /// cancel the current-budget solve or a user-requested mode comparison.
   SolverJobCoordinator _ensureCurveCoordinator() {
+    if (_disposed) {
+      throw const ShebaError(
+        kind: ShebaFailureKind.userCanceled,
+        summary: '规划评估器已释放。',
+        causeCode: 'optimizer.evaluator_disposed',
+      );
+    }
     if (_curveCoordinator != null) {
       return _curveCoordinator!;
     }
@@ -113,6 +136,14 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     required RequestContext context,
     required PlanDraftConfig draft,
   }) async {
+    if (_disposed) {
+      return PlanEvaluationResult(
+        stamp: context,
+        status: WorkspaceJobStatus.waitingData,
+        targets: draft.targets,
+        discarded: true,
+      );
+    }
     final problem = _problemProvider?.call(context, draft);
     if (problem == null) {
       return PlanEvaluationResult(
@@ -328,6 +359,9 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     required RequestContext context,
     required PlanDraftConfig draft,
   }) async {
+    if (_disposed) {
+      return null;
+    }
     final problem = _problemProvider?.call(context, draft);
     if (problem == null) {
       return null;
@@ -374,8 +408,17 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   /// Stops only in-flight curve work; the main solve and comparison stay
   /// untouched.
   Future<void> cancelCurveActive() async {
+    if (_disposed) {
+      return;
+    }
     if (_curveCoordinator?.activeStamp != null) {
-      await _curveCoordinator!.cancelActive();
+      try {
+        await _curveCoordinator!.cancelActive();
+      } on ShebaError catch (error) {
+        if (error.kind != ShebaFailureKind.userCanceled) {
+          rethrow;
+        }
+      }
     }
   }
 
@@ -895,6 +938,9 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     required PlanDraftConfig draft,
     required PlannerPreferenceMode comparisonMode,
   }) async {
+    if (_disposed) {
+      return null;
+    }
     final problem = _problemProvider?.call(context, draft);
     if (problem == null) {
       return null;
@@ -1009,30 +1055,109 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
   }
 
-  Future<void> dispose() async {
+  Future<void> dispose() {
+    final existing = _disposeFuture;
+    if (existing != null) {
+      return existing;
+    }
+    _disposed = true;
+    final future = _performDispose();
+    _disposeFuture = future;
+    return future;
+  }
+
+  Future<void> _performDispose() async {
     _curveCache.clear();
     _mainResolvedByPlan.clear();
-    if (_curveCoordinator != null) {
-      await _curveCoordinator!.dispose();
-      _curveCoordinator = null;
-    } else if (_curveWorker != null) {
-      await _curveWorker!.dispose();
-    }
+    final curveCoordinator = _curveCoordinator;
+    final curveWorker = _curveWorker;
+    final auxCoordinator = _auxCoordinator;
+    final auxWorker = _auxWorker;
+    final coordinator = _coordinator;
+    final lazyWorker = _lazyWorker;
+    _curveCoordinator = null;
     _curveWorker = null;
-    if (_auxCoordinator != null) {
-      await _auxCoordinator!.dispose();
-      _auxCoordinator = null;
-    } else if (_auxWorker != null) {
-      await _auxWorker!.dispose();
-    }
+    _auxCoordinator = null;
     _auxWorker = null;
-    if (_coordinator != null) {
-      await _coordinator!.dispose();
-      _coordinator = null;
-    } else if (_lazyWorker != null) {
-      await _lazyWorker!.dispose();
-    }
+    _coordinator = null;
     _lazyWorker = null;
+    Future<void> release(
+      SolverJobCoordinator? coordinator,
+      SolverWorkerPort? worker,
+    ) async {
+      if (coordinator != null) {
+        await coordinator.dispose();
+      } else if (worker != null) {
+        await worker.dispose();
+      }
+    }
+    Object? firstError;
+    StackTrace? firstStack;
+    for (final entry in <({SolverJobCoordinator? c, SolverWorkerPort? w})>[
+      (c: curveCoordinator, w: curveWorker),
+      (c: auxCoordinator, w: auxWorker),
+      (c: coordinator, w: lazyWorker),
+    ]) {
+      try {
+        await release(entry.c, entry.w);
+      } catch (error, stack) {
+        firstError ??= error;
+        firstStack ??= stack;
+      }
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError, firstStack!);
+    }
+  }
+
+  /// Synchronous owner teardown used by [WorkspaceController.dispose]: abort
+  /// all workers now and close their ports/isolates without leaving timers.
+  void disposeNow() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    _curveCache.clear();
+    _mainResolvedByPlan.clear();
+    final curveCoordinator = _curveCoordinator;
+    final curveWorker = _curveWorker;
+    final auxCoordinator = _auxCoordinator;
+    final auxWorker = _auxWorker;
+    final coordinator = _coordinator;
+    final lazyWorker = _lazyWorker;
+    _curveCoordinator = null;
+    _curveWorker = null;
+    _auxCoordinator = null;
+    _auxWorker = null;
+    _coordinator = null;
+    _lazyWorker = null;
+    final aborted = <SolverWorkerPort>{};
+    for (final owned in <SolverJobCoordinator?>[
+      curveCoordinator,
+      auxCoordinator,
+      coordinator,
+    ]) {
+      if (owned != null) {
+        aborted.add(owned.worker);
+        owned.disposeNow();
+      }
+    }
+    for (final worker in <SolverWorkerPort?>[
+      curveWorker,
+      auxWorker,
+      lazyWorker,
+    ]) {
+      if (worker == null || aborted.contains(worker)) {
+        continue;
+      }
+      aborted.add(worker);
+      if (worker is SyncAbortableSolverWorker) {
+        (worker as SyncAbortableSolverWorker).abortSync();
+      } else {
+        unawaited(worker.dispose().catchError((Object _) {}));
+      }
+    }
+    _disposeFuture ??= Future<void>.value();
   }
 
   List<int> _buildBudgetGridUnits({

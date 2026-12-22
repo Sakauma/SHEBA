@@ -227,6 +227,13 @@ abstract interface class SolverWorkerPort {
   Future<void> dispose();
 }
 
+/// Optional synchronous abort for owner teardown paths that cannot await
+/// (for example Flutter [ChangeNotifier.dispose]). It must release isolates,
+/// ports and timers immediately and make all pending calls fail as canceled.
+abstract interface class SyncAbortableSolverWorker {
+  void abortSync();
+}
+
 /// Outcome status returned by [SolverJobCoordinator].
 enum SolverOutcomeStatus {
   accepted,
@@ -267,6 +274,7 @@ final class SolverJobCoordinator {
   SolverSolveResponse? _lastVerifiedSolve;
   SolverCurveResponse? _lastVerifiedCurve;
   bool _disposed = false;
+  Future<void>? _disposeFuture;
 
   int get latestRequestId => _nextRequestId;
   SolverJobStamp? get activeStamp => _activeStamp;
@@ -517,13 +525,37 @@ final class SolverJobCoordinator {
     await worker.cancelActive();
   }
 
-  Future<void> dispose() async {
+  Future<void> dispose() {
+    final existing = _disposeFuture;
+    if (existing != null) {
+      return existing;
+    }
+    _disposed = true;
+    _activeStamp = null;
+    _submissionGeneration++;
+    final future = worker.dispose();
+    _disposeFuture = future;
+    return future;
+  }
+
+  /// Synchronous owner teardown: abort the owned worker without awaiting and
+  /// leave the coordinator permanently disposed.
+  void disposeNow() {
     if (_disposed) {
       return;
     }
     _disposed = true;
     _activeStamp = null;
-    await worker.dispose();
+    _submissionGeneration++;
+    final ownedWorker = worker;
+    if (ownedWorker is SyncAbortableSolverWorker) {
+      (ownedWorker as SyncAbortableSolverWorker).abortSync();
+      _disposeFuture ??= Future<void>.value();
+    } else {
+      final future = ownedWorker.dispose();
+      _disposeFuture ??= future;
+      unawaited(future.catchError((Object _) {}));
+    }
   }
 
   void _ensureNotDisposed() {

@@ -7129,7 +7129,7 @@ final class WorkspaceController extends ChangeNotifier {
       unawaited(_captureCoordinator!.cancel(_activeCaptureTaskId));
     }
     if (_evaluator is OptimizerWorkspaceEvaluator) {
-      unawaited(_evaluator.dispose());
+      _evaluator.disposeNow();
     }
     super.dispose();
   }

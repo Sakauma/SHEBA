@@ -644,11 +644,6 @@ void main() {
           } finally {
             env.deps.dispose();
           }
-          // P4.405 owns QuickJS dispose-timer cleanup; drain nested guards here.
-          for (var drain = 0; drain < 3; drain++) {
-            await tester.pump();
-            await tester.pump(const Duration(seconds: 3));
-          }
         }
       }
     },

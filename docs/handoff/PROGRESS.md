@@ -87,6 +87,8 @@
 
 | P4.404 | 消除零预算库存苹果性能退化 | 03 | VERIFIED | 根因：零预算、库存黄金果 0→1 时，编译器库存上界把窗口 `maxRuns` 1→2；`sheba.js` 首层后仅看窗口余次继续扫所有变体，未按当前预算计算可达 AP；同时 495 候选内联 2 个预算点曲线阻塞首解发布。修为 JS 每状态用当前预算点 + 未来自然 AP + 库存/全部未来奖励返还苹果的安全乐观 AP 上界（含枚数/毛 AP/种类 limit/储备）判断“连最便宜一场也绝不可能支付”才剪枝；`OptimizerWorkspaceEvaluator` 对大候选/高格点工作量延迟曲线，先发布当前预算方案再独立 worker 附加。验证：原样 S8+ n12 11663→408 ms optimal，n24 31503 ms computing→2691 ms candidate；配对 S8 库存0 n12 361/n24 2480 ms；新增 app 首+3 热跑 12 人 371/215/153/162 ms、24 人 2658/2647/2533/2480 ms 均 1 场 0 苹果；新增 optimizer 4/4（零/小预算、更大库存/储备、未来窗/首次奖励果/锁/低 Cost 尾部/曲线=直接求解）；optimizer 25/25、app 关联 10/10、solver_js 3/3、js_host 4/4、check.cjs/demo 0、bundle 摘要重建。证据 `artifacts/P4.404/verification.md`。 |
 
+| P4.405 | QuickJS 取消、关闭与生命周期 | 03 | VERIFIED | 根因：`QuickJsHost.dispose` 用未共享的 2 秒 `timeout` 等待 dispose 回复与 isolate 退出，活动 JS 阻塞时只能超时后杀；controller/evaluator 丢弃 dispose Future；worker/coordinator 并发关闭不同步，测试结束残留计时器。修为 host 共享 `_disposeFuture`、空闲显式 dispose+超时兜底并正常取消计时器、有在途命令立即杀 isolate+失败 pending+关端口；worker `Isolate.exit(reply)` 明确退出；新增 `abortSync/disposeNow` 同步硬中止链（host→worker→coordinator→evaluator→controller）；worker/coordinator/evaluator 关闭共享 Future，销毁后在途/迟到结果取消丢弃，不允许新建 worker。验证：新增 js_host 9/9、solver_js 7/7、app 并发主解/对比/曲线 dispose/disposeNow 1/1；P403 3/3、P404 1/1（已删除 pump 排空计时器）；J1/J2 受控时钟等价探针通过无 timer；原样 R6 在 P402 契约处 accepted=false（无 timer，原件未改），仅参数适配的 R6 等价副本连续 3 次关闭/重开 1→2 通过无 timer；三包与 app analyze 0。证据 `artifacts/P4.405/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

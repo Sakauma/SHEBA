@@ -16,7 +16,8 @@ import 'package:sheba_optimizer/sheba_optimizer.dart';
 /// - On [cancelActive] or timeout, disposes the active worker Isolate cleanly
 ///   and lazily spawns a fresh worker on the next request (never claiming
 ///   mid-search resume).
-final class QuickJsSolverWorker implements SolverWorkerPort {
+final class QuickJsSolverWorker
+    implements SolverWorkerPort, SyncAbortableSolverWorker {
   QuickJsSolverWorker({
     JsHostPort Function()? hostFactory,
     this.bundle,
@@ -34,6 +35,10 @@ final class QuickJsSolverWorker implements SolverWorkerPort {
   bool _disposed = false;
   int _epoch = 0;
   int _spawnCount = 0;
+  Future<JsHostPort>? _initializing;
+  int _initializingEpoch = -1;
+  Future<void>? _disposeFuture;
+  Future<void>? _cancelFuture;
 
   /// Number of worker Isolates spawned across the lifetime of this adapter
   /// (useful for verifying clean worker recycling after cancel/timeout).
@@ -41,14 +46,36 @@ final class QuickJsSolverWorker implements SolverWorkerPort {
 
   Future<JsHostPort> _ensureHost(int expectedEpoch) async {
     _checkActive(expectedEpoch);
-    JsHostPort? host = _host;
-    if (host == null) {
-      host = _hostFactory();
-      _host = host;
-      _loaded = false;
-      _spawnCount++;
+    final pending = _initializing;
+    if (pending != null && _initializingEpoch == expectedEpoch) {
+      final host = await pending;
+      _checkActive(expectedEpoch);
+      return host;
     }
-    if (!_loaded) {
+    final current = _host;
+    if (current != null && _loaded) {
+      return current;
+    }
+    final future = _createAndLoadHost(expectedEpoch);
+    _initializing = future;
+    _initializingEpoch = expectedEpoch;
+    try {
+      final host = await future;
+      _checkActive(expectedEpoch);
+      return host;
+    } finally {
+      if (identical(_initializing, future)) {
+        _initializing = null;
+      }
+    }
+  }
+
+  Future<JsHostPort> _createAndLoadHost(int expectedEpoch) async {
+    final host = _hostFactory();
+    _host = host;
+    _loaded = false;
+    _spawnCount++;
+    try {
       await host.loadFixedAsset(
         TrustedJsAssets.optimizer,
         bundle: bundle ?? (assetLoader == null ? rootBundle : null),
@@ -56,8 +83,17 @@ final class QuickJsSolverWorker implements SolverWorkerPort {
       );
       _checkActive(expectedEpoch);
       _loaded = true;
+      return host;
+    } catch (_) {
+      if (identical(_host, host)) {
+        _host = null;
+        _loaded = false;
+      }
+      try {
+        await host.dispose();
+      } catch (_) {}
+      rethrow;
     }
-    return host;
   }
 
   @override
@@ -224,23 +260,70 @@ final class QuickJsSolverWorker implements SolverWorkerPort {
   }
 
   @override
-  Future<void> cancelActive() async {
+  Future<void> cancelActive() {
     _epoch++;
     final JsHostPort? old = _host;
     _host = null;
     _loaded = false;
+    final previous = _cancelFuture;
+    Future<void>? next;
     if (old != null) {
-      await old.dispose();
+      final disposal = old.dispose();
+      next = previous == null
+          ? disposal
+          : Future.wait<void>(<Future<void>>[previous, disposal])
+                .then((_) {});
+    } else if (previous != null) {
+      next = previous;
+    }
+    if (next == null) {
+      return Future<void>.value();
+    }
+    late final Future<void> tracked;
+    tracked = next.whenComplete(() {
+      if (identical(_cancelFuture, tracked)) {
+        _cancelFuture = null;
+      }
+    });
+    _cancelFuture = tracked;
+    return tracked;
+  }
+
+  @override
+  Future<void> dispose() {
+    final existing = _disposeFuture;
+    if (existing != null) {
+      return existing;
+    }
+    _disposed = true;
+    final future = _performDispose();
+    _disposeFuture = future;
+    return future;
+  }
+
+  Future<void> _performDispose() async {
+    final initializing = _initializing;
+    await cancelActive();
+    if (initializing != null) {
+      try {
+        await initializing;
+      } catch (_) {}
     }
   }
 
   @override
-  Future<void> dispose() async {
-    if (_disposed) {
-      return;
-    }
+  void abortSync() {
     _disposed = true;
-    await cancelActive();
+    _epoch++;
+    final old = _host;
+    _host = null;
+    _loaded = false;
+    if (old is QuickJsHost) {
+      old.abortSync();
+    } else if (old != null) {
+      unawaited(old.dispose().catchError((Object _) {}));
+    }
+    _disposeFuture ??= Future<void>.value();
   }
 
   void _checkActive(int expectedEpoch) {
