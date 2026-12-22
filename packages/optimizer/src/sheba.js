@@ -53,6 +53,8 @@
     const beam = int(opt.beam ?? 64, 'beam'); // 0 = keep all distinct states
     const maxNodes = int(opt.maxNodes ?? 100000, 'maxNodes', 1);
     const grossLimit = int(opt.grossLimit ?? Number.MAX_SAFE_INTEGER, 'grossLimit');
+    const appleCountLimit = opt.appleCountLimit == null
+      ? Number.MAX_SAFE_INTEGER : int(opt.appleCountLimit, 'appleCountLimit');
     const mode = opt.mode ?? 'balanced', stone = bool(opt.stonesFirst, 'stonesFirst');
     check(['save', 'material', 'bond', 'balanced'].includes(mode), 'unknown mode');
     const loss = opt.switchLoss ?? 0;
@@ -200,7 +202,8 @@
       const winBase = hasSegApple ? s.w * ai.size : 0;
       const winMax = hasSegApple ? periods[s.w].appleMax : null;
       const winMin = hasSegApple ? periods[s.w].appleMin : null;
-      const stack = [{ap:s.ap,stock:s.stock,used:s.used,winUsed:s.winUsed,gross:s.gross,from:0}];
+      const stack = [{ap:s.ap,stock:s.stock,used:s.used,winUsed:s.winUsed,gross:s.gross,from:0,
+        count:s.used.reduce((a,b)=>a+b,0)}];
       while (stack.length) {
         if (visited >= maxNodes) { truncated = true; return; }
         const x = stack.pop();
@@ -212,12 +215,14 @@
           const i = appleOrder[j];
           if (enough && x.winUsed[winBase + i] >= winMin[i]) continue;
           if (!x.stock[i] || x.used[i] >= limits[i] || apValue[i] > grossLimit - x.gross) continue;
+          if (x.count >= appleCountLimit) continue;
           if (hasSegApple && x.winUsed[winBase + i] >= winMax[i]) continue;
           const stock = x.stock.slice(), used = x.used.slice();
           const winUsed = hasSegApple ? x.winUsed.slice() : null;
           stock[i]--; used[i]++;
           if (hasSegApple) winUsed[winBase + i]++;
-          stack.push({ap:add(x.ap,apValue[i]), gross:add(x.gross,apValue[i]), stock, used, winUsed, from:j});
+          stack.push({ap:add(x.ap,apValue[i]), gross:add(x.gross,apValue[i]), stock, used, winUsed, from:j,
+            count:x.count+1});
         }
       }
     }

@@ -16,9 +16,9 @@
       "license": "AGPL-3.0-only",
       "source": "packages/optimizer/src/sheba.js",
       "sourceCommit": "workspace",
-      "sourceSha256": "7ce8cc8a96e52cc842db0a08cbf02ba664cee58a2e86a006060c4ea226f55022",
-      "bundleBytes": 22721,
-      "bundleSha256": "8e54a7ca15790c9a9901350f0530a9f6701d263540ddb49916eea2dd4817a415"
+      "sourceSha256": "726fd71dc6c5dce53958f49595cf811dae77ed608ec240a265d7fd90bf664656",
+      "bundleBytes": 22980,
+      "bundleSha256": "3af4fb1fdd5ff4de61ca3ebaeac701516e2f47cb58fce3d2a459f0b3e1634364"
     },
     {
       "id": "bond_engine",

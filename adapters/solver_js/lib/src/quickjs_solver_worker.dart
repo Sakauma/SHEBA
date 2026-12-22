@@ -160,11 +160,18 @@ final class QuickJsSolverWorker implements SolverWorkerPort {
       final JsHostPort host = await _ensureHost(myEpoch);
       final Map<String, Object?> baseOptions = request.options.toJson();
 
-      for (final int grossLimit in sortedBudgets) {
+      for (final int axisValue in sortedBudgets) {
         _checkActive(myEpoch);
         final Map<String, Object?> pointOptions = Map<String, Object?>.of(
           baseOptions,
-        )..['grossLimit'] = grossLimit;
+        );
+        if (request.budgetIsAppleCount) {
+          pointOptions.remove('grossLimit');
+          pointOptions['appleCountLimit'] = axisValue;
+        } else {
+          pointOptions.remove('appleCountLimit');
+          pointOptions['grossLimit'] = axisValue;
+        }
         final Map<String, Object?> raw = await host.callJSON(
           'solve',
           <String, Object?>{
@@ -180,7 +187,7 @@ final class QuickJsSolverWorker implements SolverWorkerPort {
         );
         points.add(
           SolverCurvePoint(
-            grossLimit: grossLimit,
+            grossLimit: axisValue,
             status: resp.status,
             plan: resp.plan,
           ),

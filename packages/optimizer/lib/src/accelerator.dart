@@ -171,8 +171,9 @@ abstract final class MacroBatchCompiler {
   static MacroBatchCompilation compile({
     required SolverRequest request,
     required int targetBlockSize,
+    bool disallowBatching = false,
   }) {
-    if (targetBlockSize <= 1) {
+    if (targetBlockSize <= 1 || disallowBatching) {
       return MacroBatchCompilation(
         batchedRequest: request,
         blockSizeByWindowId: <String, int>{
@@ -707,6 +708,7 @@ final class AnytimeSolverAccelerator {
       final compilation = MacroBatchCompiler.compile(
         request: filtered,
         targetBlockSize: isLongHorizon ? targetBlockSize : 1,
+        disallowBatching: baseOptions.appleCountLimit != null,
       );
       if (compilation.isBatched || beam > 0) {
         heuristicUsed = true;
@@ -728,6 +730,7 @@ final class AnytimeSolverAccelerator {
         beam: beam,
         maxNodes: maxNodes,
         grossLimit: baseOptions.grossLimit,
+        appleCountLimit: baseOptions.appleCountLimit,
         stonesFirst: baseOptions.stonesFirst,
         weights: baseOptions.weights,
         switchLoss: baseOptions.switchLoss,

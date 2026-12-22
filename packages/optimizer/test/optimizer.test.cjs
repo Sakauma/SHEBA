@@ -198,3 +198,23 @@ test('segmented per-window appleMin and appleMax constraints enforce exact windo
   assert.equal(bad.status,'infeasible');
   assert.equal(bad.plan,null);
 });
+test('global appleCountLimit caps physical pieces across kinds, separate from gross AP',()=>{
+  const x=base(); x.targets=[{id:'X',need:3,hard:true}];
+  x.windows=[{id:'w',ap:40,maxRuns:3}]; x.choices=[variant('A',{X:1})];
+  x.apples=[{id:'silver',ap:40,stock:2}];
+  assert.equal(exact(x,{appleCountLimit:1}).status,'infeasible');
+  const two=exact(x,{appleCountLimit:2});
+  assert.equal(two.status,'optimal');
+  assert.deepEqual(two.plan.apples,{silver:2});
+  assert.equal(two.plan.grossAppleAp,80);
+  // With two kinds the solver must still consume at most one physical piece.
+  const y=base(); y.windows=[{id:'w',ap:0,maxRuns:2}];
+  y.apples=[{id:'gold',ap:80,stock:1},{id:'silver',ap:40,stock:1}];
+  const one=exact(y,{appleCountLimit:1});
+  assert.equal(one.status,'optimal');
+  assert.equal(Object.values(one.plan.apples).reduce((a,b)=>a+b,0),1);
+  assert.equal(one.plan.apples.gold,1);
+  // Curve over piece counts uses the same constraint: 1 piece cannot reach 2 runs.
+  const pieceCurve=[0,1,2].map(appleCountLimit=>solve(x,{mode:'material',beam:0,appleCountLimit}));
+  assert.deepEqual(pieceCurve.map(r=>r.plan ? r.plan.runs : 0),[0,0,3]);
+});

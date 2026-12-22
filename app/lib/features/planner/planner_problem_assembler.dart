@@ -198,10 +198,13 @@ abstract final class PlannerProblemAssembler {
           return a.enemyVersion.compareTo(b.enemyVersion);
         });
 
-    // Chronological windows from the selected region's real event windows.
-    // Overlapping events share one window and one natural-AP budget.
-    final windowGroups = <String, _WindowGroup>{};
-    final windowByEventId = <DecimalId, _WindowGroup>{};
+    // Atomic chronological windows from every selected event boundary.
+    // Events may overlap partially/contain/abut; each atomic interval carries
+    // only the events open during that interval, while natural AP is injected
+    // once at the first interval of each connected overlap component.
+    final configuredNaturalApByEvent = <DecimalId, int>{};
+    final validEventWindows =
+        <({DecimalId eventId, DateTime start, DateTime end})>[];
     for (final eventId in selectedIds) {
       final view = viewsById[eventId];
       final window =
@@ -226,36 +229,104 @@ abstract final class PlannerProblemAssembler {
         );
         continue;
       }
-      final key =
-          '${start.millisecondsSinceEpoch}_${end.millisecondsSinceEpoch}';
       final configuredNaturalAp = eventScopeState
           .rewardConfigFor(eventId)
           .previewStartingNaturalAp;
-      final group = windowGroups.putIfAbsent(
-        key,
-        () => _WindowGroup(
-          id: 'w_${region.code.toLowerCase()}_${windowGroups.length + 1}',
-          startUtc: start,
-          endUtc: end,
-          naturalAp: math.max(0, configuredNaturalAp),
-        ),
-      );
-      if (group.naturalAp != math.max(0, configuredNaturalAp)) {
-        final nextNaturalAp = math.min(
-          group.naturalAp,
-          math.max(0, configuredNaturalAp),
-        );
-        addIssue(
-          'window_natural_ap_conflict',
-          '重叠时间窗 ${group.id} 的活动自然 AP 配置不一致，按较小值 $nextNaturalAp 合并为一份，避免重复增加自然 AP。',
-          entityId: group.id,
-        );
-        group.naturalAp = nextNaturalAp;
-      }
-      windowByEventId[eventId] = group;
+      configuredNaturalApByEvent[eventId] = math.max(0, configuredNaturalAp);
+      validEventWindows.add((eventId: eventId, start: start, end: end));
     }
-    final orderedWindows = windowGroups.values.toList()
-      ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
+    final cutTimes = <DateTime>{
+      for (final w in validEventWindows) ...<DateTime>[w.start, w.end],
+    }.toList()..sort();
+    final atomic =
+        <
+          ({
+            String id,
+            DateTime start,
+            DateTime end,
+            Set<DecimalId> activeEventIds,
+          })
+        >[];
+    for (var i = 0; i + 1 < cutTimes.length; i++) {
+      final start = cutTimes[i];
+      final end = cutTimes[i + 1];
+      if (!end.isAfter(start)) {
+        continue;
+      }
+      final active = <DecimalId>{
+        for (final w in validEventWindows)
+          if (!w.start.isAfter(start) && !w.end.isBefore(end)) w.eventId,
+      };
+      if (active.isEmpty) {
+        continue;
+      }
+      atomic.add((
+        id: 'w_${region.code.toLowerCase()}_${atomic.length + 1}',
+        start: start,
+        end: end,
+        activeEventIds: active,
+      ));
+    }
+    final windows = <_WindowGroup>[
+      for (final interval in atomic)
+        _WindowGroup(
+          id: interval.id,
+          startUtc: interval.start,
+          endUtc: interval.end,
+          naturalAp: 0,
+        ),
+    ];
+    final activeEventsByWindowId = <String, Set<DecimalId>>{
+      for (final interval in atomic)
+        interval.id: Set<DecimalId>.unmodifiable(interval.activeEventIds),
+    };
+    if (atomic.isNotEmpty) {
+      var componentStart = 0;
+      final componentRanges = <({int startIndex, int endIndex})>[];
+      for (var i = 1; i < atomic.length; i++) {
+        final sharesActiveEvent = atomic[i - 1].activeEventIds
+            .intersection(atomic[i].activeEventIds)
+            .isNotEmpty;
+        if (!atomic[i - 1].end.isAtSameMomentAs(atomic[i].start) ||
+            !sharesActiveEvent) {
+          componentRanges.add((startIndex: componentStart, endIndex: i - 1));
+          componentStart = i;
+        }
+      }
+      componentRanges.add((
+        startIndex: componentStart,
+        endIndex: atomic.length - 1,
+      ));
+      for (final range in componentRanges) {
+        final eventIds = <DecimalId>{
+          for (var i = range.startIndex; i <= range.endIndex; i++)
+            ...atomic[i].activeEventIds,
+        };
+        final naturalValues = <int>{
+          for (final eventId in eventIds)
+            configuredNaturalApByEvent[eventId] ?? 0,
+        };
+        final naturalAp = naturalValues.reduce(math.min);
+        final firstWindow = windows[range.startIndex];
+        firstWindow.naturalAp = naturalAp;
+        if (naturalValues.length > 1) {
+          addIssue(
+            'window_natural_ap_conflict',
+            '重叠时间窗 ${firstWindow.id} 的活动自然 AP 配置不一致，按较小值 $naturalAp 合并为一份，避免重复增加自然 AP。',
+            entityId: firstWindow.id,
+          );
+        }
+      }
+    }
+    final orderedWindows = windows;
+    final windowsByEventId = <DecimalId, List<_WindowGroup>>{
+      for (final eventId in selectedIds)
+        eventId: <_WindowGroup>[
+          for (final window in orderedWindows)
+            if (activeEventsByWindowId[window.id]?.contains(eventId) ?? false)
+              window,
+        ],
+    };
 
     // Every selected event must explain why it contributed zero candidates.
     for (final eventId in selectedIds) {
@@ -272,14 +343,18 @@ abstract final class PlannerProblemAssembler {
     }
 
     // P1 facts: four apples and exact AP-per-apple from the account max AP.
-    final int effectiveMaxAp;
-    if (actMax == null || actMax <= 0) {
-      effectiveMaxAp = 140;
-      addIssue('missing_act_max', '快照缺少有效的 AP 上限，请同步完整账号数据后再核算苹果回复值。');
-    } else {
-      effectiveMaxAp = actMax;
+    // Missing actMax may not be replaced by an assumed 140: golden/silver
+    // restore values are unknown and are excluded from the discrete request.
+    // Fixed-face cobalt/bronze and natural AP remain calculable independently.
+    final hasActMax = actMax != null && actMax > 0;
+    var missingActMaxAffectsPlan = false;
+    if (!hasActMax) {
+      addIssue(
+        'missing_act_max',
+        '快照缺少有效的 AP 上限，黄金/白银果实的恢复量未知，不能按假设的 140 核算或采纳依赖该值的方案。',
+      );
     }
-    final appleApValues = AppleApValues(maxAp: effectiveMaxAp);
+    final appleApValues = AppleApValues(maxAp: hasActMax ? actMax : 140);
     final appleBudgets = <AppleKind, AppleBudgetSpec>{};
     var totalAppleAp = 0;
     for (final kind in AppleKind.values) {
@@ -293,6 +368,13 @@ abstract final class PlannerProblemAssembler {
         );
       }
       final stock = math.max(0, value ?? 0);
+      if (!hasActMax &&
+          (kind == AppleKind.golden || kind == AppleKind.silver)) {
+        if (stock > 0) {
+          missingActMaxAffectsPlan = true;
+        }
+        continue;
+      }
       appleBudgets[kind] = AppleBudgetSpec(stock: stock);
       totalAppleAp += stock * appleApValues.apFor(kind);
     }
@@ -418,16 +500,12 @@ abstract final class PlannerProblemAssembler {
             for (final t in base.tracks) t.id: t,
             for (final t in eventBranch.tracks) t.id: t,
           };
-          final immediateItems = <DecimalId, int>{
-            ...base.immediateShopItems,
-          };
+          final immediateItems = <DecimalId, int>{...base.immediateShopItems};
           for (final entry in eventBranch.immediateShopItems.entries) {
             immediateItems[entry.key] =
                 (immediateItems[entry.key] ?? 0) + entry.value;
           }
-          final immediateApples = <AppleKind, int>{
-            ...base.immediateShopApples,
-          };
+          final immediateApples = <AppleKind, int>{...base.immediateShopApples};
           for (final entry in eventBranch.immediateShopApples.entries) {
             immediateApples[entry.key] =
                 (immediateApples[entry.key] ?? 0) + entry.value;
@@ -449,10 +527,7 @@ abstract final class PlannerProblemAssembler {
               branchId: eventBranch.branchId,
               description: desc,
               tracks: tracksById.values.toList(),
-              rewards: <SolverReward>[
-                ...base.rewards,
-                ...eventBranch.rewards,
-              ],
+              rewards: <SolverReward>[...base.rewards, ...eventBranch.rewards],
               immediateShopItems: immediateItems,
               immediateShopApples: immediateApples,
               immediateShopPurchasesByShopId: immediatePurchases,
@@ -475,10 +550,66 @@ abstract final class PlannerProblemAssembler {
         rewards: branch.rewards,
         immediateShopItems: branch.immediateShopItems,
         immediateShopApples: branch.immediateShopApples,
-        immediateShopPurchasesByShopId:
-            branch.immediateShopPurchasesByShopId,
+        immediateShopPurchasesByShopId: branch.immediateShopPurchasesByShopId,
         trackIdByItemId: branch.trackIdByItemId,
       );
+    }
+    if (!hasActMax) {
+      bool isUnknownApKind(AppleKind kind) =>
+          kind == AppleKind.golden || kind == AppleKind.silver;
+      for (var i = 0; i < combinedBranches.length; i++) {
+        final branch = combinedBranches[i];
+        final immediateApples = <AppleKind, int>{};
+        for (final entry in branch.immediateShopApples.entries) {
+          if (entry.value <= 0) {
+            continue;
+          }
+          if (isUnknownApKind(entry.key)) {
+            missingActMaxAffectsPlan = true;
+            continue;
+          }
+          immediateApples[entry.key] = entry.value;
+        }
+        final rewards = <SolverReward>[];
+        for (final reward in branch.rewards) {
+          final filteredApples = <String, int>{};
+          var droppedUnknown = false;
+          for (final entry in reward.apples.entries) {
+            final kind = AppleKind.fromCode(entry.key);
+            if (kind != null && isUnknownApKind(kind)) {
+              if (entry.value > 0) {
+                droppedUnknown = true;
+                missingActMaxAffectsPlan = true;
+              }
+              continue;
+            }
+            filteredApples[entry.key] = entry.value;
+          }
+          rewards.add(
+            droppedUnknown
+                ? SolverReward(
+                    id: reward.id,
+                    track: reward.track,
+                    first: reward.first,
+                    every: reward.every,
+                    limit: reward.limit,
+                    items: reward.items,
+                    apples: filteredApples,
+                  )
+                : reward,
+          );
+        }
+        combinedBranches[i] = CompiledRewardBranch(
+          branchId: branch.branchId,
+          description: branch.description,
+          tracks: branch.tracks,
+          rewards: rewards,
+          immediateShopItems: branch.immediateShopItems,
+          immediateShopApples: immediateApples,
+          immediateShopPurchasesByShopId: branch.immediateShopPurchasesByShopId,
+          trackIdByItemId: branch.trackIdByItemId,
+        );
+      }
     }
     final defaultBranch = combinedBranches.first;
     final tracksById = <String, SolverTrack>{
@@ -490,7 +621,8 @@ abstract final class PlannerProblemAssembler {
       final branch = defaultBranch;
       trackMapByEventId[eventId] = <DecimalId, String>{
         for (final entry in branch.trackIdByItemId.entries)
-          if (entry.value.contains('/${eventId.value}/')) entry.key: entry.value,
+          if (entry.value.contains('/${eventId.value}/'))
+            entry.key: entry.value,
       };
     }
 
@@ -507,8 +639,8 @@ abstract final class PlannerProblemAssembler {
         >[];
     var generatedSegmentCount = 0;
     for (final profile in selectedProfiles) {
-      final window = windowByEventId[profile.eventId];
-      if (window == null || bondOverview == null) {
+      final eventWindows = windowsByEventId[profile.eventId] ?? const [];
+      if (eventWindows.isEmpty || bondOverview == null) {
         continue;
       }
       final approvedList =
@@ -545,90 +677,95 @@ abstract final class PlannerProblemAssembler {
         }
         continue;
       }
-      for (final currentTemplate in eligibleTemplates) {
-        final templateEntity =
-            '${profile.questId.value}:${currentTemplate.templateId}';
-        final questContext = BondQuestContext(
-          questId: profile.questId.value,
-          apCost: profile.apCost,
-          baseBond: profile.baseBond,
-          maxCost: currentTemplate.maxPartyCost,
-        );
-        CandidateGenerationResult generated;
-        try {
-          generated = const CandidateSegmentGenerator().generateCandidates(
-            template: currentTemplate,
-            policy: bondState.policy,
-            catalog: bondCatalog,
-            overview: bondOverview,
-            quest: questContext,
-            ceRules: ceRules,
-            ceStockById: ceStockById,
-            runAtUtc: runAt,
-            maxRunsInWindow: math.max(1, maxRunsUpperBound),
-            maxCandidateServantsPool: math.max(1, bondOverview.servants.length),
+      for (final window in eventWindows) {
+        for (final currentTemplate in eligibleTemplates) {
+          final templateEntity =
+              '${profile.questId.value}:${currentTemplate.templateId}';
+          final questContext = BondQuestContext(
+            questId: profile.questId.value,
+            apCost: profile.apCost,
+            baseBond: profile.baseBond,
+            maxCost: currentTemplate.maxPartyCost,
           );
-        } catch (error) {
-          addIssue(
-            'candidate_generation_failed',
-            '关卡 ${profile.questId.value} / ${currentTemplate.name} 编队候选计算失败：${error.runtimeType}',
-            entityId: templateEntity,
-          );
-          continue;
-        }
-        for (final diagnostic in generated.diagnostics) {
-          addIssue(
-            'formation_${diagnostic.code.replaceAll('.', '_')}',
-            diagnostic.summary,
-            entityId: templateEntity,
-          );
-        }
-        if (generated.candidates.isEmpty) {
-          addIssue(
-            'no_legal_team_for_quest',
-            '关卡 ${profile.questId.value} / ${currentTemplate.name} 没有满足锁定/Cost/礼装/羁绊硬约束的合法组合。',
-            entityId: templateEntity,
-          );
-          continue;
-        }
-        generatedSegmentCount += generated.candidates.length;
-        final trackMap = trackMapByEventId[profile.eventId] ?? const {};
-        for (var i = 0; i < generated.candidates.length; i++) {
-          final segment = generated.candidates[i];
-          final trackIncrements = <String, int>{};
-          for (final entry in trackMap.entries) {
-            final rate =
-                profile.effectiveRatesByItem[entry.key]?.effectivePerRun;
-            if (rate == null || rate.numerator <= 0) {
-              continue;
-            }
-            if (rate.denominator != 1) {
-              addIssue(
-                'fractional_track_increment',
-                '关卡 ${profile.questId.value} 的轨道 ${entry.value} 每场期望 ${rate.numerator}/${rate.denominator} 不是整数，未擅自取整。',
-                entityId: '${profile.questId.value}:${entry.value}',
-              );
-              continue;
-            }
-            trackIncrements[entry.value] = rate.numerator;
+          CandidateGenerationResult generated;
+          try {
+            generated = const CandidateSegmentGenerator().generateCandidates(
+              template: currentTemplate,
+              policy: bondState.policy,
+              catalog: bondCatalog,
+              overview: bondOverview,
+              quest: questContext,
+              ceRules: ceRules,
+              ceStockById: ceStockById,
+              runAtUtc: runAt,
+              maxRunsInWindow: math.max(1, maxRunsUpperBound),
+              maxCandidateServantsPool: math.max(
+                1,
+                bondOverview.servants.length,
+              ),
+            );
+          } catch (error) {
+            addIssue(
+              'candidate_generation_failed',
+              '关卡 ${profile.questId.value} / ${currentTemplate.name} 编队候选计算失败：${error.runtimeType}',
+              entityId: templateEntity,
+            );
+            continue;
           }
-          final choiceId =
-              'w:${window.id}|e:${profile.eventId.value}|q:${profile.questId.value}|p:${profile.phase}|v:${profile.enemyVersion}|t:${segment.templateId}@r${segment.templateRevision}|s:$i';
-          final candidate = CompilerQuestCandidate(
-            choiceId: choiceId,
-            windowId: window.id,
-            questProfile: profile,
-            segment: segment,
-            approved: true,
-            trackIncrements: trackIncrements,
-          );
-          candidates.add(candidate);
-          candidateMeta.add((
-            candidate: candidate,
-            segment: segment,
-            profile: profile,
-            windowId: window.id,
-          ));
+          for (final diagnostic in generated.diagnostics) {
+            addIssue(
+              'formation_${diagnostic.code.replaceAll('.', '_')}',
+              diagnostic.summary,
+              entityId: templateEntity,
+            );
+          }
+          if (generated.candidates.isEmpty) {
+            addIssue(
+              'no_legal_team_for_quest',
+              '关卡 ${profile.questId.value} / ${currentTemplate.name} 没有满足锁定/Cost/礼装/羁绊硬约束的合法组合。',
+              entityId: templateEntity,
+            );
+            continue;
+          }
+          generatedSegmentCount += generated.candidates.length;
+          final trackMap = trackMapByEventId[profile.eventId] ?? const {};
+          for (var i = 0; i < generated.candidates.length; i++) {
+            final segment = generated.candidates[i];
+            final trackIncrements = <String, int>{};
+            for (final entry in trackMap.entries) {
+              final rate =
+                  profile.effectiveRatesByItem[entry.key]?.effectivePerRun;
+              if (rate == null || rate.numerator <= 0) {
+                continue;
+              }
+              if (rate.denominator != 1) {
+                addIssue(
+                  'fractional_track_increment',
+                  '关卡 ${profile.questId.value} 的轨道 ${entry.value} 每场期望 ${rate.numerator}/${rate.denominator} 不是整数，未擅自取整。',
+                  entityId: '${profile.questId.value}:${entry.value}',
+                );
+                continue;
+              }
+              trackIncrements[entry.value] = rate.numerator;
+            }
+            final choiceId =
+                'w:${window.id}|e:${profile.eventId.value}|q:${profile.questId.value}|p:${profile.phase}|v:${profile.enemyVersion}|t:${segment.templateId}@r${segment.templateRevision}|s:$i';
+            final candidate = CompilerQuestCandidate(
+              choiceId: choiceId,
+              windowId: window.id,
+              questProfile: profile,
+              segment: segment,
+              approved: true,
+              trackIncrements: trackIncrements,
+            );
+            candidates.add(candidate);
+            candidateMeta.add((
+              candidate: candidate,
+              segment: segment,
+              profile: profile,
+              windowId: window.id,
+            ));
+          }
         }
       }
     }
@@ -714,9 +851,10 @@ abstract final class PlannerProblemAssembler {
           () {
             final trackIncrements = <String, int>{};
             for (final trackEntry in branchTrackMap.entries) {
-              final rate =
-                  entry.profile.effectiveRatesByItem[trackEntry.key]
-                      ?.effectivePerRun;
+              final rate = entry
+                  .profile
+                  .effectiveRatesByItem[trackEntry.key]
+                  ?.effectivePerRun;
               if (rate == null ||
                   rate.numerator <= 0 ||
                   rate.denominator != 1) {
@@ -888,6 +1026,7 @@ abstract final class PlannerProblemAssembler {
       scriptAttachments: preservedScriptAttachments,
       rewardBranches: rewardBranchOptions,
       rewardBranchesTruncated: rewardBranchesTruncated,
+      restrictedByMissingActMax: !hasActMax && missingActMaxAffectsPlan,
     );
     return result(
       problem: problem,

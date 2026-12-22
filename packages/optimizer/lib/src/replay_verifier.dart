@@ -93,6 +93,7 @@ abstract final class CashflowReplayVerifier {
     required SolverSolveResponse response,
     required Map<String, QuestProfile> questProfileByChoiceId,
     int? grossLimit,
+    int? appleCountLimit,
   }) {
     final List<String> violations = <String>[];
     final SolverRequest req = bundle.request;
@@ -423,6 +424,15 @@ abstract final class CashflowReplayVerifier {
     if (grossLimit != null && grossAppleAp > grossLimit) {
       violations.add(
         'grossAppleAp $grossAppleAp exceeds gross budget limit $grossLimit',
+      );
+    }
+    final int usedAppleCount = usedApples.values.fold<int>(
+      0,
+      (sum, count) => sum + count,
+    );
+    if (appleCountLimit != null && usedAppleCount > appleCountLimit) {
+      violations.add(
+        'used apple count $usedAppleCount exceeds apple count limit $appleCountLimit',
       );
     }
     int usedAppleAp = 0;

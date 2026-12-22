@@ -12,8 +12,9 @@ final class PlannerRewardBranchOption {
     required this.bundle,
     Map<String, QuestProfile> questProfilesByChoiceId =
         const <String, QuestProfile>{},
-  }) : questProfilesByChoiceId =
-           Map<String, QuestProfile>.unmodifiable(questProfilesByChoiceId);
+  }) : questProfilesByChoiceId = Map<String, QuestProfile>.unmodifiable(
+         questProfilesByChoiceId,
+       );
 
   final CompiledRewardBranch branch;
   final CompiledSolverBundle bundle;
@@ -49,6 +50,7 @@ final class PlannerProblemContext {
     List<PlannerRewardBranchOption> rewardBranches =
         const <PlannerRewardBranchOption>[],
     this.rewardBranchesTruncated = false,
+    this.restrictedByMissingActMax = false,
   }) : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
        itemNames = Map<String, String>.unmodifiable(itemNames),
        eventNames = Map<String, String>.unmodifiable(eventNames),
@@ -97,6 +99,7 @@ final class PlannerProblemContext {
   final List<PlanScriptAttachment> scriptAttachments;
   final List<PlannerRewardBranchOption> rewardBranches;
   final bool rewardBranchesTruncated;
+  final bool restrictedByMissingActMax;
 
   PlannerProblemContext copyWith({
     SolverRequest? request,
@@ -132,6 +135,7 @@ final class PlannerProblemContext {
       rewardBranchesTruncated: clearRewardBranches
           ? false
           : rewardBranchesTruncated,
+      restrictedByMissingActMax: restrictedByMissingActMax,
     );
   }
 
@@ -339,10 +343,8 @@ final class PlannerSolverPayload {
        applesReturned = Map<String, int>.unmodifiable(applesReturned),
        skipped = List<String>.unmodifiable(skipped),
        itemNames = Map<String, String>.unmodifiable(itemNames),
-       immediateShopItems =
-           Map<String, int>.unmodifiable(immediateShopItems),
-       immediateShopApples =
-           Map<String, int>.unmodifiable(immediateShopApples),
+       immediateShopItems = Map<String, int>.unmodifiable(immediateShopItems),
+       immediateShopApples = Map<String, int>.unmodifiable(immediateShopApples),
        replayViolations = List<String>.unmodifiable(replayViolations),
        closestMissingByItem = Map<String, double>.unmodifiable(
          closestMissingByItem,
@@ -418,6 +420,7 @@ final class PlannerCurveCacheKey {
     required this.switchLoss,
     required this.beam,
     required this.maxNodes,
+    required this.appleCountAxis,
     required this.budgetsSignature,
   });
 
@@ -427,6 +430,7 @@ final class PlannerCurveCacheKey {
   final double switchLoss;
   final int beam;
   final int maxNodes;
+  final bool appleCountAxis;
   final String budgetsSignature;
 
   @override
@@ -439,6 +443,7 @@ final class PlannerCurveCacheKey {
           other.switchLoss == switchLoss &&
           other.beam == beam &&
           other.maxNodes == maxNodes &&
+          other.appleCountAxis == appleCountAxis &&
           other.budgetsSignature == budgetsSignature;
 
   @override
@@ -449,6 +454,7 @@ final class PlannerCurveCacheKey {
     switchLoss,
     beam,
     maxNodes,
+    appleCountAxis,
     budgetsSignature,
   );
 }

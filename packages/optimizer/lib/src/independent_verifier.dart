@@ -511,6 +511,17 @@ abstract final class IndependentPlanVerifier {
         ),
       );
     }
+    final int usedAppleCount = used.fold<int>(0, (sum, count) => sum + count);
+    if (options.appleCountLimit != null &&
+        usedAppleCount > options.appleCountLimit!) {
+      issues.add(
+        IndependentVerificationIssue(
+          code: 'apple_count_limit_exceeded',
+          message:
+              'Replayed apple count ($usedAppleCount) exceeds appleCountLimit (${options.appleCountLimit}).',
+        ),
+      );
+    }
     for (var a = 0; a < request.apples.length; a++) {
       final lim = request.apples[a].limit;
       if (lim != null && used[a] > lim) {
@@ -935,6 +946,14 @@ abstract final class IndependentPlanVerifier {
       void dfsPay(int aIdx, int curAp, int curGross, int lastAddedAp) {
         if (opts.grossLimit != null && curGross > opts.grossLimit!) {
           return;
+        }
+        if (opts.appleCountLimit != null) {
+          final currentCount =
+              now.used.fold<int>(0, (sum, count) => sum + count) +
+              eaten.fold<int>(0, (sum, count) => sum + count);
+          if (currentCount > opts.appleCountLimit!) {
+            return;
+          }
         }
         if (aIdx == numA) {
           if (curAp < cost) {

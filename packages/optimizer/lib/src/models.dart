@@ -33,15 +33,25 @@ final class SolverOptions {
     this.beam = 64,
     this.maxNodes = 100000,
     this.grossLimit,
+    this.appleCountLimit,
     this.stonesFirst = false,
     List<double> weights = const <double>[0.55, 0.35, 0.10],
     this.switchLoss = 0.0,
-  }) : weights = List<double>.unmodifiable(weights);
+  }) : weights = List<double>.unmodifiable(weights) {
+    if (appleCountLimit != null && appleCountLimit! < 0) {
+      throw const ShebaError(
+        kind: ShebaFailureKind.invalidInput,
+        summary: '苹果枚数上限不能为负。',
+        causeCode: 'optimizer.negative_apple_count_limit',
+      );
+    }
+  }
 
   final SolverMode mode;
   final int beam;
   final int maxNodes;
   final int? grossLimit;
+  final int? appleCountLimit;
   final bool stonesFirst;
   final List<double> weights;
   final double switchLoss;
@@ -49,6 +59,7 @@ final class SolverOptions {
   Map<String, Object?> toJson() => <String, Object?>{
         'beam': beam,
         if (grossLimit != null) 'grossLimit': grossLimit,
+        if (appleCountLimit != null) 'appleCountLimit': appleCountLimit,
         'maxNodes': maxNodes,
         'mode': mode.code,
         'stonesFirst': stonesFirst,

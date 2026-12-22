@@ -117,7 +117,6 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       draft: draft,
     );
     final solverMode = options.mode;
-    final unitAp = math.max(1, problem.appleUnitAp);
     final effectiveInputHash = PlannerInputIdentity.fingerprint(
       accountKey: context.accountKey,
       planId: context.planId ?? '',
@@ -186,6 +185,17 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         discarded: true,
       );
     }
+    if (problem.restrictedByMissingActMax && response.plan == null) {
+      return PlanEvaluationResult(
+        stamp: context,
+        status: WorkspaceJobStatus.waitingData,
+        targets: draft.targets,
+        naturalAp: DataPresence<int>.present(
+          filteredRequest.windows.fold<int>(0, (sum, w) => sum + w.ap),
+        ),
+        remainingBudget: DataPresence<int>.present(draft.budgetUnits),
+      );
+    }
 
     // 2. Populate or reuse cached discrete marginal curve.
     final budgetsUnits = _buildBudgetGridUnits(
@@ -193,7 +203,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       stepUnits: draft.budgetStep,
       currentUnits: draft.budgetUnits,
     );
-    final budgetsAp = <int>[for (final u in budgetsUnits) u * unitAp];
+    final pieceBudget = draft.budgetUnitLabel.contains('枚');
+    final budgetsAxis = budgetsUnits;
     final cacheKey = PlannerCurveCacheKey(
       inputHash: inputHash,
       mode: solverMode,
@@ -201,7 +212,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       switchLoss: draft.switchLoss,
       beam: problem.beam,
       maxNodes: problem.maxNodes,
-      budgetsSignature: budgetsAp.join(','),
+      appleCountAxis: pieceBudget,
+      budgetsSignature: budgetsAxis.join(','),
     );
 
     List<PlanCurvePoint> curvePoints;
@@ -234,18 +246,15 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         SolverCurveRequest(
           stamp: curveStamp,
           inputJson: inputMap,
-          budgets: budgetsAp,
+          budgets: budgetsAxis,
           options: curveOptions,
+          budgetIsAppleCount: pieceBudget,
         ),
       );
       final curveResp = curveOutcome.response;
       if (curveResp != null &&
           curveOutcome.status == SolverOutcomeStatus.accepted) {
-        curvePoints = _mapCurvePoints(
-          curveResp.points,
-          filteredRequest,
-          unitAp,
-        );
+        curvePoints = _mapCurvePoints(curveResp.points, filteredRequest);
         _curveCache[cacheKey] = curvePoints;
       } else {
         curvePoints = const <PlanCurvePoint>[];
@@ -393,6 +402,17 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     );
     final selected = selectedOutcome.selected;
     if (selected == null) {
+      if (problem.restrictedByMissingActMax) {
+        return PlanEvaluationResult(
+          stamp: context,
+          status: WorkspaceJobStatus.waitingData,
+          targets: draft.targets,
+          naturalAp: DataPresence<int>.present(
+            baseRequest.windows.fold<int>(0, (sum, w) => sum + w.ap),
+          ),
+          remainingBudget: DataPresence<int>.present(draft.budgetUnits),
+        );
+      }
       final baseResponse = results.first.response;
       final failedResponse = SolverSolveResponse(
         stamp: baseResponse.stamp,
@@ -426,6 +446,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       response: selectedResponse,
       questProfileByChoiceId: option.questProfilesByChoiceId,
       grossLimit: options.grossLimit,
+      appleCountLimit: options.appleCountLimit,
     );
     var effectiveStatus = selectedOutcome.effectiveStatus;
     if (!replay.isValid && effectiveStatus == 'optimal') {
@@ -552,14 +573,19 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
     final canonicalJson = filteredRequest.toCanonicalJson();
     final inputHash = _stableHexHash(canonicalJson);
-    final unitAp = math.max(1, problem.appleUnitAp);
+    final baseOptions = PlannerInputIdentity.optionsForDraft(
+      problem: problem,
+      draft: draft,
+    );
     final options = SolverOptions(
       mode: toSolverMode(comparisonMode),
-      stonesFirst: draft.stonesFirst,
-      switchLoss: draft.switchLoss,
-      grossLimit: math.max(0, draft.budgetUnits * unitAp),
-      beam: problem.beam,
-      maxNodes: problem.maxNodes,
+      stonesFirst: baseOptions.stonesFirst,
+      switchLoss: baseOptions.switchLoss,
+      grossLimit: baseOptions.grossLimit,
+      appleCountLimit: baseOptions.appleCountLimit,
+      beam: baseOptions.beam,
+      maxNodes: baseOptions.maxNodes,
+      weights: baseOptions.weights,
     );
     final worker = _ensureWorker();
     final resp = await worker.solve(
@@ -656,12 +682,11 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   List<PlanCurvePoint> _mapCurvePoints(
     List<SolverCurvePoint> rawPoints,
     SolverRequest request,
-    int unitAp,
   ) {
     final result = <PlanCurvePoint>[];
     for (final pt in rawPoints) {
       final plan = pt.plan;
-      final budgetUnits = (pt.grossLimit / unitAp).round();
+      final budgetUnits = pt.grossLimit;
       if (plan == null) {
         result.add(
           PlanCurvePoint(
@@ -709,9 +734,14 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
   }) {
     final plan = response.plan;
     final naturalApTotal = request.windows.fold<int>(0, (sum, w) => sum + w.ap);
-    final unitAp = math.max(1, problem.appleUnitAp);
+    final isRestricted = problem.restrictedByMissingActMax;
+    final effectiveSolverStatus = isRestricted && response.status == 'optimal'
+        ? 'candidate'
+        : response.status;
+    final effectiveExhaustive =
+        response.exhaustive && !(isRestricted && response.status == 'optimal');
 
-    final jobStatus = switch (response.status) {
+    final jobStatus = switch (effectiveSolverStatus) {
       'optimal' => WorkspaceJobStatus.provenOptimal,
       'candidate' => WorkspaceJobStatus.currentBest,
       'infeasible' || 'unknown' => WorkspaceJobStatus.conflict,
@@ -729,8 +759,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
         }
       }
       final payload = PlannerSolverPayload(
-        solverStatus: response.status,
-        isExhaustive: response.exhaustive,
+        solverStatus: effectiveSolverStatus,
+        isExhaustive: effectiveExhaustive,
         hasPlan: false,
         grossAppleAp: 0,
         returnedAppleAp: 0,
@@ -811,7 +841,11 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     final grossAppleAp = _asInt(plan['grossAppleAp']);
     final netAppleAp = _asInt(plan['netAppleAp']);
     final returnedAppleAp = grossAppleAp - netAppleAp;
-    final spentUnits = (grossAppleAp / unitAp).ceil();
+    final applesUsedMap = _asIntMap(plan['apples']);
+    final pieceBudget = draft.budgetUnitLabel.contains('枚');
+    final spentUnits = pieceBudget
+        ? applesUsedMap.values.fold<int>(0, (sum, v) => sum + v)
+        : grossAppleAp;
     final remainingUnits = math.max(0, draft.budgetUnits - spentUnits);
     final materialRate = _computeMaterialRate(plan, request);
 
@@ -833,8 +867,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
     }
 
     final payload = PlannerSolverPayload(
-      solverStatus: response.status,
-      isExhaustive: response.exhaustive,
+      solverStatus: effectiveSolverStatus,
+      isExhaustive: effectiveExhaustive,
       hasPlan: true,
       grossAppleAp: grossAppleAp,
       returnedAppleAp: returnedAppleAp,
@@ -848,7 +882,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       curveFromCache: curveFromCache,
       switchDelta: switchDelta,
       stepBreakdowns: stepBreakdowns,
-      applesUsed: _asIntMap(plan['apples']),
+      applesUsed: applesUsedMap,
       applesReturned: _asIntMap(plan['returned']),
       skipped: response.skipped,
       solverRequestId: solverStamp.requestId,

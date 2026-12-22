@@ -185,8 +185,40 @@ abstract final class ConflictExplainer {
       }
     }
     final int grossCap = options.grossLimit ?? (spendableAppleAp + finiteReturnAppleAp);
+    int availableAppleApUpper = spendableAppleAp + finiteReturnAppleAp;
+    if (options.appleCountLimit != null) {
+      final piecesById = <String, ({int ap, int count})>{};
+      for (final SolverApple a in originalRequest.apples) {
+        final spendable = math.max<int>(0, a.stock - a.reserve);
+        final capped =
+            a.limit == null ? spendable : math.min<int>(spendable, a.limit!);
+        piecesById[a.id] = (ap: a.ap, count: capped);
+      }
+      for (final SolverReward r in originalRequest.rewards) {
+        for (final e in r.apples.entries) {
+          final a = appleById[e.key];
+          if (a == null || e.value <= 0) continue;
+          final prior = piecesById[a.id];
+          piecesById[a.id] = (
+            ap: a.ap,
+            count: (prior?.count ?? 0) + e.value * r.limit,
+          );
+        }
+      }
+      final pieces = piecesById.values.toList()
+        ..sort((a, b) => b.ap.compareTo(a.ap));
+      var remaining = options.appleCountLimit!;
+      var apUpper = 0;
+      for (final piece in pieces) {
+        if (remaining <= 0) break;
+        final take = math.min<int>(remaining, piece.count);
+        apUpper += take * piece.ap;
+        remaining -= take;
+      }
+      availableAppleApUpper = apUpper;
+    }
     final int maxAvailableApUpper =
-        naturalApTotal + math.min<int>(spendableAppleAp + finiteReturnAppleAp, grossCap);
+        naturalApTotal + math.min<int>(availableAppleApUpper, grossCap);
     final int theoreticalApDeficit =
         math.max<int>(0, theoreticalMinApRequired - maxAvailableApUpper);
 

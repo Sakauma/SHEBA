@@ -84,6 +84,7 @@ final class SolverCurveRequest {
     required List<int> budgets,
     SolverOptions? options,
     this.timeoutPerPoint,
+    this.budgetIsAppleCount = false,
   }) : inputJson = Map<String, Object?>.unmodifiable(inputJson),
        budgets = List<int>.unmodifiable(budgets),
        options = options ?? SolverOptions();
@@ -94,6 +95,7 @@ final class SolverCurveRequest {
     required List<int> budgets,
     SolverOptions? options,
     Duration? timeoutPerPoint,
+    bool budgetIsAppleCount = false,
   }) {
     return SolverCurveRequest(
       stamp: SolverJobStamp(
@@ -109,6 +111,7 @@ final class SolverCurveRequest {
       budgets: budgets,
       options: options,
       timeoutPerPoint: timeoutPerPoint,
+      budgetIsAppleCount: budgetIsAppleCount,
     );
   }
 
@@ -117,6 +120,7 @@ final class SolverCurveRequest {
   final List<int> budgets;
   final SolverOptions options;
   final Duration? timeoutPerPoint;
+  final bool budgetIsAppleCount;
 }
 
 /// Typed solver response preserving the full raw JSON map for exact parity checks.

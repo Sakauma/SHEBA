@@ -47,12 +47,13 @@ abstract final class PlannerInputIdentity {
     required PlannerProblemContext problem,
     required PlanDraftConfig draft,
   }) {
-    final unitAp = math.max(1, problem.appleUnitAp);
+    final pieceBudget = draft.budgetUnitLabel.contains('枚');
     return SolverOptions(
       mode: _toSolverMode(draft.mode),
       stonesFirst: draft.stonesFirst,
       switchLoss: draft.switchLoss,
-      grossLimit: math.max(0, draft.budgetUnits * unitAp),
+      grossLimit: pieceBudget ? null : math.max(0, draft.budgetUnits),
+      appleCountLimit: pieceBudget ? math.max(0, draft.budgetUnits) : null,
       beam: problem.beam,
       maxNodes: problem.maxNodes,
     );
@@ -94,6 +95,7 @@ abstract final class PlannerInputIdentity {
       'planRevision': problem.planRevision,
       'rewardBranches': branches,
       'rewardBranchesTruncated': problem.rewardBranchesTruncated,
+      'restrictedByMissingActMax': problem.restrictedByMissingActMax,
     };
     final canonical = jsonEncode(canonicalizeJsonValue(payload));
     return stableHexHash(canonical);
