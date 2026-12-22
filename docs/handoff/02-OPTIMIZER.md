@@ -105,6 +105,7 @@ Flutter 经宿主在专用工作线程一次加载固定脚本，调用全局 SH
 - **P4.404（零预算性能与曲线隔离）**：`sheba.js` 在扩展状态前计算当前预算点的安全乐观 AP 上界（当前 AP + 未来各窗口自然 AP + 当前库存及全部可达奖励/返还苹果 AP，分别受 `appleCountLimit`、`grossLimit`、每类苹果 `limit` 和库存/储备约束）；仅当该上界小于全局最低单场 AP 时跳过该状态。编译器保留库存 horizon 上界，不删除其他预算点库存/变体。`OptimizerWorkspaceEvaluator` 只对候选数≤200 且候选×预算格点≤4000 的小问题同步内联曲线，其余先发布当前预算方案再惰性附加曲线。bundle 与摘要由 `build_bundles.cjs` 重建。详见 `artifacts/P4.404/verification.md`。
 - **P4.405（QuickJS 关闭）**：`QuickJsHost.dispose` 共享 Future；空闲时发送 `dispose` 并等待明确 isolate 退出（正常路径取消失效 timeout 计时器），有在途命令时立即杀 isolate、失败 pending、关端口。`abortSync` 供同步 owner 释放；`QuickJsSolverWorker`、`SolverJobCoordinator`、`OptimizerWorkspaceEvaluator` 均共享关闭 Future 并提供同步中止路径；`WorkspaceController.dispose` 走 `disposeNow`，迟到/在途结果取消且不能复活。详见 `artifacts/P4.405/verification.md`。
 - **P4.406（验收闭环）**：正式页面长期覆盖 J0–J4、后排/锁定礼装实例/次数锁/页面进度/新快照/冷重开、双草稿与同名 CN/JP；跨区服与真实固定日期夹具统一使用外部受控时钟，不再依赖快照时间冻结。批末全量 app 151/151、全部包与适配器测试及分析通过，独立隔离原始审计 29/4/0 且兼容组 5/5。详见 `artifacts/P4.406/verification.md`。
+- **P4.501（次数锁归属）**：`_completedRunsByLocks` 仅用有效 `actualChoiceId` 与当前锁当前覆盖范围对账，历史可复用 lockId 不再在明确 choice 不匹配时越权抵扣；缺 choice 的旧记录保留原样、不猜测，并通过 `activeUnreconciledExecutionEventIds` 与锁编辑器待核对提示显式暴露。仅改标签/额度保留进度，部分重叠编辑只保留仍覆盖实际选择的交集，重叠锁、重试、撤销、重排与重启沿用同一台账口径。详见 `artifacts/P4.501/verification.md`。
 
 ### 已交付的独立检查（不抵消 P4 接入验收）
 

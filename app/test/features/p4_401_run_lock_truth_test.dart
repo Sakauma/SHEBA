@@ -12,6 +12,7 @@ import 'package:sheba/bootstrap.dart';
 import 'package:sheba/features/planner/planner_models.dart';
 import 'package:sheba/shell/workspace_controller.dart';
 import 'package:sheba/shell/workspace_models.dart';
+import 'package:sheba_account/sheba_account.dart';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_game_data/sheba_game_data.dart';
 
@@ -914,6 +915,341 @@ void main() {
         isEmpty,
       );
       expect(other.plannerProblemForAccount(env.key)!.userLocks, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'P4.501 lock edits and reused IDs attribute runs only by stable actual choice, preserve legacy rows for review',
+    (tester) async {
+      final env = await _buildJ0ThroughPage(tester, appleStock: 20);
+      var envDisposed = false;
+      void disposeEnv() {
+        if (envDisposed) return;
+        envDisposed = true;
+        env.deps.dispose();
+      }
+
+      addTearDown(disposeEnv);
+      final ctrl = env.ctrl;
+      for (var i = 2; i < 10; i++) {
+        await _tapVisible(
+          tester,
+          find.byKey(const Key('budget_increment_button')),
+        );
+        await _settle(tester, ctrl);
+      }
+      expect(ctrl.activeTab!.planDraft!.budgetUnits, 10);
+      final initial =
+          ctrl.activeTab!.evaluation!.solverPayload!.stepBreakdowns;
+      final stepA = initial.firstWhere(
+        (s) => s.questId == '910101' && s.teamName == env.t2Name,
+      );
+      final stepB = initial.firstWhere(
+        (s) => s.questId == '920201' && s.teamName == env.t1Name,
+      );
+      final stepAIndex = initial.indexOf(stepA);
+
+      Future<void> removeLock(String id) async {
+        await _tapVisible(
+          tester,
+          find.byKey(Key('planner_lock_delete_$id')),
+        );
+        await _settle(tester, ctrl);
+      }
+
+      Future<void> createLock(
+        String id, {
+        required List<String> choiceIds,
+        String minRuns = '5',
+        String maxRuns = '5',
+        String label = '',
+      }) async {
+        await _createLockViaUi(
+          tester,
+          ctrl,
+          lockId: id,
+          minRuns: minRuns,
+          maxRuns: maxRuns,
+          choiceIds: choiceIds,
+          label: label,
+        );
+      }
+
+      Future<void> verifyOnlyBAndAdoptable({
+        required String lockId,
+        required String label,
+      }) async {
+        final problem =
+            ctrl.plannerProblemForAccount(ctrl.activeAccountKey!)!;
+        final spec = problem.userLocks.singleWhere(
+          (l) => l.lockId == lockId,
+        );
+        expect(spec.choiceIds, <String>[stepB.choiceId]);
+        expect(spec.minTotalRuns, 5);
+        expect(spec.maxTotalRuns, 5);
+        final compiled = problem.request.locks.single;
+        expect(compiled.id, lockId);
+        expect(compiled.choices, <String>[stepB.choiceId]);
+        expect(compiled.min, 5);
+        expect(compiled.max, 5);
+        expect(ctrl.activeCompletedRunsByLockId[lockId], 0);
+        final evaluation = ctrl.activeTab!.evaluation!;
+        expect(
+          evaluation.status,
+          WorkspaceJobStatus.provenOptimal,
+          reason: label,
+        );
+        final rows = evaluation.solverPayload!.stepBreakdowns;
+        expect(_runsOf(rows, '920201', env.t1Name), 5, reason: label);
+        final adopt = find.byKey(const Key('planner_adopt_button'));
+        if (adopt.evaluate().isNotEmpty) {
+          await _tapVisible(tester, adopt);
+        }
+        expect(ctrl.isTabAdopted(ctrl.activeTab!.key), isTrue, reason: label);
+        final planId = ctrl.activeTab!.key.instanceUuid;
+        final history = env.deps.accountStore!.listExecutions(
+          accountKey: env.key,
+          planId: planId,
+        );
+        expect(history, hasLength(1));
+        expect(history.single.actualChoiceId, stepA.choiceId);
+        expect(history.single.runsDelta, 2);
+      }
+
+      await createLock('lockA', choiceIds: <String>[stepA.choiceId]);
+      await createLock('lockB', choiceIds: <String>[stepB.choiceId]);
+      await _recordViaUi(
+        tester,
+        ctrl,
+        stepIndex: stepAIndex,
+        questName: stepA.questName,
+        teamName: stepA.teamName,
+        runs: 2,
+        expectedCompleted: 2,
+      );
+      expect(ctrl.activeCompletedRunsByLockId['lockA'], 2);
+      expect(ctrl.activeCompletedRunsByLockId['lockB'], 0);
+
+      // Edit A→B: old A execution cannot satisfy the edited B lock.
+      await removeLock('lockB');
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_edit_lockA')),
+      );
+      await _enter(tester, 'planner_lock_label_field', 'B五次');
+      for (final choiceId in <String>[
+        stepA.choiceId,
+        stepB.choiceId,
+      ]) {
+        final chip = find.byKey(Key('planner_lock_choice_$choiceId'));
+        await tester.ensureVisible(chip);
+        await tester.pump();
+        await tester.tap(chip);
+        await tester.pump();
+      }
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_save_button')),
+      );
+      await _settle(tester, ctrl);
+      await verifyOnlyBAndAdoptable(lockId: 'lockA', label: 'edited A→B');
+
+      // Delete and recreate with the same reusable display ID.
+      await removeLock('lockA');
+      await createLock('lockA', choiceIds: <String>[stepB.choiceId]);
+      await verifyOnlyBAndAdoptable(lockId: 'lockA', label: 'reused old ID');
+
+      // Fresh display ID is the control and must behave identically.
+      await removeLock('lockA');
+      await createLock('lockFresh', choiceIds: <String>[stepB.choiceId]);
+      await verifyOnlyBAndAdoptable(lockId: 'lockFresh', label: 'fresh ID');
+      await removeLock('lockFresh');
+
+      // Partial overlap keeps only the intersection; metadata-only edit keeps
+      // the exact same completed count.
+      await createLock(
+        'lockMix',
+        choiceIds: <String>[stepA.choiceId, stepB.choiceId],
+        minRuns: '0',
+        maxRuns: '6',
+        label: '混合',
+      );
+      expect(ctrl.activeCompletedRunsByLockId['lockMix'], 2);
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_edit_lockMix')),
+      );
+      await _enter(tester, 'planner_lock_min_field', '1');
+      await _enter(tester, 'planner_lock_label_field', '改名不改范围');
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_save_button')),
+      );
+      await _settle(tester, ctrl);
+      var problem = ctrl.plannerProblemForAccount(ctrl.activeAccountKey!)!;
+      var mix = problem.userLocks.single;
+      expect(mix.label, '改名不改范围');
+      expect(mix.choiceIds.toSet(), <String>{
+        stepA.choiceId,
+        stepB.choiceId,
+      });
+      expect(ctrl.activeCompletedRunsByLockId['lockMix'], 2);
+      expect(problem.request.locks.single.max, 4);
+
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_edit_lockMix')),
+      );
+      final aChip = find.byKey(Key('planner_lock_choice_${stepA.choiceId}'));
+      await tester.ensureVisible(aChip);
+      await tester.pump();
+      await tester.tap(aChip);
+      await tester.pump();
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_save_button')),
+      );
+      await _settle(tester, ctrl);
+      problem = ctrl.plannerProblemForAccount(ctrl.activeAccountKey!)!;
+      mix = problem.userLocks.single;
+      expect(mix.choiceIds, <String>[stepB.choiceId]);
+      expect(ctrl.activeCompletedRunsByLockId['lockMix'], 0);
+
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_edit_lockMix')),
+      );
+      await tester.tap(find.byKey(Key('planner_lock_choice_${stepA.choiceId}')));
+      await tester.pump();
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_save_button')),
+      );
+      await _settle(tester, ctrl);
+      expect(ctrl.activeCompletedRunsByLockId['lockMix'], 2);
+
+      // Restart with the edited lock: attribution and history still match.
+      final planId = ctrl.activeTab!.key.instanceUuid;
+      expect(await tester.runAsync(() => ctrl.saveActiveTab()), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      disposeEnv();
+      final reopened = AppDependencies.createPortable(
+        databasePath: '${env.dir.path}/userdata/sheba.db',
+        catalogTransport: _J0CatalogTransport(),
+      );
+      var reopenedDisposed = false;
+      void disposeReopened() {
+        if (reopenedDisposed) return;
+        reopenedDisposed = true;
+        reopened.dispose();
+      }
+
+      addTearDown(disposeReopened);
+      final other = reopened.workspaceController;
+      await tester.runAsync(() async {
+        other.refreshAccounts();
+        if (other.tabs.isEmpty) {
+          other.selectAccount(env.key);
+        }
+        other.setEventEvaluationTimeUtc(DateTime.utc(2026, 12, 5));
+      });
+      await tester.pumpWidget(ShebaApp(dependencies: reopened));
+      await _settle(tester, other);
+      expect(other.activeTab!.key.instanceUuid, planId);
+      expect(other.activeCompletedRunsByLockId['lockMix'], 2);
+      expect(
+        reopened.accountStore!.listExecutions(
+          accountKey: env.key,
+          planId: planId,
+        ),
+        hasLength(1),
+      );
+
+      // A legacy row without actualChoiceId is retained but is not guessed
+      // into any current lock; the page explicitly flags it for review.
+      await _tapVisible(
+        tester,
+        find.byKey(const Key('planner_lock_delete_lockMix')),
+      );
+      await _settle(tester, other);
+      final bStep = other
+          .activeTab!
+          .evaluation!
+          .solverPayload!
+          .stepBreakdowns
+          .firstWhere((s) => s.questId == '920201');
+      await _createLockViaUi(
+        tester,
+        other,
+        lockId: 'legacyLock',
+        minRuns: '0',
+        maxRuns: '10',
+        choiceIds: <String>[bStep.choiceId],
+        label: '待核对',
+      );
+      final legacyProblem =
+          other.plannerProblemForAccount(env.key)!;
+      expect(
+        reopened.accountStore!.recordExecution(
+          event: PlanExecutionEventRecord(
+            accountKey: env.key,
+            planId: planId,
+            stepId: 'step_0',
+            eventId: 'legacy_exec_1',
+            runsDelta: 1,
+            recordedAtUtc: DateTime.now().toUtc(),
+            planRevision: legacyProblem.planRevision,
+            actualChoiceId: '',
+            applicableLockIds: const <String>['legacyLock'],
+          ),
+          requestContext: RequestContext(
+            accountKey: env.key,
+            requestId: 900501,
+            planId: planId,
+          ),
+        ),
+        isTrue,
+      );
+      expect(await tester.runAsync(() => other.saveActiveTab()), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      disposeReopened();
+      final legacyReopened = AppDependencies.createPortable(
+        databasePath: '${env.dir.path}/userdata/sheba.db',
+        catalogTransport: _J0CatalogTransport(),
+      );
+      addTearDown(legacyReopened.dispose);
+      final reviewed = legacyReopened.workspaceController;
+      await tester.runAsync(() async {
+        reviewed.refreshAccounts();
+        if (reviewed.tabs.isEmpty) {
+          reviewed.selectAccount(env.key);
+        }
+        reviewed.setEventEvaluationTimeUtc(DateTime.utc(2026, 12, 5));
+      });
+      await tester.pumpWidget(ShebaApp(dependencies: legacyReopened));
+      await _settle(tester, reviewed);
+      expect(reviewed.activeCompletedRunsByLockId['legacyLock'], 0);
+      expect(
+        reviewed.activeUnreconciledExecutionEventIds,
+        contains('legacy_exec_1'),
+      );
+      expect(
+        legacyReopened.accountStore!.listExecutions(
+          accountKey: env.key,
+          planId: planId,
+        ),
+        hasLength(2),
+      );
+      await tester.pump();
+      final reviewNotice = find.byKey(
+        const Key('planner_lock_pending_review'),
+      );
+      expect(reviewNotice, findsOneWidget);
+      expect(
+        tester.widget<Text>(reviewNotice).data,
+        contains('待核对'),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

@@ -427,6 +427,43 @@ final class WorkspaceController extends ChangeNotifier {
     );
   }
 
+  /// Legacy execution rows without a stable actual choice cannot prove which
+  /// current lock binding they belonged to (display lock IDs are reusable).
+  /// Keep those rows intact and surface them for review without guessing them
+  /// into any current lock's completed count.
+  List<String> get activeUnreconciledExecutionEventIds {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null) {
+      return const <String>[];
+    }
+    _hydrateExecutionLedger(key);
+    final problem = _problemForActiveDraft(key);
+    final lockIds = <String>{
+      for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
+        lock.lockId,
+    };
+    if (lockIds.isEmpty) {
+      return const <String>[];
+    }
+    final events = _executionLedger.listForPlan(
+      accountKey: key,
+      planId: tab.key.instanceUuid,
+    );
+    final revertedEventIds = <String>{
+      for (final event in events)
+        if (event.revertedEventId != null) event.revertedEventId!,
+    };
+    return <String>[
+      for (final event in events)
+        if (event.actualChoiceId.trim().isEmpty &&
+            event.runsDelta > 0 &&
+            !revertedEventIds.contains(event.eventId) &&
+            event.applicableLockIds.any(lockIds.contains))
+          event.eventId,
+    ];
+  }
+
   /// Auditable idempotent progress groups for the active plan. Useful for UI
   /// diagnostics and persistence/replay verification.
   List<ExecutionProgressAggregate> get activeExecutionProgressAggregates {
@@ -1345,10 +1382,10 @@ final class WorkspaceController extends ChangeNotifier {
     PlanDraftConfig draft,
   ) => _completedRunsByLocks(key, planId, draft.userLocks);
 
-  /// Derives completion per current lock from the recorded actual choice of
-  /// each execution event. A lock created/edited after earlier executions
-  /// still covers those real runs when its bound choice list contains the
-  /// executed choice; overlapping locks each receive one full count of the
+  /// Derives completion per current lock exclusively from the recorded stable
+  /// actual choice and the lock's current coverage. Lock display IDs are
+  /// reusable, so a stored historical ID can never override an explicit
+  /// choice mismatch. Overlapping locks each receive one full count of the
   /// same event (never split and never double-counted within a lock).
   Map<String, int> _completedRunsByLocks(
     AccountKey key,
@@ -1366,12 +1403,14 @@ final class WorkspaceController extends ChangeNotifier {
       accountKey: key,
       planId: planId,
     )) {
+      final actualChoiceId = event.actualChoiceId.trim();
+      if (actualChoiceId.isEmpty) {
+        // Legacy rows remain in the ledger and are surfaced for review; their
+        // reusable lock ID strings alone cannot prove a current binding.
+        continue;
+      }
       for (final lock in locks) {
-        final coveredByChoice = event.actualChoiceId.isNotEmpty &&
-            lock.choiceIds.contains(event.actualChoiceId);
-        final coveredByStoredLocks =
-            event.applicableLockIds.contains(lock.lockId);
-        if (coveredByChoice || coveredByStoredLocks) {
+        if (lock.choiceIds.contains(actualChoiceId)) {
           totals[lock.lockId] =
               (totals[lock.lockId] ?? 0) + event.runsDelta;
         }

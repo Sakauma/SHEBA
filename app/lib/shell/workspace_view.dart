@@ -3756,6 +3756,8 @@ final class _PrimaryPlanColumn extends StatelessWidget {
             existingLocks: activeProblem?.userLocks ?? const <RunLockSpec>[],
             legalChoices: progressChoices,
             completedByLock: controller.activeCompletedRunsByLockId,
+            pendingReviewCount:
+                controller.activeUnreconciledExecutionEventIds.length,
             onSaveLock:
                 ({
                   required String lockId,

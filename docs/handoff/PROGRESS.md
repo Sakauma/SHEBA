@@ -91,6 +91,8 @@
 
 | P4.406 | 正式页面验收与批末全量回归 | 03 | VERIFIED | 正式页面长期测试：P4.307 扩为 J0/J1/J2/J3/J4（J4 从原 J0 单因素取消 B，具冲突反馈、Y 硬需求仍在、无旧采用）+ 同账号双草稿（不同活动/预算/偏好，快速切换编辑、保存冷重开）+ 删除重开前手调刷新/选账号；新增后排/礼装链（固定锚点1003、CE5001 MLB/5002 非MLB锁定、后排 U/V/W，COST44→80 合法集合与 bond200→300，锁 W max1 改解，页面进度/重试去重/新快照/保存冷重开保持锁余额、CE 实例、分配与持久修订）；新增同名 CN/JP 页面登记切换重开；独立小 ID/数量穷举对照 optimizer 33/33；受控迟到组件 P4.102 与页面回归分列。批末：app analyze 0、全量 app **151/151 pass**（修 3 个旧日期夹具仅注入受控时钟）；game_data17/material18/optimizer33/bond21/chaldea7 + solver_js7/js_host9 全 pass；Node check 27/27、demo PASS。隔离原件：stale1/1、empty1/1、lock 原件懒加载查找失败1、j12/cold 原件固定日期过期2 fail（受控时钟等价各1/1）、R/S 24/25（R6 仅 P402 旧无参契约失败且无 timer；等价 R6 三连 pass）、budget_scale2/2、P1/1，原始合计 29 pass/4 fail/0 skip，兼容组 5/5。未测：真实账号、原生/Release 实机、干净机、外部程序。证据 `artifacts/P4.406/verification.md`。 |
 
+| P4.501 | 次数锁历史进度归属 | 04 | VERIFIED | 根因：`WorkspaceController._completedRunsByLocks` 以当前 choice 命中 OR 历史可复用 lockId 命中，编辑 A→B 或复用旧锁 ID 时把 A 的 2 场误扣给 B，编译剩余 3..3 并允许采用。修后只按有效 `actualChoiceId` 与当前锁 `choiceIds` 覆盖对账；缺 choice 的旧记录保留、不猜测，新增待核对状态并在锁编辑器明示；标签/额度不改范围保留进度，部分重叠按实际选择交集，重叠锁各计一次。验证：隔离原件 `audit4_binding_test` 修前 [3,3,5] fail→修后三组均 0/5..5/B=5/adopted=true pass；长期 `p4_401` 4/4（含真实页面混合编辑、重开、旧记录待核对）；关联 9/9；相关文件 analyze 0。证据 `artifacts/P4.501/verification.md`。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

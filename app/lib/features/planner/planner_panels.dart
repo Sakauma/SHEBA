@@ -1449,6 +1449,7 @@ final class PlannerRunLockEditorPanel extends StatefulWidget {
     required this.completedByLock,
     required this.onSaveLock,
     required this.onDeleteLock,
+    this.pendingReviewCount = 0,
   });
 
   final bool isComputing;
@@ -1457,6 +1458,7 @@ final class PlannerRunLockEditorPanel extends StatefulWidget {
   final Map<String, int> completedByLock;
   final PlannerLockSaver onSaveLock;
   final PlannerLockDeleter onDeleteLock;
+  final int pendingReviewCount;
 
   @override
   State<PlannerRunLockEditorPanel> createState() =>
@@ -1611,6 +1613,14 @@ final class _PlannerRunLockEditorPanelState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('次数锁', style: Theme.of(context).textTheme.titleSmall),
+          if (widget.pendingReviewCount > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              '有 ${widget.pendingReviewCount} 条旧执行记录缺少实际配置，未计入次数锁，待核对。',
+              key: const Key('planner_lock_pending_review'),
+              style: TextStyle(fontSize: 12, color: colors.warning),
+            ),
+          ],
           const SizedBox(height: 6),
           if (widget.existingLocks.isEmpty)
             Text(
