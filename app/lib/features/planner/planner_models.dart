@@ -78,10 +78,8 @@ abstract final class PlannerChoiceIdentity {
 
   /// Business configuration without the window dimension, used only for
   /// conservative legacy-window attribution proofs.
-  static String withoutWindowToken(String choiceId) => choiceId
-      .split('|')
-      .where((token) => !token.startsWith('w:'))
-      .join('|');
+  static String withoutWindowToken(String choiceId) =>
+      choiceId.split('|').where((token) => !token.startsWith('w:')).join('|');
 }
 
 /// Persistent, versioned business identity of one [start,end) UTC time
@@ -104,7 +102,9 @@ abstract final class PlannerWindowIdentity {
     return 'w${version}_${region.code.toLowerCase()}_${start}_$end';
   }
 
-  static ({Region region, DateTime startUtc, DateTime endUtc})? parse(String id) {
+  static ({Region region, DateTime startUtc, DateTime endUtc})? parse(
+    String id,
+  ) {
     final parts = id.split('_');
     if (parts.length != 4 || parts[0] != 'w$version') {
       return null;
@@ -152,8 +152,7 @@ abstract final class PlannerWindowIdentity {
     DateTime utcInstant, {
     required bool includeZone,
   }) {
-    final shifted =
-        utcInstant.toUtc().add(RegionCalendar.serverOffset(region));
+    final shifted = utcInstant.toUtc().add(RegionCalendar.serverOffset(region));
     final y = shifted.year.toString().padLeft(4, '0');
     final mo = shifted.month.toString().padLeft(2, '0');
     final d = shifted.day.toString().padLeft(2, '0');
@@ -162,7 +161,9 @@ abstract final class PlannerWindowIdentity {
     final seconds = (shifted.second != 0 || shifted.millisecond != 0)
         ? ':${shifted.second.toString().padLeft(2, '0')}'
         : '';
-    final zone = includeZone ? ' (${RegionCalendar.timezoneLabel(region)})' : '';
+    final zone = includeZone
+        ? ' (${RegionCalendar.timezoneLabel(region)})'
+        : '';
     return '$y-$mo-$d $h:$mi$seconds$zone';
   }
 
@@ -212,10 +213,10 @@ final class PlannerWindowRange {
   final DateTime effectiveStartUtc;
 
   String get label => PlannerWindowIdentity.formatServerRange(
-        region: region,
-        startUtc: startUtc,
-        endUtc: endUtc,
-      );
+    region: region,
+    startUtc: startUtc,
+    endUtc: endUtc,
+  );
 }
 
 /// Shared UI/controller/DB-write compatibility predicate for one actual
@@ -281,6 +282,204 @@ final class PlannerRewardBranchOption {
   final Map<String, QuestProfile> questProfilesByChoiceId;
 }
 
+/// Evidence used to attribute one historical execution event. [sourceChoiceId]
+/// is the immutable value stored on the execution row; [possibleChoiceIds]
+/// contains every stable business choice still supported by the original
+/// evidence. A player confirmation only narrows attribution to one of these
+/// evidenced choices and never rewrites the execution row.
+final class PlannerExecutionChoicesEvidence {
+  PlannerExecutionChoicesEvidence({
+    required this.sourceChoiceId,
+    required Iterable<String> possibleChoiceIds,
+    this.confirmedChoiceId,
+  }) : possibleChoiceIds = List<String>.unmodifiable(
+         (possibleChoiceIds.toSet().toList()..sort()),
+       );
+
+  final String sourceChoiceId;
+  final List<String> possibleChoiceIds;
+  final String? confirmedChoiceId;
+
+  PlannerExecutionChoicesEvidence copyWith({
+    String? sourceChoiceId,
+    Iterable<String>? possibleChoiceIds,
+    String? confirmedChoiceId,
+    bool clearConfirmedChoiceId = false,
+  }) {
+    return PlannerExecutionChoicesEvidence(
+      sourceChoiceId: sourceChoiceId ?? this.sourceChoiceId,
+      possibleChoiceIds: possibleChoiceIds ?? this.possibleChoiceIds,
+      confirmedChoiceId: clearConfirmedChoiceId
+          ? null
+          : (confirmedChoiceId ?? this.confirmedChoiceId),
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'sourceChoiceId': sourceChoiceId,
+    'possibleChoiceIds': possibleChoiceIds,
+    if (confirmedChoiceId != null) 'confirmedChoiceId': confirmedChoiceId,
+  };
+
+  static PlannerExecutionChoicesEvidence? fromJson(Object? raw) {
+    if (raw is! Map) {
+      return null;
+    }
+    final map = Map<Object?, Object?>.from(raw);
+    final source = map['sourceChoiceId'];
+    if (source is! String) {
+      return null;
+    }
+    final possible = <String>[
+      for (final entry
+          in (map['possibleChoiceIds'] as List<Object?>?) ?? const <Object?>[])
+        if (entry is String) entry,
+    ];
+    final confirmed = map['confirmedChoiceId'];
+    return PlannerExecutionChoicesEvidence(
+      sourceChoiceId: source,
+      possibleChoiceIds: possible,
+      confirmedChoiceId: confirmed is String ? confirmed : null,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    if (other is! PlannerExecutionChoicesEvidence ||
+        sourceChoiceId != other.sourceChoiceId ||
+        confirmedChoiceId != other.confirmedChoiceId ||
+        possibleChoiceIds.length != other.possibleChoiceIds.length) {
+      return false;
+    }
+    for (var i = 0; i < possibleChoiceIds.length; i++) {
+      if (possibleChoiceIds[i] != other.possibleChoiceIds[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    sourceChoiceId,
+    Object.hashAll(possibleChoiceIds),
+    confirmedChoiceId,
+  );
+}
+
+/// Per-event, per-lock business decision. Never inferred from a lock display
+/// name or a mutable legacy window number.
+enum PlannerExecutionLockCoverage { covered, notCovered, reviewRequired }
+
+final class PlannerExecutionCoverageDecision {
+  PlannerExecutionCoverageDecision({
+    required this.eventId,
+    required this.stepId,
+    required this.sourceChoiceId,
+    required Iterable<String> possibleChoiceIds,
+    required Map<String, PlannerExecutionLockCoverage> byLockId,
+  }) : possibleChoiceIds = List<String>.unmodifiable(
+         (possibleChoiceIds.toSet().toList()..sort()),
+       ),
+       byLockId = Map<String, PlannerExecutionLockCoverage>.unmodifiable(
+         Map<String, PlannerExecutionLockCoverage>.of(byLockId),
+       );
+
+  final String eventId;
+  final String stepId;
+  final String sourceChoiceId;
+  final List<String> possibleChoiceIds;
+  final Map<String, PlannerExecutionLockCoverage> byLockId;
+
+  bool get needsReview =>
+      byLockId.values.contains(PlannerExecutionLockCoverage.reviewRequired);
+
+  Set<String> get reviewLockIds => <String>{
+    for (final entry in byLockId.entries)
+      if (entry.value == PlannerExecutionLockCoverage.reviewRequired) entry.key,
+  };
+}
+
+/// One authoritative settlement result shared by request compilation,
+/// visible lock progress, progress writes, replanning, adoption and cold
+/// startup.
+final class PlannerExecutionSettlement {
+  PlannerExecutionSettlement({
+    Map<String, int> completedByLockId = const <String, int>{},
+    Map<String, PlannerExecutionCoverageDecision> decisionsByEventId =
+        const <String, PlannerExecutionCoverageDecision>{},
+    Iterable<String> pendingReviewEventIds = const <String>[],
+    Map<String, PlannerExecutionChoicesEvidence> evidenceByEventId =
+        const <String, PlannerExecutionChoicesEvidence>{},
+  }) : completedByLockId = Map<String, int>.unmodifiable(
+         Map<String, int>.of(completedByLockId),
+       ),
+       decisionsByEventId =
+           Map<String, PlannerExecutionCoverageDecision>.unmodifiable(
+             Map<String, PlannerExecutionCoverageDecision>.of(
+               decisionsByEventId,
+             ),
+           ),
+       pendingReviewEventIds = List<String>.unmodifiable(
+         pendingReviewEventIds.toSet(),
+       ),
+       evidenceByEventId =
+           Map<String, PlannerExecutionChoicesEvidence>.unmodifiable(
+             Map<String, PlannerExecutionChoicesEvidence>.of(evidenceByEventId),
+           );
+
+  const PlannerExecutionSettlement.empty()
+    : completedByLockId = const <String, int>{},
+      decisionsByEventId = const <String, PlannerExecutionCoverageDecision>{},
+      pendingReviewEventIds = const <String>[],
+      evidenceByEventId = const <String, PlannerExecutionChoicesEvidence>{};
+
+  final Map<String, int> completedByLockId;
+  final Map<String, PlannerExecutionCoverageDecision> decisionsByEventId;
+  final List<String> pendingReviewEventIds;
+  final Map<String, PlannerExecutionChoicesEvidence> evidenceByEventId;
+}
+
+final class PlannerExecutionReviewChoice {
+  const PlannerExecutionReviewChoice({
+    required this.choiceId,
+    required this.label,
+  });
+
+  final String choiceId;
+  final String label;
+}
+
+final class PlannerExecutionReviewItem {
+  PlannerExecutionReviewItem({
+    required this.eventId,
+    required this.stepId,
+    required this.runsDelta,
+    required this.recordedAtUtc,
+    required this.sourceChoiceId,
+    required this.questName,
+    required this.teamName,
+    required Iterable<PlannerExecutionReviewChoice> choices,
+    required Iterable<String> affectedLockIds,
+  }) : choices = List<PlannerExecutionReviewChoice>.unmodifiable(choices),
+       affectedLockIds = List<String>.unmodifiable(
+         affectedLockIds.toSet().toList()..sort(),
+       );
+
+  final String eventId;
+  final String stepId;
+  final int runsDelta;
+  final DateTime recordedAtUtc;
+  final String sourceChoiceId;
+  final String questName;
+  final String teamName;
+  final List<PlannerExecutionReviewChoice> choices;
+  final List<String> affectedLockIds;
+}
+
 /// Optional metadata accompanying a [SolverRequest] so the desktop planner UI
 /// can display exact unscaled quantities, off-solver byproducts, and verified
 /// bond-threshold dates without altering solver math.
@@ -326,6 +525,7 @@ final class PlannerProblemContext {
     this.candidateGenerationTruncated = false,
     this.candidateGenerationTruncationReason,
     this.hardConstraintError,
+    this.executionSettlement,
   }) : itemScaleById = Map<String, int>.unmodifiable(itemScaleById),
        itemNames = Map<String, String>.unmodifiable(itemNames),
        eventNames = Map<String, String>.unmodifiable(eventNames),
@@ -349,19 +549,19 @@ final class PlannerProblemContext {
        choiceIdBySignature = Map<String, String>.unmodifiable(
          choiceIdBySignature,
        ),
-        choiceFormationById = Map<String, PlannerChoiceFormation>.unmodifiable(
-          choiceFormationById,
-        ),
-        choicePhaseById = Map<String, int>.unmodifiable(choicePhaseById),
-        choiceEnemyVersionById = Map<String, String>.unmodifiable(
-          choiceEnemyVersionById,
-        ),
-        choiceQuestNameById = Map<String, String>.unmodifiable(
-          choiceQuestNameById,
-        ),
-        materialBaselines = List<ReplanMaterialBaseline>.unmodifiable(
-          materialBaselines,
-        ),
+       choiceFormationById = Map<String, PlannerChoiceFormation>.unmodifiable(
+         choiceFormationById,
+       ),
+       choicePhaseById = Map<String, int>.unmodifiable(choicePhaseById),
+       choiceEnemyVersionById = Map<String, String>.unmodifiable(
+         choiceEnemyVersionById,
+       ),
+       choiceQuestNameById = Map<String, String>.unmodifiable(
+         choiceQuestNameById,
+       ),
+       materialBaselines = List<ReplanMaterialBaseline>.unmodifiable(
+         materialBaselines,
+       ),
        userLocks = List<RunLockSpec>.unmodifiable(userLocks),
        scriptAttachments = List<PlanScriptAttachment>.unmodifiable(
          scriptAttachments,
@@ -371,9 +571,11 @@ final class PlannerProblemContext {
        );
 
   final SolverRequest request;
+
   /// Explicit planning instant (UTC) used to clip windows/eligibility. Part of
   /// the effective input identity; never an implicit "open all history".
   final DateTime? evaluationTimeUtc;
+
   /// First instant (UTC) after [evaluationTimeUtc] at which an event/quest
   /// boundary or the next region daily reset can change the planning result.
   /// The cached problem is reused only while the effective clock is before it.
@@ -394,20 +596,25 @@ final class PlannerProblemContext {
   final Map<String, String> teamNames;
   final Map<String, String> personNames;
   final Map<String, DateTime> windowDateUtcById;
+
   /// Original business [start,end) UTC range and its player-readable server
   /// local label for every current solver window.
   final Map<String, PlannerWindowRange> windowRangeById;
+
   /// Proven legacy stable-choice aliases (old choice id -> new stable id).
   final Map<String, String> legacyChoiceIdAliases;
+
   /// Legacy choice ids that could not be uniquely attributed and still need
   /// an explicit player reselection. Persisted with the draft so a later
   /// scope merge/split cannot turn an earlier ambiguity into a guessed binding.
   final Set<String> pendingLegacyChoiceIds;
+
   /// Locks whose complete binding belongs to already-ended windows. They stay
   /// in draft/history but are excluded from the current solver request.
   final Set<String> expiredUserLockIds;
   final List<ByproductProjection> byproducts;
   final Map<String, String> choiceIdBySignature;
+
   /// Actual formation per compiled solver choice identity (stable across
   /// replans because it is keyed by the same choiceId in the request).
   final Map<String, PlannerChoiceFormation> choiceFormationById;
@@ -422,6 +629,11 @@ final class PlannerProblemContext {
   final bool restrictedByMissingActMax;
   final bool candidateGenerationTruncated;
   final String? candidateGenerationTruncationReason;
+
+  /// Unified attribution/settlement for historical execution rows. Null only
+  /// for manually constructed contexts that did not pass through assembly.
+  final PlannerExecutionSettlement? executionSettlement;
+
   /// A current hard input/lock condition that prevents solving or adoption
   /// before a worker request can even be constructed. `inputConflict` means
   /// the persisted lock is definitively unsatisfiable (for example actual
@@ -455,10 +667,10 @@ final class PlannerProblemContext {
       teamNames: teamNames,
       personNames: personNames,
       windowDateUtcById: windowDateUtcById,
-       windowRangeById: windowRangeById,
-       legacyChoiceIdAliases: legacyChoiceIdAliases,
-       pendingLegacyChoiceIds: pendingLegacyChoiceIds,
-       expiredUserLockIds: expiredUserLockIds,
+      windowRangeById: windowRangeById,
+      legacyChoiceIdAliases: legacyChoiceIdAliases,
+      pendingLegacyChoiceIds: pendingLegacyChoiceIds,
+      expiredUserLockIds: expiredUserLockIds,
       byproducts: byproducts,
       choiceIdBySignature: choiceIdBySignature,
       choiceFormationById: choiceFormationById,
@@ -476,9 +688,9 @@ final class PlannerProblemContext {
           : rewardBranchesTruncated,
       restrictedByMissingActMax: restrictedByMissingActMax,
       candidateGenerationTruncated: candidateGenerationTruncated,
-      candidateGenerationTruncationReason:
-          candidateGenerationTruncationReason,
+      candidateGenerationTruncationReason: candidateGenerationTruncationReason,
       hardConstraintError: hardConstraintError,
+      executionSettlement: executionSettlement,
     );
   }
 
@@ -490,8 +702,7 @@ final class PlannerProblemContext {
   String labelForItem(String id) => itemNames[id] ?? id;
   String labelForEvent(String id) => eventNames[id] ?? id;
   String labelForQuest(String id) => questNames[id] ?? id;
-  String? windowLabelFor(String windowId) =>
-      windowRangeById[windowId]?.label;
+  String? windowLabelFor(String windowId) => windowRangeById[windowId]?.label;
   String questNameForChoice(String choiceId, String fallbackId) =>
       choiceQuestNameById[choiceId] ?? labelForQuest(fallbackId);
   String labelForTeam(String id) => teamNames[id] ?? id;
@@ -648,16 +859,19 @@ List<PlannerLegalChoiceOption> plannerLegalChoiceOptions(
   if (cached != null) {
     return cached;
   }
-  final raw = <({
-    SolverChoice choice,
-    PlannerChoiceFormation? formation,
-    int? phase,
-    String? enemyVersion,
-    String questName,
-    String templateName,
-    String groupKey,
-    String groupLabel,
-  })>[];
+  final raw =
+      <
+        ({
+          SolverChoice choice,
+          PlannerChoiceFormation? formation,
+          int? phase,
+          String? enemyVersion,
+          String questName,
+          String templateName,
+          String groupKey,
+          String groupLabel,
+        })
+      >[];
   for (final choice in problem.request.choices) {
     if (!choice.approved) {
       continue;
@@ -667,10 +881,7 @@ List<PlannerLegalChoiceOption> plannerLegalChoiceOptions(
     final questName = problem.questNameForChoice(choice.id, choice.quest);
     final templateName =
         formation?.templateName ?? problem.labelForTeam(choice.team);
-    final stageSuffix = _plannerStageSuffix(
-      stage?.phase,
-      stage?.enemyVersion,
-    );
+    final stageSuffix = _plannerStageSuffix(stage?.phase, stage?.enemyVersion);
     final windowLabel = problem.windowLabelFor(choice.window);
     final groupLabel = windowLabel == null || windowLabel.isEmpty
         ? '$questName$stageSuffix · $templateName'
@@ -700,8 +911,7 @@ List<PlannerLegalChoiceOption> plannerLegalChoiceOptions(
     if (formation == null) continue;
     for (final slot in formation.slots) {
       if (slot.roleCode != 'fixed_owned' || slot.ceId == null) continue;
-      final signature =
-          '${slot.ceId}|${slot.ceIsMlb}|${slot.ceIsSupport}';
+      final signature = '${slot.ceId}|${slot.ceIsMlb}|${slot.ceIsSupport}';
       fixedCeVariants
           .putIfAbsent(entry.groupKey, () => <int, Set<String>>{})
           .putIfAbsent(slot.slotIndex, () => <String>{})
@@ -728,9 +938,7 @@ List<PlannerLegalChoiceOption> plannerLegalChoiceOptions(
         }
         final servant = _plannerServantDisplay(slot);
         final ce = slot.ceId == null ? '' : ' · 礼装 ${_plannerCeDisplay(slot)}';
-        parts.add(
-          '位置 ${slot.slotIndex + 1}（${slot.roleLabel}）：$servant$ce',
-        );
+        parts.add('位置 ${slot.slotIndex + 1}（${slot.roleLabel}）：$servant$ce');
         progressParts.add('${slot.roleLabel} $servant$ce');
       }
     }
@@ -750,16 +958,14 @@ List<PlannerLegalChoiceOption> plannerLegalChoiceOptions(
         groupKey: entry.groupKey,
         groupLabel: entry.groupLabel,
         label: parts.join('；'),
-        progressLabel:
-            '${entry.groupLabel} · ${progressParts.join(' / ')}',
+        progressLabel: '${entry.groupLabel} · ${progressParts.join(' / ')}',
         phase: entry.phase,
         enemyVersion: entry.enemyVersion,
       ),
     );
   }
-  _legalChoiceOptionsCache[problem] = List<PlannerLegalChoiceOption>.unmodifiable(
-    result,
-  );
+  _legalChoiceOptionsCache[problem] =
+      List<PlannerLegalChoiceOption>.unmodifiable(result);
   return _legalChoiceOptionsCache[problem]!;
 }
 
@@ -848,8 +1054,9 @@ final class PlannerStepBreakdown {
        crossedStones = List<PlannerBondStoneCrossing>.unmodifiable(
          crossedStones,
        ),
-       formationChanges =
-           List<PlannerFormationChange>.unmodifiable(formationChanges);
+       formationChanges = List<PlannerFormationChange>.unmodifiable(
+         formationChanges,
+       );
 
   final int stepIndex;
   final String choiceId;
@@ -861,6 +1068,7 @@ final class PlannerStepBreakdown {
   final String teamId;
   final String teamName;
   final String setup;
+
   /// Player-readable server-local [start,end) label for [windowId].
   final String? windowLabel;
   final bool tea;
@@ -877,8 +1085,10 @@ final class PlannerStepBreakdown {
   final List<PlannerBondStoneCrossing> crossedStones;
   final int? phase;
   final String? enemyVersion;
+
   /// Actual slot/role/servant/CE configuration for this segment's choice.
   final PlannerChoiceFormation? formation;
+
   /// Changes relative to the previous segment; empty on the first segment or
   /// when the configuration is fully carried over.
   final List<PlannerFormationChange> formationChanges;

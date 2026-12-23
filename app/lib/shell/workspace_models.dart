@@ -359,6 +359,9 @@ final class PlanDraftConfig {
     List<RunLockSpec> userLocks = const <RunLockSpec>[],
     Map<String, String> legacyChoiceIdAliases = const <String, String>{},
     Set<String> pendingLegacyChoiceIds = const <String>{},
+    Map<String, PlannerExecutionChoicesEvidence>
+        executionChoiceEvidenceByEventId =
+        const <String, PlannerExecutionChoicesEvidence>{},
     this.baseSnapshotId,
     this.effectiveInputHash,
   }) : events = List<PlanEventToggle>.unmodifiable(events),
@@ -369,7 +372,13 @@ final class PlanDraftConfig {
        ),
        pendingLegacyChoiceIds = Set<String>.unmodifiable(
          pendingLegacyChoiceIds,
-       );
+       ),
+       executionChoiceEvidenceByEventId =
+           Map<String, PlannerExecutionChoicesEvidence>.unmodifiable(
+             Map<String, PlannerExecutionChoicesEvidence>.of(
+               executionChoiceEvidenceByEventId,
+             ),
+           );
 
   final PlannerPreferenceMode mode;
   final ChartMetricKind metric;
@@ -381,15 +390,24 @@ final class PlanDraftConfig {
   final String budgetUnitLabel;
   final List<PlanEventToggle> events;
   final List<PlanTargetLine> targets;
+
   /// User-created run-count locks bound to legal compiled choice ids of this
   /// draft. Persisted with the draft so save/reopen keeps the same locks.
   final List<RunLockSpec> userLocks;
+
   /// Proven canonical bindings of legacy choice ids (old id -> stable id).
   /// Kept independently of the current lock text so renaming/re-saving a lock
   /// never loses attribution of historical execution records.
   final Map<String, String> legacyChoiceIdAliases;
+
   /// Legacy bindings that were ambiguous and require explicit reselection.
   final Set<String> pendingLegacyChoiceIds;
+
+  /// Per-execution evidence and player reconciliations for legacy history.
+  /// Keyed by the immutable execution event id so lock edits and display
+  /// renames never move or clear it.
+  final Map<String, PlannerExecutionChoicesEvidence>
+  executionChoiceEvidenceByEventId;
   final String? baseSnapshotId;
   final String? effectiveInputHash;
 
@@ -407,7 +425,15 @@ final class PlanDraftConfig {
               '${l.lockId}:${l.minTotalRuns ?? ''}..${l.maxTotalRuns ?? ''}:${l.choiceIds.join('+')}',
         )
         .join(';');
-    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|$budgetStep|$budgetUnitLabel|${baseSnapshotId ?? ''}|${effectiveInputHash ?? ''}|$evPart|$tgtPart|L$lockPart';
+    final evidenceEntries = executionChoiceEvidenceByEventId.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    final evidencePart = evidenceEntries
+        .map(
+          (entry) =>
+              '${entry.key}:${entry.value.sourceChoiceId}:${entry.value.possibleChoiceIds.join('+')}:${entry.value.confirmedChoiceId ?? ''}',
+        )
+        .join(',');
+    return '${mode.code}|${metric.code}|${stonesFirst ? 1 : 0}|$switchLoss|$budgetUnits|$maxBudgetUnits|$budgetStep|$budgetUnitLabel|${baseSnapshotId ?? ''}|${effectiveInputHash ?? ''}|$evPart|$tgtPart|L$lockPart|E$evidencePart';
   }
 
   PlanDraftConfig deepCopy() {
@@ -425,6 +451,7 @@ final class PlanDraftConfig {
       userLocks: userLocks,
       legacyChoiceIdAliases: legacyChoiceIdAliases,
       pendingLegacyChoiceIds: pendingLegacyChoiceIds,
+      executionChoiceEvidenceByEventId: executionChoiceEvidenceByEventId,
       baseSnapshotId: baseSnapshotId,
       effectiveInputHash: effectiveInputHash,
     );
@@ -444,6 +471,8 @@ final class PlanDraftConfig {
     List<RunLockSpec>? userLocks,
     Map<String, String>? legacyChoiceIdAliases,
     Set<String>? pendingLegacyChoiceIds,
+    Map<String, PlannerExecutionChoicesEvidence>?
+    executionChoiceEvidenceByEventId,
     String? baseSnapshotId,
     String? effectiveInputHash,
     bool clearEffectiveInputHash = false,
@@ -464,6 +493,9 @@ final class PlanDraftConfig {
           legacyChoiceIdAliases ?? this.legacyChoiceIdAliases,
       pendingLegacyChoiceIds:
           pendingLegacyChoiceIds ?? this.pendingLegacyChoiceIds,
+      executionChoiceEvidenceByEventId:
+          executionChoiceEvidenceByEventId ??
+          this.executionChoiceEvidenceByEventId,
       baseSnapshotId: baseSnapshotId ?? this.baseSnapshotId,
       effectiveInputHash: clearEffectiveInputHash
           ? null
@@ -500,6 +532,13 @@ final class PlanDraftConfig {
       },
     if (pendingLegacyChoiceIds.isNotEmpty)
       'pendingLegacyChoiceIds': pendingLegacyChoiceIds.toList()..sort(),
+    if (executionChoiceEvidenceByEventId.isNotEmpty)
+      'executionChoiceEvidence': <String, Object?>{
+        for (final entry
+            in (executionChoiceEvidenceByEventId.entries.toList()
+              ..sort((a, b) => a.key.compareTo(b.key))))
+          entry.key: entry.value.toJson(),
+      },
     'baseSnapshotId': baseSnapshotId,
     'effectiveInputHash': effectiveInputHash,
   };
@@ -541,8 +580,7 @@ final class PlanDraftConfig {
       ],
       legacyChoiceIdAliases: <String, String>{
         for (final entry
-            in ((json['legacyChoiceIdAliases'] as Map?) ?? const {})
-                .entries)
+            in ((json['legacyChoiceIdAliases'] as Map?) ?? const {}).entries)
           '${entry.key}': '${entry.value}',
       },
       pendingLegacyChoiceIds: <String>{
@@ -551,6 +589,9 @@ final class PlanDraftConfig {
                 const <Object?>[])
           '$raw',
       },
+      executionChoiceEvidenceByEventId: _executionChoiceEvidenceFromJson(
+        json['executionChoiceEvidence'],
+      ),
       baseSnapshotId: json['baseSnapshotId'] as String?,
       effectiveInputHash: json['effectiveInputHash'] as String?,
     );
@@ -578,7 +619,9 @@ final class PlanDraftConfig {
         targets.length != other.targets.length ||
         userLocks.length != other.userLocks.length ||
         legacyChoiceIdAliases.length != other.legacyChoiceIdAliases.length ||
-        pendingLegacyChoiceIds.length != other.pendingLegacyChoiceIds.length) {
+        pendingLegacyChoiceIds.length != other.pendingLegacyChoiceIds.length ||
+        executionChoiceEvidenceByEventId.length !=
+            other.executionChoiceEvidenceByEventId.length) {
       return false;
     }
     for (var i = 0; i < events.length; i++) {
@@ -603,6 +646,11 @@ final class PlanDraftConfig {
     }
     if (!pendingLegacyChoiceIds.containsAll(other.pendingLegacyChoiceIds)) {
       return false;
+    }
+    for (final entry in executionChoiceEvidenceByEventId.entries) {
+      if (other.executionChoiceEvidenceByEventId[entry.key] != entry.value) {
+        return false;
+      }
     }
     return true;
   }
@@ -632,9 +680,16 @@ final class PlanDraftConfig {
       ),
     ),
     Object.hashAll(
-      legacyChoiceIdAliases.entries.map((e) => Object.hash(e.key, e.value)),
+      (legacyChoiceIdAliases.entries.toList()
+            ..sort((a, b) => a.key.compareTo(b.key)))
+          .map((e) => Object.hash(e.key, e.value)),
     ),
     Object.hashAll(pendingLegacyChoiceIds.toList()..sort()),
+    Object.hashAll(
+      (executionChoiceEvidenceByEventId.entries.toList()
+            ..sort((a, b) => a.key.compareTo(b.key)))
+          .map((e) => Object.hash(e.key, e.value)),
+    ),
   );
 }
 
@@ -649,6 +704,22 @@ RunLockSpec _runLockSpecFromJson(Map<String, Object?> json) => RunLockSpec(
   completedRuns: (json['completedRuns'] as num?)?.toInt() ?? 0,
   label: json['label'] as String?,
 );
+
+Map<String, PlannerExecutionChoicesEvidence> _executionChoiceEvidenceFromJson(
+  Object? raw,
+) {
+  final result = <String, PlannerExecutionChoicesEvidence>{};
+  if (raw is! Map) {
+    return result;
+  }
+  for (final entry in raw.entries) {
+    final evidence = PlannerExecutionChoicesEvidence.fromJson(entry.value);
+    if (evidence != null) {
+      result['${entry.key}'] = evidence;
+    }
+  }
+  return result;
+}
 
 bool _sameRunLock(RunLockSpec a, RunLockSpec b) {
   if (a.lockId != b.lockId ||

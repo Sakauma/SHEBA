@@ -286,6 +286,7 @@ final class WorkspaceController extends ChangeNotifier {
   final Map<AccountKey, PlannerProblemContext> _plannerProblems = {};
   final Set<AccountKey> _manualPlannerAccounts = <AccountKey>{};
   final Map<AccountKey, PlannerAssemblyResult> _plannerAssemblies = {};
+
   /// Per-plan compiled problems. A draft is an independent planning problem:
   /// its selected events determine windows, rewards, tracks, shop branches, AP
   /// and locks. Only account-level immutable facts are shared.
@@ -318,7 +319,12 @@ final class WorkspaceController extends ChangeNotifier {
   _allocatedExecutionOperations =
       <
         String,
-        ({String accountKey, String planId, int planRevision, String? inputHash})
+        ({
+          String accountKey,
+          String planId,
+          int planRevision,
+          String? inputHash,
+        })
       >{};
 
   bool get comparisonVisible => _comparisonVisible;
@@ -426,6 +432,10 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _hydrateExecutionLedger(key);
     final problem = _problemForActiveDraft(key);
+    final settlement = problem?.executionSettlement;
+    if (settlement != null) {
+      return settlement.completedByLockId;
+    }
     return _completedRunsByLocks(
       key,
       tab.key.instanceUuid,
@@ -454,6 +464,10 @@ final class WorkspaceController extends ChangeNotifier {
     if (lockIds.isEmpty) {
       return const <String>[];
     }
+    final settlement = problem?.executionSettlement;
+    if (settlement != null) {
+      return settlement.pendingReviewEventIds;
+    }
     final events = _executionLedger.listForPlan(
       accountKey: key,
       planId: tab.key.instanceUuid,
@@ -470,6 +484,162 @@ final class WorkspaceController extends ChangeNotifier {
             event.applicableLockIds.any(lockIds.contains))
           event.eventId,
     ];
+  }
+
+  /// Player-facing reconciliation rows derived from the same settlement that
+  /// compiles the solver request. Each row identifies the original execution,
+  /// its quest/configuration and every evidenced local server time window.
+  List<PlannerExecutionReviewItem> get activeLegacyExecutionReviews {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null) {
+      return const <PlannerExecutionReviewItem>[];
+    }
+    _hydrateExecutionLedger(key);
+    final problem = _problemForActiveDraft(key);
+    final settlement = problem?.executionSettlement;
+    if (problem == null ||
+        settlement == null ||
+        settlement.pendingReviewEventIds.isEmpty) {
+      return const <PlannerExecutionReviewItem>[];
+    }
+    final planEvents = _executionLedger.listForPlan(
+      accountKey: key,
+      planId: tab.key.instanceUuid,
+    );
+    final eventById = <String, ExecutionProgressEvent>{};
+    for (final event in planEvents) {
+      eventById.putIfAbsent(event.eventId, () => event);
+    }
+    final optionById = <String, PlannerLegalChoiceOption>{
+      for (final option in plannerLegalChoiceOptions(problem))
+        option.choiceId: option,
+    };
+    final items = <PlannerExecutionReviewItem>[];
+    for (final eventId in settlement.pendingReviewEventIds) {
+      final event = eventById[eventId];
+      final decision = settlement.decisionsByEventId[eventId];
+      if (event == null || decision == null) {
+        continue;
+      }
+      final choices = <PlannerExecutionReviewChoice>[];
+      for (final choiceId in decision.possibleChoiceIds) {
+        final option = optionById[choiceId];
+        final label = option != null
+            ? '${option.groupLabel} · ${option.label}'
+            : _legacyReviewChoiceFallbackLabel(problem, choiceId);
+        choices.add(
+          PlannerExecutionReviewChoice(choiceId: choiceId, label: label),
+        );
+      }
+      final firstChoiceId = decision.possibleChoiceIds.isEmpty
+          ? ''
+          : decision.possibleChoiceIds.first;
+      final firstOption = optionById[firstChoiceId];
+      final questName =
+          firstOption?.questId ??
+          problem.choiceQuestNameById[firstChoiceId] ??
+          _legacyChoiceToken(firstChoiceId, 'q') ??
+          '旧执行配置';
+      final teamName =
+          problem.choiceFormationById[firstChoiceId]?.templateName ??
+          _legacyChoiceTemplate(firstChoiceId) ??
+          '配置待核对';
+      items.add(
+        PlannerExecutionReviewItem(
+          eventId: event.eventId,
+          stepId: event.stepId,
+          runsDelta: event.runsDelta,
+          recordedAtUtc: event.recordedAtUtc,
+          sourceChoiceId: event.actualChoiceId,
+          questName: problem.labelForQuest(questName),
+          teamName: teamName,
+          choices: choices,
+          affectedLockIds: decision.reviewLockIds,
+        ),
+      );
+    }
+    return List<PlannerExecutionReviewItem>.unmodifiable(items);
+  }
+
+  String? _legacyChoiceToken(String choiceId, String prefix) {
+    for (final token in choiceId.split('|')) {
+      if (token.startsWith('$prefix:')) {
+        final value = token.substring(prefix.length + 1);
+        return value.isEmpty ? null : value;
+      }
+    }
+    return null;
+  }
+
+  String? _legacyChoiceTemplate(String choiceId) {
+    final raw = _legacyChoiceToken(choiceId, 't');
+    if (raw == null) return null;
+    final at = raw.lastIndexOf('@r');
+    return at > 0 ? raw.substring(0, at) : raw;
+  }
+
+  String _legacyReviewChoiceFallbackLabel(
+    PlannerProblemContext problem,
+    String choiceId,
+  ) {
+    final questId = _legacyChoiceToken(choiceId, 'q');
+    final questName = questId == null
+        ? '旧执行配置'
+        : problem.labelForQuest(questId);
+    final teamName = _legacyChoiceTemplate(choiceId) ?? '配置待核对';
+    final windowLabel =
+        PlannerWindowIdentity.labelForChoiceWindow(choiceId) ?? '原时段当前不可用';
+    return '$questName · $teamName · $windowLabel';
+  }
+
+  /// Persists an explicit player statement about which evidenced historical
+  /// choice actually happened. The original execution row is never modified.
+  Future<bool> confirmLegacyExecutionAttribution({
+    required String eventId,
+    required String choiceId,
+  }) async {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null || tab.planDraft == null) {
+      return false;
+    }
+    _hydrateExecutionLedger(key);
+    final problem = _problemForActiveDraft(key);
+    final settlement = problem?.executionSettlement;
+    final evidence =
+        settlement?.evidenceByEventId[eventId] ??
+        tab.planDraft!.executionChoiceEvidenceByEventId[eventId];
+    if (evidence == null || evidence.sourceChoiceId.trim().isEmpty) {
+      return false;
+    }
+    final chosen = choiceId.trim();
+    if (chosen.isEmpty || !evidence.possibleChoiceIds.contains(chosen)) {
+      return false;
+    }
+    final events = _executionLedger.listForPlan(
+      accountKey: key,
+      planId: tab.key.instanceUuid,
+    );
+    final event = events
+        .where((candidate) => candidate.eventId == eventId)
+        .firstOrNull;
+    if (event == null ||
+        event.runsDelta <= 0 ||
+        event.actualChoiceId.trim() != evidence.sourceChoiceId.trim()) {
+      return false;
+    }
+    if (evidence.confirmedChoiceId == chosen) {
+      return true;
+    }
+    final next = <String, PlannerExecutionChoicesEvidence>{
+      ...tab.planDraft!.executionChoiceEvidenceByEventId,
+      eventId: evidence.copyWith(confirmedChoiceId: chosen),
+    };
+    await updateActivePlanDraft(
+      (draft) => draft.copyWith(executionChoiceEvidenceByEventId: next),
+    );
+    return true;
   }
 
   /// Auditable idempotent progress groups for the active plan. Useful for UI
@@ -519,9 +689,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (key == null || tab == null || draft == null || runsDelta <= 0) {
       return false;
     }
-    if (operationId != null &&
-        eventId != null &&
-        operationId != eventId) {
+    if (operationId != null && eventId != null && operationId != eventId) {
       return false;
     }
     final planId = tab.key.instanceUuid;
@@ -550,8 +718,7 @@ final class WorkspaceController extends ChangeNotifier {
     }
     final allocation = _allocatedExecutionOperations[resolvedEventId];
     if (allocation != null &&
-        (allocation.accountKey != key.value ||
-            allocation.planId != planId)) {
+        (allocation.accountKey != key.value || allocation.planId != planId)) {
       return false;
     }
     final problem = _problemForActiveDraft(key);
@@ -625,15 +792,16 @@ final class WorkspaceController extends ChangeNotifier {
         }
       }
     }
-    final completedByLock = _completedRunsByLocks(
-      key,
-      planId,
-      problem.userLocks,
-      legacyChoiceIdAliases: problem.legacyChoiceIdAliases,
-    );
+    final completedByLock =
+        problem.executionSettlement?.completedByLockId ??
+        _completedRunsByLocks(
+          key,
+          planId,
+          problem.userLocks,
+          legacyChoiceIdAliases: problem.legacyChoiceIdAliases,
+        );
     for (final lock in problem.userLocks) {
-      if (!coveringLocks.contains(lock.lockId) ||
-          lock.maxTotalRuns == null) {
+      if (!coveringLocks.contains(lock.lockId) || lock.maxTotalRuns == null) {
         continue;
       }
       final alreadyCompleted = completedByLock[lock.lockId] ?? 0;
@@ -887,12 +1055,14 @@ final class WorkspaceController extends ChangeNotifier {
     }
 
     final completedRuns = activePlanCompletedRuns;
-    final completedByLock = _completedRunsByLocks(
-      key,
-      planId,
-      problem.userLocks,
-      legacyChoiceIdAliases: problem.legacyChoiceIdAliases,
-    );
+    final completedByLock =
+        problem.executionSettlement?.completedByLockId ??
+        _completedRunsByLocks(
+          key,
+          planId,
+          problem.userLocks,
+          legacyChoiceIdAliases: problem.legacyChoiceIdAliases,
+        );
     final effectiveClaimedRewardIds = _collectClaimedRewardIds(
       key,
       problem,
@@ -926,7 +1096,7 @@ final class WorkspaceController extends ChangeNotifier {
         if (snapshotStockOverride != null)
           for (final entry in snapshotStockOverride.entries)
             if (int.tryParse(entry.key) != null)
-            DecimalId(entry.key): entry.value,
+              DecimalId(entry.key): entry.value,
       };
       final remainingOverride = <DecimalId, int>{
         for (final entry in compiled.remainingByTargetId.entries)
@@ -1166,14 +1336,30 @@ final class WorkspaceController extends ChangeNotifier {
     final ids = draft.events.isEmpty
         ? scope.selectedEventIds
         : _draftSelectedEventIds(draft.events);
-    final lockPart = (draft.userLocks.toList()
-          ..sort((a, b) => a.lockId.compareTo(b.lockId)))
+    final lockPart =
+        (draft.userLocks.toList()..sort((a, b) => a.lockId.compareTo(b.lockId)))
+            .map(
+              (l) =>
+                  '${l.lockId}:${l.minTotalRuns ?? ''}..${l.maxTotalRuns ?? ''}:${l.label ?? ''}:${(l.choiceIds.toList()..sort()).join('+')}',
+            )
+            .join(';');
+    final evidencePart = _executionEvidenceSignature(
+      draft.executionChoiceEvidenceByEventId,
+    );
+    return '${(ids.map((id) => id.value).toList()..sort()).join(',')}|L$lockPart|E$evidencePart';
+  }
+
+  String _executionEvidenceSignature(
+    Map<String, PlannerExecutionChoicesEvidence> evidence,
+  ) {
+    final entries = evidence.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return entries
         .map(
-          (l) =>
-              '${l.lockId}:${l.minTotalRuns ?? ''}..${l.maxTotalRuns ?? ''}:${l.label ?? ''}:${(l.choiceIds.toList()..sort()).join('+')}',
+          (entry) =>
+              '${entry.key}:${entry.value.sourceChoiceId}:${entry.value.possibleChoiceIds.join('+')}:${entry.value.confirmedChoiceId ?? ''}',
         )
-        .join(';');
-    return '${(ids.map((id) => id.value).toList()..sort()).join(',')}|L$lockPart';
+        .join(',');
   }
 
   EventDropResolution _resolveEventDropResolution({
@@ -1353,6 +1539,7 @@ final class WorkspaceController extends ChangeNotifier {
       ),
       preservedLegacyChoiceIdAliases: draft.legacyChoiceIdAliases,
       preservedPendingLegacyChoiceIds: draft.pendingLegacyChoiceIds,
+      preservedExecutionChoiceEvidence: draft.executionChoiceEvidenceByEventId,
       preservedScriptAttachments:
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
       runAtUtc: planningNow,
@@ -1410,14 +1597,59 @@ final class WorkspaceController extends ChangeNotifier {
       ...draft.pendingLegacyChoiceIds,
       ...problem.pendingLegacyChoiceIds,
     }..removeWhere((id) => !referencedLegacy.contains(id));
+    final evidence = <String, PlannerExecutionChoicesEvidence>{
+      ...draft.executionChoiceEvidenceByEventId,
+    };
+    for (final entry
+        in (problem.executionSettlement?.evidenceByEventId ??
+                const <String, PlannerExecutionChoicesEvidence>{})
+            .entries) {
+      final prior = evidence[entry.key];
+      if (prior == null) {
+        evidence[entry.key] = entry.value;
+        continue;
+      }
+      final mergedPossible = <String>{
+        ...prior.possibleChoiceIds,
+        ...entry.value.possibleChoiceIds,
+      }.toList()..sort();
+      final confirmed =
+          prior.confirmedChoiceId ?? entry.value.confirmedChoiceId;
+      evidence[entry.key] = PlannerExecutionChoicesEvidence(
+        sourceChoiceId: prior.sourceChoiceId.isNotEmpty
+            ? prior.sourceChoiceId
+            : entry.value.sourceChoiceId,
+        possibleChoiceIds: mergedPossible,
+        confirmedChoiceId:
+            confirmed != null && mergedPossible.contains(confirmed)
+            ? confirmed
+            : null,
+      );
+    }
     if (_sameStringMap(aliases, draft.legacyChoiceIdAliases) &&
-        _sameStringSet(pending, draft.pendingLegacyChoiceIds)) {
+        _sameStringSet(pending, draft.pendingLegacyChoiceIds) &&
+        _sameExecutionEvidence(
+          evidence,
+          draft.executionChoiceEvidenceByEventId,
+        )) {
       return draft;
     }
     return draft.copyWith(
       legacyChoiceIdAliases: aliases,
       pendingLegacyChoiceIds: pending,
+      executionChoiceEvidenceByEventId: evidence,
     );
+  }
+
+  bool _sameExecutionEvidence(
+    Map<String, PlannerExecutionChoicesEvidence> a,
+    Map<String, PlannerExecutionChoicesEvidence> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   void _absorbDraftLockEvidence(
@@ -1428,9 +1660,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (problem == null) return;
     final bucket = _buckets[key];
     if (bucket == null) return;
-    final idx = bucket.tabs.indexWhere(
-      (tab) => tab.key.instanceUuid == planId,
-    );
+    final idx = bucket.tabs.indexWhere((tab) => tab.key.instanceUuid == planId);
     if (idx < 0) return;
     final tab = bucket.tabs[idx];
     final draft = tab.planDraft;
@@ -1871,8 +2101,7 @@ final class WorkspaceController extends ChangeNotifier {
     }
     for (final lock in locks) {
       final count = counts[lock.id] ?? 0;
-      if (count < lock.min ||
-          (lock.max != null && count > lock.max!)) {
+      if (count < lock.min || (lock.max != null && count > lock.max!)) {
         return false;
       }
     }
@@ -3534,8 +3763,7 @@ final class WorkspaceController extends ChangeNotifier {
       ceStockById: ceStock,
       runAtUtc: DateTime.now().toUtc(),
       maxCombinations: PlannerProblemAssembler.maxAutoCandidateCombinations,
-      maxCandidateSegments:
-          PlannerProblemAssembler.maxAutoCandidateSegments,
+      maxCandidateSegments: PlannerProblemAssembler.maxAutoCandidateSegments,
     );
     _recomputeQuartzLedger();
     _markAutoPlannerDirty(acct.accountKey);
@@ -4548,11 +4776,10 @@ final class WorkspaceController extends ChangeNotifier {
     if (catalog == null) {
       _activeEventDropResolution = EventDropResolution.empty(region: region);
       _eventDropAccountKey = key;
-      _eventDropNextBoundaryUtc =
-          RegionCalendar.nextDailyLoginRolloverAfter(
-            region,
-            _effectiveEventEvaluationTimeUtc,
-          );
+      _eventDropNextBoundaryUtc = RegionCalendar.nextDailyLoginRolloverAfter(
+        region,
+        _effectiveEventEvaluationTimeUtc,
+      );
       if (key != null) {
         _markAutoPlannerDirty(key, scheduleEvaluation: scheduleEvaluation);
       }
@@ -4598,10 +4825,7 @@ final class WorkspaceController extends ChangeNotifier {
     }
 
     consider(
-      RegionCalendar.nextDailyLoginRolloverAfter(
-        activeRosterRegion,
-        fromUtc,
-      ),
+      RegionCalendar.nextDailyLoginRolloverAfter(activeRosterRegion, fromUtc),
     );
     for (final view in resolution.eventViews) {
       final window = view.window;
@@ -4644,11 +4868,8 @@ final class WorkspaceController extends ChangeNotifier {
       );
     }
     final tab = activeTab;
-    if (tab != null &&
-        tab.key.accountKey == key &&
-        tab.planDraft != null) {
-      final validUntil =
-          _draftAssemblyValidUntilByPlanId[tab.key.instanceUuid];
+    if (tab != null && tab.key.accountKey == key && tab.planDraft != null) {
+      final validUntil = _draftAssemblyValidUntilByPlanId[tab.key.instanceUuid];
       if (validUntil != null &&
           validUntil.isAfter(now) &&
           (next == null || validUntil.isBefore(next))) {
@@ -4692,12 +4913,9 @@ final class WorkspaceController extends ChangeNotifier {
         tab != null &&
         tab.key.accountKey == key &&
         tab.planDraft != null) {
-      final anchor =
-          _draftAssemblyAnchorByPlanId[tab.key.instanceUuid];
-      final validUntil =
-          _draftAssemblyValidUntilByPlanId[tab.key.instanceUuid];
-      if (anchor != null &&
-          !_isPlanningTimeValid(anchor, validUntil, now)) {
+      final anchor = _draftAssemblyAnchorByPlanId[tab.key.instanceUuid];
+      final validUntil = _draftAssemblyValidUntilByPlanId[tab.key.instanceUuid];
+      if (anchor != null && !_isPlanningTimeValid(anchor, validUntil, now)) {
         expired = true;
       }
     }
@@ -5067,9 +5285,7 @@ final class WorkspaceController extends ChangeNotifier {
     final scopeState = activeEventScopeState;
     final config = scopeState.rewardConfigFor(eventId);
 
-    final stockMap = <DecimalId, DataPresence<int>>{
-      ..._buildCurrentStockMap(),
-    };
+    final stockMap = <DecimalId, DataPresence<int>>{..._buildCurrentStockMap()};
     if (stockOverrideByItemId != null) {
       for (final entry in stockOverrideByItemId.entries) {
         stockMap[entry.key] = DataPresence<int>.present(entry.value);
@@ -5147,8 +5363,7 @@ final class WorkspaceController extends ChangeNotifier {
       pointTotals: mergedPoints,
       lotteryStates: lotteryStates,
       completedMissionIds: config.completedMissionIds,
-      preClaimedRewardIds:
-          extraClaimedRewardIds ?? const <String>{},
+      preClaimedRewardIds: extraClaimedRewardIds ?? const <String>{},
       baseSnapshotId: _activeAccountSnapshot?.snapshotId,
     );
 
@@ -5937,8 +6152,7 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     final oldConfig = current.planDraft!;
-    final priorProblem =
-        _manualPlannerAccounts.contains(current.key.accountKey)
+    final priorProblem = _manualPlannerAccounts.contains(current.key.accountKey)
         ? _plannerProblems[current.key.accountKey]
         : _draftProblemsByPlanId[current.key.instanceUuid];
     var nextConfig = transform(oldConfig.deepCopy());
@@ -6017,7 +6231,8 @@ final class WorkspaceController extends ChangeNotifier {
       for (final choice in problem.request.choices) choice.id,
     };
     final selected = choiceIds.toSet().toList()..sort();
-    if (selected.isEmpty || selected.any((choice) => !legalIds.contains(choice))) {
+    if (selected.isEmpty ||
+        selected.any((choice) => !legalIds.contains(choice))) {
       return false;
     }
     if ((minTotalRuns != null && minTotalRuns < 0) ||
@@ -6209,9 +6424,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (_evaluator is OptimizerWorkspaceEvaluator) {
       // A new evaluation supersedes any curve still being computed for the
       // previous draft/budget; stale curve work must stop.
-      unawaited(
-        _evaluator.cancelCurveActive(),
-      );
+      unawaited(_evaluator.cancelCurveActive());
     }
     try {
       result = await _evaluator.evaluate(
@@ -6276,10 +6489,7 @@ final class WorkspaceController extends ChangeNotifier {
     if (evaluator is! OptimizerWorkspaceEvaluator) {
       return;
     }
-    final curve = await evaluator.evaluateCurve(
-      context: stamp,
-      draft: draft,
-    );
+    final curve = await evaluator.evaluateCurve(context: stamp, draft: draft);
     if (_disposed || curve == null) {
       return;
     }
@@ -6386,8 +6596,7 @@ final class WorkspaceController extends ChangeNotifier {
     var tab = bucket.tabs[index];
     if (tab.planDraft != null) {
       final key = tab.key.accountKey;
-      final problem =
-          _manualPlannerAccounts.contains(key)
+      final problem = _manualPlannerAccounts.contains(key)
           ? _plannerProblems[key]
           : _draftProblemsByPlanId[tab.key.instanceUuid];
       final merged = _withResolvedLockEvidence(tab.planDraft!, problem);

@@ -126,10 +126,14 @@ abstract final class PlannerProblemAssembler {
     List<SolverLock> preservedLocks = const <SolverLock>[],
     List<RunLockSpec> preservedUserLocks = const <RunLockSpec>[],
     Map<String, int>? completedRunsByLockId,
-    List<ExecutionProgressEvent> executionEvents = const <ExecutionProgressEvent>[],
+    List<ExecutionProgressEvent> executionEvents =
+        const <ExecutionProgressEvent>[],
     Map<String, String> preservedLegacyChoiceIdAliases =
         const <String, String>{},
     Set<String> preservedPendingLegacyChoiceIds = const <String>{},
+    Map<String, PlannerExecutionChoicesEvidence>
+        preservedExecutionChoiceEvidence =
+        const <String, PlannerExecutionChoicesEvidence>{},
     List<PlanScriptAttachment> preservedScriptAttachments =
         const <PlanScriptAttachment>[],
     DateTime? runAtUtc,
@@ -302,8 +306,7 @@ abstract final class PlannerProblemAssembler {
     // opened yet) therefore still preserves the historical cut that gives
     // other still-valid windows their stable identity, while only currently
     // eligible profiles ever contribute candidates.
-    final boundaryQuestIntervals =
-        <({DateTime start, DateTime end})>[];
+    final boundaryQuestIntervals = <({DateTime start, DateTime end})>[];
     for (final eventId in selectedIds) {
       final event = catalog.findEvent(eventId);
       final window = viewsById[eventId]?.window ?? event?.windowFor(region);
@@ -340,8 +343,8 @@ abstract final class PlannerProblemAssembler {
         w.start,
         w.end,
       ],
-      for (final interval in originalQuestIntervalByProfile.values)
-        ...<DateTime>[
+      for (final interval
+          in originalQuestIntervalByProfile.values) ...<DateTime>[
         interval.start,
         interval.end,
       ],
@@ -392,24 +395,28 @@ abstract final class PlannerProblemAssembler {
     }
     // Original business boundaries are fixed above; only now drop windows
     // that have already ended and clip the still-active window to "now".
-    final atomic = <({
-      String id,
-      DateTime start,
-      DateTime end,
-      Set<DecimalId> activeEventIds,
-      Set<String> activeProfileKeys,
-    })>[
-      for (final interval in allAtomic)
-        if (interval.end.isAfter(asOfUtc)) interval,
-    ];
+    final atomic =
+        <
+          ({
+            String id,
+            DateTime start,
+            DateTime end,
+            Set<DecimalId> activeEventIds,
+            Set<String> activeProfileKeys,
+          })
+        >[
+          for (final interval in allAtomic)
+            if (interval.end.isAfter(asOfUtc)) interval,
+        ];
     final windows = <_WindowGroup>[
       for (final interval in atomic)
         _WindowGroup(
           id: interval.id,
           startUtc: interval.start,
           endUtc: interval.end,
-          effectiveStartUtc:
-              interval.start.isBefore(asOfUtc) ? asOfUtc : interval.start,
+          effectiveStartUtc: interval.start.isBefore(asOfUtc)
+              ? asOfUtc
+              : interval.start,
           naturalAp: 0,
         ),
     ];
@@ -866,8 +873,7 @@ abstract final class PlannerProblemAssembler {
           if (generated.truncated) {
             candidateGenerationTruncated = true;
             candidateGenerationTruncationReason ??=
-                generated.truncationReason ??
-                'candidate_generation_truncated';
+                generated.truncationReason ?? 'candidate_generation_truncated';
             addIssue(
               'candidate_generation_truncated',
               '关卡 ${profile.questId.value} / ${currentTemplate.name} 的编队候选达到资源上限（${generated.truncationReason ?? 'resource_limit'}），仅保留部分可行候选，不能视为已证明最优或不可行。',
@@ -952,15 +958,13 @@ abstract final class PlannerProblemAssembler {
     final choicePhaseById = <String, int>{};
     final choiceEnemyVersionById = <String, String>{};
     final choiceQuestNameById = <String, String>{};
-    String? formationLabel(String? name, String? id) =>
-        name ?? id;
+    String? formationLabel(String? name, String? id) => name ?? id;
     for (final entry in candidateMeta) {
       final segment = entry.segment;
       choicePhaseById[entry.candidate.choiceId] = entry.profile.phase;
       choiceEnemyVersionById[entry.candidate.choiceId] =
           entry.profile.enemyVersion;
-      choiceQuestNameById[entry.candidate.choiceId] =
-          entry.profile.questName;
+      choiceQuestNameById[entry.candidate.choiceId] = entry.profile.questName;
       final template =
           templateByRevisionKey['${segment.templateId}@${segment.templateRevision}'];
       final ceBySlot = <int, CePlacement>{
@@ -1051,9 +1055,7 @@ abstract final class PlannerProblemAssembler {
     final legacyChoiceIdAliases = <String, String>{
       ...preservedLegacyChoiceIdAliases,
     };
-    final pendingLegacyChoiceIds = <String>{
-      ...preservedPendingLegacyChoiceIds,
-    };
+    final pendingLegacyChoiceIds = <String>{...preservedPendingLegacyChoiceIds};
     final expiredUserLockIds = <String>{};
     ShebaError? hardConstraintError;
     String? choiceProfileKey(String choiceId) {
@@ -1081,19 +1083,17 @@ abstract final class PlannerProblemAssembler {
       return '$eventId|$questId|$phase|$enemyVersion';
     }
 
-    String? proveLegacyTarget(String choiceId) {
-      final legacyWindow =
-          PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
-      final legacy =
-          legacyWindow == null
-              ? null
-              : PlannerWindowIdentity.parseLegacy(legacyWindow);
+    List<String> possibleLegacyTargets(String choiceId) {
+      final legacyWindow = PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
+      final legacy = legacyWindow == null
+          ? null
+          : PlannerWindowIdentity.parseLegacy(legacyWindow);
       if (legacy == null) {
-        return null;
+        return const <String>[];
       }
       final profileKey = choiceProfileKey(choiceId);
       if (profileKey == null) {
-        return null;
+        return const <String>[];
       }
       final candidateIndices = <int>[];
       for (var i = 0; i < allAtomic.length; i++) {
@@ -1111,13 +1111,15 @@ abstract final class PlannerProblemAssembler {
         }
         candidateIndices.add(i);
       }
-      if (candidateIndices.length != 1) {
-        return null;
-      }
-      return PlannerChoiceIdentity.withWindowId(
-        choiceId,
-        allAtomic[candidateIndices.single].id,
-      );
+      return <String>{
+        for (final index in candidateIndices)
+          PlannerChoiceIdentity.withWindowId(choiceId, allAtomic[index].id),
+      }.toList()..sort();
+    }
+
+    String? proveLegacyTarget(String choiceId) {
+      final targets = possibleLegacyTargets(choiceId);
+      return targets.length == 1 ? targets.single : null;
     }
 
     ({
@@ -1127,7 +1129,8 @@ abstract final class PlannerProblemAssembler {
       bool missing,
       String? aliasFrom,
       String? aliasTo,
-    }) resolveLockChoice(String choiceId) {
+    })
+    resolveLockChoice(String choiceId) {
       final windowId = PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
       if (windowId == null) {
         return (
@@ -1168,8 +1171,9 @@ abstract final class PlannerProblemAssembler {
       }
       final persistedAlias = legacyChoiceIdAliases[choiceId];
       if (persistedAlias != null && persistedAlias.isNotEmpty) {
-        final targetWindowId =
-            PlannerChoiceIdentity.windowIdFromChoiceId(persistedAlias);
+        final targetWindowId = PlannerChoiceIdentity.windowIdFromChoiceId(
+          persistedAlias,
+        );
         final parsedTarget = targetWindowId == null
             ? null
             : PlannerWindowIdentity.parse(targetWindowId);
@@ -1178,8 +1182,8 @@ abstract final class PlannerProblemAssembler {
         final targetWindow = targetWindowId == null
             ? null
             : allAtomic
-                .where((window) => window.id == targetWindowId)
-                .firstOrNull;
+                  .where((window) => window.id == targetWindowId)
+                  .firstOrNull;
         if (targetWindow == null && !expiredByTime) {
           // The proven original interval no longer exists after the player
           // changed the selected business range (split or merge). Never
@@ -1230,8 +1234,7 @@ abstract final class PlannerProblemAssembler {
           aliasTo: null,
         );
       }
-      final targetWindowId =
-          PlannerChoiceIdentity.windowIdFromChoiceId(proven);
+      final targetWindowId = PlannerChoiceIdentity.windowIdFromChoiceId(proven);
       final targetWindow = allAtomic
           .where((window) => window.id == targetWindowId)
           .first;
@@ -1248,8 +1251,59 @@ abstract final class PlannerProblemAssembler {
       );
     }
 
+    // Keep every evidenced attribution target for legacy execution rows. The
+    // set only grows when the current scope provides additional candidates;
+    // narrowing the current selection never proves an old event into a
+    // smaller domain.
+    final executionEvidence = <String, PlannerExecutionChoicesEvidence>{
+      ...preservedExecutionChoiceEvidence,
+    };
+    for (final event in executionEvents) {
+      if (event.runsDelta <= 0) {
+        continue;
+      }
+      final raw = event.actualChoiceId.trim();
+      if (raw.isEmpty) {
+        continue;
+      }
+      final existingRaw = executionEvidence[event.eventId];
+      final existing =
+          existingRaw != null && existingRaw.sourceChoiceId.trim() == raw
+          ? existingRaw
+          : null;
+      final computed = <String>[
+        if (PlannerLockAccounting.isLegacyChoiceId(raw))
+          ...possibleLegacyTargets(raw)
+        else
+          raw,
+      ];
+      if (existing == null && !PlannerLockAccounting.isLegacyChoiceId(raw)) {
+        continue;
+      }
+      final mergedPossible = <String>{
+        ...?existing?.possibleChoiceIds,
+        ...computed,
+      }.toList()..sort();
+      final confirmed = existing?.confirmedChoiceId;
+      executionEvidence[event.eventId] = PlannerExecutionChoicesEvidence(
+        sourceChoiceId: raw,
+        possibleChoiceIds: mergedPossible,
+        confirmedChoiceId:
+            confirmed != null && mergedPossible.contains(confirmed)
+            ? confirmed
+            : null,
+      );
+    }
+
+    PlannerExecutionSettlement settlement =
+        const PlannerExecutionSettlement.empty();
     if (preservedUserLocks.isEmpty) {
       compiledLocks.addAll(preservedLocks);
+      settlement = PlannerLockAccounting.settle(
+        locks: const <RunLockSpec>[],
+        events: executionEvents,
+        evidenceByEventId: executionEvidence,
+      );
     } else {
       final lockResolutions =
           <
@@ -1303,49 +1357,11 @@ abstract final class PlannerProblemAssembler {
           hasLegacyAmbiguity: hasLegacyAmbiguity,
         ));
       }
-      // Resolve historical actual-choice identities through the same proven
-      // aliases before counting any net completed runs. An execution row
-      // written under an old window number remains attributable even after
-      // every current lock has been renamed or re-saved in stable form.
-      final canonicalAliases = <String, String>{...legacyChoiceIdAliases};
-      for (final event in executionEvents) {
-        final raw = event.actualChoiceId.trim();
-        if (raw.isEmpty || canonicalAliases.containsKey(raw)) {
-          continue;
-        }
-        if (!PlannerLockAccounting.isLegacyChoiceId(raw)) {
-          continue;
-        }
-        if (pendingLegacyChoiceIds.contains(raw)) {
-          continue;
-        }
-        final proven = proveLegacyTarget(raw);
-        if (proven != null) {
-          canonicalAliases[raw] = proven;
-          legacyChoiceIdAliases[raw] = proven;
-        }
-      }
-      final completedByLock = executionEvents.isNotEmpty
-          ? PlannerLockAccounting.completedByLock(
-              locks: preservedUserLocks,
-              events: executionEvents,
-              aliases: canonicalAliases,
-            )
-          : (completedRunsByLockId ??
-                <String, int>{
-                  for (final spec in preservedUserLocks)
-                    spec.lockId: spec.completedRuns,
-                });
       for (final resolution in lockResolutions) {
         final spec = resolution.spec;
-        final resolvedIds = resolution.resolvedIds;
-        final activeIds = resolution.activeIds;
-        final missing = resolution.missing;
-        final hasExpiredBinding = resolution.hasExpiredBinding;
-        final hasLegacyAmbiguity = resolution.hasLegacyAmbiguity;
-        final completed = completedByLock[spec.lockId] ?? 0;
-        final effectiveUserChoiceIds =
-            resolvedIds.isEmpty ? spec.choiceIds : resolvedIds;
+        final effectiveUserChoiceIds = resolution.resolvedIds.isEmpty
+            ? spec.choiceIds
+            : resolution.resolvedIds;
         try {
           resolvedUserLocks.add(
             RunLockSpec(
@@ -1360,6 +1376,34 @@ abstract final class PlannerProblemAssembler {
         } on ShebaError {
           resolvedUserLocks.add(spec);
         }
+      }
+      settlement = PlannerLockAccounting.settle(
+        locks: resolvedUserLocks,
+        events: executionEvents,
+        evidenceByEventId: executionEvidence,
+      );
+      if (executionEvents.isEmpty && completedRunsByLockId != null) {
+        settlement = PlannerExecutionSettlement(
+          completedByLockId: completedRunsByLockId,
+          decisionsByEventId: settlement.decisionsByEventId,
+          pendingReviewEventIds: settlement.pendingReviewEventIds,
+          evidenceByEventId: executionEvidence,
+        );
+      }
+      final completedByLock = executionEvents.isNotEmpty
+          ? settlement.completedByLockId
+          : (completedRunsByLockId ??
+                <String, int>{
+                  for (final spec in preservedUserLocks)
+                    spec.lockId: spec.completedRuns,
+                });
+      for (final resolution in lockResolutions) {
+        final spec = resolution.spec;
+        final activeIds = resolution.activeIds;
+        final missing = resolution.missing;
+        final hasExpiredBinding = resolution.hasExpiredBinding;
+        final hasLegacyAmbiguity = resolution.hasLegacyAmbiguity;
+        final completed = completedByLock[spec.lockId] ?? 0;
         if (hasLegacyAmbiguity) {
           hardConstraintError ??= ShebaError(
             kind: ShebaFailureKind.inputConflict,
@@ -1441,6 +1485,25 @@ abstract final class PlannerProblemAssembler {
           hardConstraintError ??= error;
         }
       }
+      final hasBlockingExecutionReview = settlement.decisionsByEventId.entries
+          .any(
+            (entry) =>
+                settlement.pendingReviewEventIds.contains(entry.key) &&
+                entry.value.byLockId.entries.any(
+                  (lockEntry) =>
+                      lockEntry.value ==
+                          PlannerExecutionLockCoverage.reviewRequired &&
+                      !expiredUserLockIds.contains(lockEntry.key),
+                ),
+          );
+      if (hasBlockingExecutionReview) {
+        hardConstraintError ??= ShebaError(
+          kind: ShebaFailureKind.inputConflict,
+          summary: '存在尚未核对的旧执行记录，可能影响次数锁上限。请按当时实际发生的配置与时段核对后再采用方案或继续记账。',
+          causeCode: 'optimizer.execution_attribution_review_required',
+          diagnosticDetail: settlement.pendingReviewEventIds.join(', '),
+        );
+      }
     }
     pendingLegacyChoiceIds.removeWhere(
       (id) => !preservedUserLocks.any((spec) => spec.choiceIds.contains(id)),
@@ -1455,8 +1518,7 @@ abstract final class PlannerProblemAssembler {
         for (final lock in compiledLocks) ...lock.choices,
       };
       final originalIndex = <String, int>{
-        for (var i = 0; i < candidates.length; i++)
-          candidates[i].choiceId: i,
+        for (var i = 0; i < candidates.length; i++) candidates[i].choiceId: i,
       };
       candidates.sort((a, b) {
         final aLocked = lockedChoices.contains(a.choiceId) ? 0 : 1;
@@ -1669,8 +1731,7 @@ abstract final class PlannerProblemAssembler {
         servant.bondGroupId.value: servant.name,
     };
     final windowDateUtcById = <String, DateTime>{
-      for (final window in orderedWindows)
-        window.id: window.effectiveStartUtc,
+      for (final window in orderedWindows) window.id: window.effectiveStartUtc,
     };
     final windowRangeById = <String, PlannerWindowRange>{
       for (final window in orderedWindows)
@@ -1752,6 +1813,7 @@ abstract final class PlannerProblemAssembler {
       candidateGenerationTruncated: candidateGenerationTruncated,
       candidateGenerationTruncationReason: candidateGenerationTruncationReason,
       hardConstraintError: hardConstraintError,
+      executionSettlement: settlement,
     );
     return result(
       problem: problem,
@@ -1761,5 +1823,4 @@ abstract final class PlannerProblemAssembler {
       windowCount: orderedWindows.length,
     );
   }
-
 }

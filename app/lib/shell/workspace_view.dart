@@ -3658,6 +3658,7 @@ final class _PrimaryPlanColumn extends StatelessWidget {
     final legalChoices = activeProblem == null
         ? const <PlannerLegalChoiceOption>[]
         : plannerLegalChoiceOptions(activeProblem);
+    final legacyExecutionReviews = controller.activeLegacyExecutionReviews;
     final progressChoices = <PlannerProgressChoiceOption>[
       for (final option in legalChoices)
         PlannerProgressChoiceOption(
@@ -3737,6 +3738,21 @@ final class _PrimaryPlanColumn extends StatelessWidget {
             onReplanSnapshot: () =>
                 unawaited(controller.replanActiveTabFromLatestSnapshot()),
           ),
+          if (legacyExecutionReviews.isNotEmpty) ...[
+            PlannerLegacyExecutionReviewPanel(
+              key: ValueKey(
+                'legacy-execution-review-${activeTab?.key.storageKey}',
+              ),
+              items: legacyExecutionReviews,
+              onConfirm:
+                  ({required String eventId, required String choiceId}) =>
+                      controller.confirmLegacyExecutionAttribution(
+                        eventId: eventId,
+                        choiceId: choiceId,
+                      ),
+            ),
+            const SizedBox(height: 12),
+          ],
           PlannerRunLockEditorPanel(
             key: ValueKey('run-lock-editor-${activeTab?.key.storageKey}'),
             isComputing: isComputing,

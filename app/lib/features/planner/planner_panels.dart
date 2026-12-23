@@ -490,9 +490,7 @@ final class _StepDetailTile extends StatelessWidget {
           listedOpen = true;
           final servant =
               '${servantLabel(s.servantId, s.servantName)}${s.ceId == null ? '' : ' · 礼装 ${ceLabel(s.ceId, s.ceName, s.ceIsMlb, s.ceIsSupport)}'}';
-          formationLines.add(
-            '位置 ${s.slotIndex + 1}（${s.roleLabel}）：$servant',
-          );
+          formationLines.add('位置 ${s.slotIndex + 1}（${s.roleLabel}）：$servant');
         }
         if (!listedOpen) {
           formationLines.add('固定前排沿用模板配置（无开放位变更）');
@@ -993,6 +991,7 @@ final class PlannerExecutionReplanPanel extends StatefulWidget {
   final String accountKey;
   final String planId;
   final String? inputHash;
+
   /// Full legal choice space of the current compiled problem. When provided,
   /// the team dropdown only offers choices compatible with the selected step.
   final List<PlannerProgressChoiceOption> legalChoices;
@@ -1056,9 +1055,7 @@ final class _PlannerExecutionReplanPanelState
       _selectedLockIds = _defaultLocksForChoice(_choiceId);
       _pendingOperationId = null;
     } else if (oldWidget.userLocks != widget.userLocks) {
-      final valid = <String>{
-        for (final lock in widget.userLocks) lock.lockId,
-      };
+      final valid = <String>{for (final lock in widget.userLocks) lock.lockId};
       _selectedLockIds = <String>{
         for (final id in _selectedLockIds)
           if (valid.contains(id)) id,
@@ -1115,19 +1112,20 @@ final class _PlannerExecutionReplanPanelState
           choiceId: option.choiceId,
           teamId: option.teamId,
           label: option.label,
-          enabled: !(selectedStep != null &&
-              !PlannerExecutionCompatibility.matches(
-                actualWindowId: option.windowId,
-                actualEventId: option.eventId,
-                actualQuestId: option.questId,
-                actualPhase: option.phase,
-                actualEnemyVersion: option.enemyVersion,
-                expectedWindowId: expectedWindow ?? '',
-                expectedEventId: expectedEvent ?? '',
-                expectedQuestId: expectedQuest ?? '',
-                expectedPhase: expectedPhase,
-                expectedEnemyVersion: expectedEnemyVersion,
-              )),
+          enabled:
+              !(selectedStep != null &&
+                  !PlannerExecutionCompatibility.matches(
+                    actualWindowId: option.windowId,
+                    actualEventId: option.eventId,
+                    actualQuestId: option.questId,
+                    actualPhase: option.phase,
+                    actualEnemyVersion: option.enemyVersion,
+                    expectedWindowId: expectedWindow ?? '',
+                    expectedEventId: expectedEvent ?? '',
+                    expectedQuestId: expectedQuest ?? '',
+                    expectedPhase: expectedPhase,
+                    expectedEnemyVersion: expectedEnemyVersion,
+                  )),
         );
       }
       if (selectedStep != null &&
@@ -1205,8 +1203,7 @@ final class _PlannerExecutionReplanPanelState
               : _stepTextController.text.trim());
     final choices = _choiceOptions();
     final selectableChoices = choices.where((c) => c.enabled).toList();
-    final validChoice =
-        selectableChoices.any((c) => c.choiceId == _choiceId)
+    final validChoice = selectableChoices.any((c) => c.choiceId == _choiceId)
         ? _choiceId
         : (selectedStep?.choiceId ??
               (selectableChoices.isNotEmpty
@@ -1217,13 +1214,12 @@ final class _PlannerExecutionReplanPanelState
         : _teamTextController.text.trim();
     final teamId = selectedStep != null
         ? (choices
-                      .where((c) => c.choiceId == validChoice)
-                      .map((c) => c.teamId)
-                      .firstOrNull ??
-                  selectedStep.teamId)
+                  .where((c) => c.choiceId == validChoice)
+                  .map((c) => c.teamId)
+                  .firstOrNull ??
+              selectedStep.teamId)
         : actualChoiceId;
-    final operationId =
-        _pendingOperationId ??= widget.allocateOperationId();
+    final operationId = _pendingOperationId ??= widget.allocateOperationId();
     setState(() {
       _submitting = true;
       _formMessage = null;
@@ -1300,7 +1296,11 @@ final class _PlannerExecutionReplanPanelState
       _choiceId = effectiveChoice;
     }
     final revisionItems = <int>[
-      for (var v = 1; v <= (widget.planRevision < 1 ? 1 : widget.planRevision); v++)
+      for (
+        var v = 1;
+        v <= (widget.planRevision < 1 ? 1 : widget.planRevision);
+        v++
+      )
         v,
     ];
     final validLockIds = <String>{
@@ -1346,8 +1346,9 @@ final class _PlannerExecutionReplanPanelState
                 children: [
                   OutlinedButton(
                     key: const Key('planner_record_progress_button'),
-                    onPressed:
-                        (widget.isComputing || _submitting) ? null : _submit,
+                    onPressed: (widget.isComputing || _submitting)
+                        ? null
+                        : _submit,
                     child: const Text('记录执行进度'),
                   ),
                   OutlinedButton(
@@ -1542,20 +1543,17 @@ final class _PlannerExecutionReplanPanelState
                           });
                         },
                       ),
-                      Text(
-                        () {
-                          final done =
-                              widget.completedByLock[lock.lockId] ??
-                              lock.completedRuns;
-                          final min = lock.minTotalRuns;
-                          final max = lock.maxTotalRuns;
-                          final remMin = min == null
-                              ? null
-                              : (min - done < 0 ? 0 : min - done);
-                          return '${lock.lockId}（${remMin ?? 0}/${max ?? '∞'}）';
-                        }(),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
+                      Text(() {
+                        final done =
+                            widget.completedByLock[lock.lockId] ??
+                            lock.completedRuns;
+                        final min = lock.minTotalRuns;
+                        final max = lock.maxTotalRuns;
+                        final remMin = min == null
+                            ? null
+                            : (min - done < 0 ? 0 : min - done);
+                        return '${lock.lockId}（${remMin ?? 0}/${max ?? '∞'}）';
+                      }(), style: Theme.of(context).textTheme.bodySmall),
                     ],
                   ),
               ],
@@ -1608,14 +1606,13 @@ final class _PlannerExecutionReplanPanelState
   }
 }
 
-typedef PlannerLockSaver =
-    Future<bool> Function({
-      required String lockId,
-      required List<String> choiceIds,
-      int? minTotalRuns,
-      int? maxTotalRuns,
-      String? label,
-    });
+typedef PlannerLockSaver = Future<bool> Function({
+  required String lockId,
+  required List<String> choiceIds,
+  int? minTotalRuns,
+  int? maxTotalRuns,
+  String? label,
+});
 
 typedef PlannerLockDeleter = Future<bool> Function(String lockId);
 
@@ -1623,6 +1620,221 @@ typedef PlannerLockDeleter = Future<bool> Function(String lockId);
 /// Choices come from the current compiled legal variant space (never an
 /// externally injected lock); saved locks live in the draft and survive
 /// save/reopen.
+/// Explicit player reconciliation for legacy executions whose exact business
+/// window (or actual configuration) is not unique from stored evidence.
+final class PlannerLegacyExecutionReviewPanel extends StatefulWidget {
+  const PlannerLegacyExecutionReviewPanel({
+    super.key,
+    required this.items,
+    required this.onConfirm,
+  });
+
+  final List<PlannerExecutionReviewItem> items;
+  final Future<bool> Function({
+    required String eventId,
+    required String choiceId,
+  })
+  onConfirm;
+
+  @override
+  State<PlannerLegacyExecutionReviewPanel> createState() =>
+      _PlannerLegacyExecutionReviewPanelState();
+}
+
+final class _PlannerLegacyExecutionReviewPanelState
+    extends State<PlannerLegacyExecutionReviewPanel> {
+  final Map<String, String> _selectedByEvent = <String, String>{};
+  final Map<String, String> _messageByEvent = <String, String>{};
+  final Set<String> _saving = <String>{};
+
+  Future<void> _save(PlannerExecutionReviewItem item) async {
+    final selected = _selectedByEvent[item.eventId];
+    if (selected == null || _saving.contains(item.eventId)) {
+      return;
+    }
+    setState(() {
+      _saving.add(item.eventId);
+      _messageByEvent.remove(item.eventId);
+    });
+    try {
+      final ok = await widget.onConfirm(
+        eventId: item.eventId,
+        choiceId: selected,
+      );
+      if (!mounted) return;
+      setState(() {
+        _saving.remove(item.eventId);
+        if (ok) {
+          _selectedByEvent.remove(item.eventId);
+          _messageByEvent[item.eventId] = '已保存该执行记录的历史归属。';
+        } else {
+          _messageByEvent[item.eventId] = '核对未保存：该选项不属于这条执行记录的证据范围。';
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving.remove(item.eventId);
+        _messageByEvent[item.eventId] = '核对保存失败，可重试：$error';
+      });
+    }
+  }
+
+  void _cancel(PlannerExecutionReviewItem item) {
+    if (_saving.contains(item.eventId)) return;
+    setState(() {
+      _selectedByEvent.remove(item.eventId);
+      _messageByEvent[item.eventId] = '已取消选择，历史记录保持待核对。';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.items.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final colors = context.shebaColors;
+    return ShebaSurfacePanel(
+      key: const Key('planner_legacy_execution_review_panel'),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '旧执行核对（${widget.items.length}）',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '以下旧执行记录的实际发生时段无法唯一确定。请按当时实际发生的配置与时段逐条确认；确认只补全历史归属证据，不修改原始执行记录。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          for (final item in widget.items) ...[
+            Container(
+              key: Key('planner_execution_review_${item.eventId}'),
+              padding: const EdgeInsets.all(10),
+              margin: const EdgeInsets.only(bottom: 8),
+              decoration: BoxDecoration(
+                border: Border.all(color: colors.edge),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '执行记录 ${item.eventId} · ${item.runsDelta} 场',
+                    key: Key('planner_execution_review_title_${item.eventId}'),
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${item.questName} · ${item.teamName} · 记录于 ${item.recordedAtUtc.toIso8601String()}',
+                    key: Key('planner_execution_review_meta_${item.eventId}'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '受影响次数锁：${item.affectedLockIds.join('、')}',
+                    key: Key('planner_execution_review_locks_${item.eventId}'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 6),
+                  if (item.choices.isEmpty)
+                    Text(
+                      '当前没有可用于确认的历史候选配置，记录保持待核对。',
+                      key: Key(
+                        'planner_execution_review_no_choice_${item.eventId}',
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    )
+                  else
+                    DropdownButton<String>(
+                      key: Key(
+                        'planner_execution_review_choice_${item.eventId}',
+                      ),
+                      isExpanded: true,
+                      value:
+                          item.choices.any(
+                            (choice) =>
+                                choice.choiceId ==
+                                _selectedByEvent[item.eventId],
+                          )
+                          ? _selectedByEvent[item.eventId]
+                          : null,
+                      hint: const Text('请选择实际发生的时段与配置'),
+                      items: <DropdownMenuItem<String>>[
+                        for (final choice in item.choices)
+                          DropdownMenuItem<String>(
+                            value: choice.choiceId,
+                            child: Text(
+                              choice.label,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: _saving.contains(item.eventId)
+                          ? null
+                          : (value) {
+                              if (value == null) return;
+                              setState(() {
+                                _selectedByEvent[item.eventId] = value;
+                                _messageByEvent.remove(item.eventId);
+                              });
+                            },
+                    ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilledButton(
+                        key: Key(
+                          'planner_execution_review_save_${item.eventId}',
+                        ),
+                        onPressed:
+                            !_saving.contains(item.eventId) &&
+                                item.choices.any(
+                                  (choice) =>
+                                      choice.choiceId ==
+                                      _selectedByEvent[item.eventId],
+                                )
+                            ? () => _save(item)
+                            : null,
+                        child: const Text('保存核对'),
+                      ),
+                      OutlinedButton(
+                        key: Key(
+                          'planner_execution_review_cancel_${item.eventId}',
+                        ),
+                        onPressed: _saving.contains(item.eventId)
+                            ? null
+                            : () => _cancel(item),
+                        child: const Text('取消'),
+                      ),
+                    ],
+                  ),
+                  if (_messageByEvent[item.eventId] case final message?) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      message,
+                      key: Key(
+                        'planner_execution_review_message_${item.eventId}',
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 final class PlannerRunLockEditorPanel extends StatefulWidget {
   const PlannerRunLockEditorPanel({
     super.key,
@@ -2046,10 +2258,7 @@ final class _PlannerRunLockEditorPanelState
               style: Theme.of(context).textTheme.bodySmall,
             )
           else if (visibleGroups.isEmpty)
-            Text(
-              '没有匹配的合法配置。',
-              style: Theme.of(context).textTheme.bodySmall,
-            )
+            Text('没有匹配的合法配置。', style: Theme.of(context).textTheme.bodySmall)
           else
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2061,9 +2270,7 @@ final class _PlannerRunLockEditorPanelState
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         OutlinedButton(
-                          key: ValueKey(
-                            'planner_lock_group_${groupEntry.key}',
-                          ),
+                          key: ValueKey('planner_lock_group_${groupEntry.key}'),
                           onPressed: _submitting
                               ? null
                               : () {
@@ -2084,7 +2291,9 @@ final class _PlannerRunLockEditorPanelState
                               ),
                               Text(
                                 (query.isNotEmpty ||
-                                        _expandedGroups.contains(groupEntry.key))
+                                        _expandedGroups.contains(
+                                          groupEntry.key,
+                                        ))
                                     ? '收起'
                                     : '展开',
                                 style: Theme.of(context).textTheme.labelSmall,
@@ -2096,8 +2305,10 @@ final class _PlannerRunLockEditorPanelState
                             _expandedGroups.contains(groupEntry.key)) ...[
                           const SizedBox(height: 4),
                           SizedBox(
-                            height: (groupEntry.value.length * 54.0)
-                                .clamp(54.0, 220.0),
+                            height: (groupEntry.value.length * 54.0).clamp(
+                              54.0,
+                              220.0,
+                            ),
                             child: ListView.builder(
                               key: ValueKey(
                                 'planner_lock_options_${groupEntry.key}',
@@ -2114,10 +2325,7 @@ final class _PlannerRunLockEditorPanelState
                                       key: Key(
                                         'planner_lock_choice_${option.choiceId}',
                                       ),
-                                      label: Text(
-                                        option.label,
-                                        softWrap: true,
-                                      ),
+                                      label: Text(option.label, softWrap: true),
                                       selected: _selectedChoiceIds.contains(
                                         option.choiceId,
                                       ),
