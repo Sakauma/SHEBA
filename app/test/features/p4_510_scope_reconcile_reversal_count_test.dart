@@ -1114,8 +1114,10 @@ void main() {
     );
     expect(
       ambiguousSource.completedByLockId['lockA'],
-      1,
-      reason: 'an ambiguous old reversal must not guess an original row',
+      0,
+      reason:
+          'the recorded A configuration identifies A as the only legal '
+          'cross-step source',
     );
     expect(ambiguousSource.completedByLockId['lockB'], 1);
 

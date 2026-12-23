@@ -1030,6 +1030,9 @@ void _applyAction(
               eventId: fact.eventId,
               runsDelta: fact.delta,
               revertedEventId: fact.revertedEventId,
+              actualChoiceId: fact.config == null
+                  ? ''
+                  : _legacyChoice(fact.config!),
             ),
           )
           .toList(growable: false);

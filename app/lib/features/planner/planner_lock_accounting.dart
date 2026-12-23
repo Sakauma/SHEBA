@@ -15,6 +15,7 @@ typedef PlannerExecutionIdentityFact = ({
   String eventId,
   int runsDelta,
   String? revertedEventId,
+  String actualChoiceId,
 });
 
 typedef _Interval = ({DateTime start, DateTime end});
@@ -34,25 +35,41 @@ final class _FactEntry {
 final class _RevertGroup {
   _RevertGroup({
     required this.targetEventId,
-    required this.negativeIndexes,
-    required this.sourceCandidates,
+    required this.negatives,
+    required this.sources,
+    required this.candidateSourceIndexes,
+    required this.possibleSourceIndexesByNegative,
+    required this.canRemainUnmatchedSourceIndexes,
     required this.deltaMagnitude,
   });
 
   final String targetEventId;
-  final List<int> negativeIndexes;
-  final List<_FactEntry> sourceCandidates;
+  final List<_FactEntry> negatives;
+  final List<_FactEntry> sources;
+  final List<List<int>> candidateSourceIndexes;
+  final List<List<int>> possibleSourceIndexesByNegative;
+  final Set<int> canRemainUnmatchedSourceIndexes;
   final int deltaMagnitude;
 
-  bool get exhausted => negativeIndexes.length == sourceCandidates.length;
+  Set<int> get possibleMatchedSourceIndexes => <int>{
+    for (final possible in possibleSourceIndexesByNegative) ...possible,
+  };
+}
+
+final class _FlowEdge {
+  _FlowEdge(this.to, this.rev, this.cap, this.cost);
+
+  final int to;
+  final int rev;
+  int cap;
+  final int cost;
 }
 
 final class _ReversalAnalysis {
-  final Map<int, PlannerExecutionIdentityFact> sourceByNegativeIndex =
-      <int, PlannerExecutionIdentityFact>{};
   final Set<int> conflictNegativeIndexes = <int>{};
   final List<_RevertGroup> ambiguousGroups = <_RevertGroup>[];
-  final Set<String> revertedSourceKeys = <String>{};
+  final Set<String> groupedSourceKeys = <String>{};
+  final Set<String> protectedSourceKeys = <String>{};
   final Set<String> neutralizedSourceKeys = <String>{};
   final Set<String> ambiguousTargetEventIds = <String>{};
   final Set<String> conflictTargetEventIds = <String>{};
@@ -329,6 +346,7 @@ abstract final class PlannerLockAccounting {
     eventId: event.eventId,
     runsDelta: event.runsDelta,
     revertedEventId: event.revertedEventId,
+    actualChoiceId: event.actualChoiceId,
   );
 
   static List<PlannerExecutionIdentityFact> _facts(
@@ -339,6 +357,164 @@ abstract final class PlannerLockAccounting {
 
   static String _factKey(PlannerExecutionIdentityFact fact) =>
       PlannerExecutionKeys.encode(fact.stepId, fact.eventId);
+
+  /// Business configuration evidence stored on an executed row. A blank id
+  /// or an explicit empty configuration token is missing evidence, never a
+  /// concrete configuration that could contradict another row. The window
+  /// token is excluded so old numbering, split windows and stable ids with
+  /// the same quest/stage/template/formation remain compatible.
+  static String? _configFromActualChoice(String actualChoiceId) {
+    final trimmed = actualChoiceId.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    for (final token in trimmed.split('|')) {
+      if (token.startsWith('b:') && token.substring(2).trim().isEmpty) {
+        return null;
+      }
+    }
+    return _configKey(trimmed);
+  }
+
+  /// Missing configuration keeps every evidenced possibility compatible.
+  /// Only two known, different business configurations contradict each other.
+  static bool _configCompatible(String? left, String? right) =>
+      left == null || right == null || left == right;
+
+  static int _maxMatchingSize({
+    required List<List<int>> candidates,
+    required int sourceCount,
+    required Set<int> bannedSources,
+    required int? skippedNegative,
+  }) {
+    final matchSource = List<int>.filled(sourceCount, -1);
+    final visited = List<int>.filled(sourceCount, 0);
+    var stamp = 0;
+    var matched = 0;
+
+    bool augment(int negative) {
+      for (final source in candidates[negative]) {
+        if (bannedSources.contains(source) || visited[source] == stamp) {
+          continue;
+        }
+        visited[source] = stamp;
+        final previous = matchSource[source];
+        if (previous == -1 || augment(previous)) {
+          matchSource[source] = negative;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    for (var negative = 0; negative < candidates.length; negative++) {
+      if (negative == skippedNegative) {
+        continue;
+      }
+      stamp++;
+      if (augment(negative)) {
+        matched++;
+      }
+    }
+    return matched;
+  }
+
+  /// Bounded successive-shortest-augmenting-path matching. Unit capacities
+  /// and 0/1 source costs keep this polynomial for group sizes encountered in
+  /// a plan; production never enumerates all legal pairings.
+  static ({int flow, int cost}) _minCostMatching({
+    required List<List<int>> candidates,
+    required int sourceCount,
+    required List<int> sourceCosts,
+  }) {
+    final negativeCount = candidates.length;
+    final superSource = 1 + negativeCount + sourceCount;
+    final superSink = superSource + 1;
+    final nodeCount = superSink + 1;
+    final graph = <List<_FlowEdge>>[
+      for (var node = 0; node < nodeCount; node++) <_FlowEdge>[],
+    ];
+
+    int negativeNode(int index) => 1 + index;
+    int sourceNode(int index) => 1 + negativeCount + index;
+
+    void addEdge(int from, int to, int cap, int cost) {
+      graph[from].add(_FlowEdge(to, graph[to].length, cap, cost));
+      graph[to].add(_FlowEdge(from, graph[from].length - 1, 0, -cost));
+    }
+
+    for (var negative = 0; negative < negativeCount; negative++) {
+      addEdge(superSource, negativeNode(negative), 1, 0);
+      for (final source in candidates[negative]) {
+        addEdge(
+          negativeNode(negative),
+          sourceNode(source),
+          1,
+          sourceCosts[source],
+        );
+      }
+    }
+    for (var source = 0; source < sourceCount; source++) {
+      addEdge(sourceNode(source), superSink, 1, 0);
+    }
+
+    const infinity = 1 << 30;
+    var flow = 0;
+    var cost = 0;
+    while (flow < negativeCount) {
+      final distance = List<int>.filled(nodeCount, infinity);
+      final parentNode = List<int>.filled(nodeCount, -1);
+      final parentEdge = List<int>.filled(nodeCount, -1);
+      final inQueue = List<bool>.filled(nodeCount, false);
+      final queue = <int>[superSource];
+      distance[superSource] = 0;
+      inQueue[superSource] = true;
+      var head = 0;
+      while (head < queue.length) {
+        final node = queue[head++];
+        inQueue[node] = false;
+        for (var edgeIndex = 0;
+            edgeIndex < graph[node].length;
+            edgeIndex++) {
+          final edge = graph[node][edgeIndex];
+          if (edge.cap <= 0) {
+            continue;
+          }
+          final nextDistance = distance[node] + edge.cost;
+          if (nextDistance < distance[edge.to]) {
+            distance[edge.to] = nextDistance;
+            parentNode[edge.to] = node;
+            parentEdge[edge.to] = edgeIndex;
+            if (!inQueue[edge.to]) {
+              inQueue[edge.to] = true;
+              queue.add(edge.to);
+            }
+          }
+        }
+      }
+      if (distance[superSink] == infinity) {
+        break;
+      }
+      var add = negativeCount - flow;
+      for (var node = superSink; node != superSource;
+          node = parentNode[node]) {
+        final edge = graph[parentNode[node]][parentEdge[node]];
+        if (edge.cap < add) {
+          add = edge.cap;
+        }
+      }
+      for (var node = superSink; node != superSource;
+          node = parentNode[node]) {
+        final from = parentNode[node];
+        final edge = graph[from][parentEdge[node]];
+        edge.cap -= add;
+        graph[edge.to][edge.rev].cap += add;
+      }
+      flow += add;
+      cost += distance[superSink] * add;
+    }
+    return (flow: flow, cost: cost);
+  }
 
   static _ReversalAnalysis _analyzeReversals(
     List<PlannerExecutionIdentityFact> facts,
@@ -368,37 +544,37 @@ abstract final class PlannerLockAccounting {
           .putIfAbsent(positive.fact.eventId, () => <_FactEntry>[])
           .add(positive);
     }
+    // Every negative row is classified: missing references, chain targets,
+    // missing originals, quantity mismatches and configuration contradictions
+    // all remain in the ledger and are reported explicitly.
     final negatives = <_FactEntry>[
       for (final entry in uniqueEntries)
-        if (entry.fact.runsDelta < 0 &&
-            (entry.fact.revertedEventId?.trim().isNotEmpty ?? false))
-          entry,
+        if (entry.fact.runsDelta < 0) entry,
     ];
     final negativeEventIds = <String>{
       for (final negative in negatives) negative.fact.eventId,
     };
     final assigned = <String>{};
 
-    void recordConflict(_FactEntry negative, String target) {
+    void recordConflict(_FactEntry negative, String? target) {
       analysis.conflictNegativeIndexes.add(negative.originalIndex);
-      analysis.conflictTargetEventIds.add(target);
-    }
-
-    void recordPair(_FactEntry negative, _FactEntry source) {
-      analysis.sourceByNegativeIndex[negative.originalIndex] = source.fact;
-      analysis.revertedSourceKeys.add(source.key);
-      analysis.neutralizedSourceKeys.add(source.key);
-      assigned.add(source.key);
+      if (target != null && target.isNotEmpty) {
+        analysis.conflictTargetEventIds.add(target);
+      }
     }
 
     // Exact-step evidence is reserved before any cross-step fallback. The
-    // magnitude must negate the complete original row; partial reversals are
-    // not inferred and an over-reversal is a conflict, never a clue to borrow
-    // an unrelated positive row.
+    // magnitude and configuration must negate the complete original row;
+    // partial reversals are not inferred, and a contradiction in the exact
+    // original is a conflict rather than a clue to borrow another source.
     final exactAssignments = <({_FactEntry negative, _FactEntry source})>[];
     final fallbackNegatives = <_FactEntry>[];
     for (final negative in negatives) {
-      final target = negative.fact.revertedEventId!.trim();
+      final target = negative.fact.revertedEventId?.trim() ?? '';
+      if (target.isEmpty) {
+        recordConflict(negative, null);
+        continue;
+      }
       if (negativeEventIds.contains(target)) {
         // A reversal may only target an original positive execution row.
         recordConflict(negative, target);
@@ -419,6 +595,16 @@ abstract final class PlannerLockAccounting {
         continue;
       }
       final source = exact.first;
+      final negativeConfig = _configFromActualChoice(
+        negative.fact.actualChoiceId,
+      );
+      final positiveConfig = _configFromActualChoice(
+        source.fact.actualChoiceId,
+      );
+      if (!_configCompatible(negativeConfig, positiveConfig)) {
+        recordConflict(negative, target);
+        continue;
+      }
       if (source.fact.runsDelta != -negative.fact.runsDelta) {
         recordConflict(negative, target);
         continue;
@@ -427,40 +613,26 @@ abstract final class PlannerLockAccounting {
         recordConflict(negative, target);
         continue;
       }
-      exactAssignments.add((negative: negative, source: source));
       assigned.add(source.key);
+      exactAssignments.add((negative: negative, source: source));
     }
     for (final assignment in exactAssignments) {
-      // The source was reserved above in a deterministic pass. Recording the
-      // pair here keeps all exact-step facts ahead of cross-step groups.
       final source = assignment.source;
-      final negative = assignment.negative;
-      analysis.sourceByNegativeIndex[negative.originalIndex] = source.fact;
-      analysis.revertedSourceKeys.add(source.key);
+      analysis.groupedSourceKeys.add(source.key);
+      analysis.protectedSourceKeys.add(source.key);
       analysis.neutralizedSourceKeys.add(source.key);
     }
 
-    // Remaining rows have no same-step evidence. Candidates are partitioned
-    // by target event and absolute run count. Within a partition every
-    // remaining positive is interchangeable, which lets the net-impact
-    // projection be decided from counts instead of enumerating assignments.
+    // Remaining rows have no same-step evidence. Group by target event and
+    // absolute run count; within each group every independent negative must
+    // be paired with one distinct compatible source. Missing configuration
+    // stays compatible with every evidenced possibility while two known,
+    // different configurations contradict each other.
     final groups = <String, ({String target, int magnitude})>{};
     final negativesByGroup = <String, List<_FactEntry>>{};
     for (final negative in fallbackNegatives) {
       final target = negative.fact.revertedEventId!.trim();
       final magnitude = -negative.fact.runsDelta;
-      final targetPositives =
-          positivesByEventId[target] ?? const <_FactEntry>[];
-      final compatible = <_FactEntry>[
-        for (final positive in targetPositives)
-          if (!assigned.contains(positive.key) &&
-              positive.fact.runsDelta == magnitude)
-            positive,
-      ];
-      if (compatible.isEmpty) {
-        recordConflict(negative, target);
-        continue;
-      }
       final groupKey = '$target|$magnitude';
       groups.putIfAbsent(
         groupKey,
@@ -471,59 +643,151 @@ abstract final class PlannerLockAccounting {
       );
     }
 
+    final remainingPositives = <_FactEntry>[
+      for (final positive in positives)
+        if (!assigned.contains(positive.key)) positive,
+    ];
     final orderedGroupKeys = groups.keys.toList()..sort();
     for (final groupKey in orderedGroupKeys) {
       final descriptor = groups[groupKey]!;
       final target = descriptor.target;
       final magnitude = descriptor.magnitude;
-      final targetPositives =
-          positivesByEventId[target] ?? const <_FactEntry>[];
-      final compatible = <_FactEntry>[
-        for (final positive in targetPositives)
-          if (!assigned.contains(positive.key) &&
+      final groupNegatives = negativesByGroup[groupKey]!;
+      final sources = <_FactEntry>[
+        for (final positive in remainingPositives)
+          if (positive.fact.eventId == target &&
               positive.fact.runsDelta == magnitude)
             positive,
-      ]..sort((a, b) {
-          final byStep = a.fact.stepId.compareTo(b.fact.stepId);
-          if (byStep != 0) return byStep;
-          return a.key.compareTo(b.key);
-        });
-      final groupNegatives = negativesByGroup[groupKey]!;
-      if (groupNegatives.length > compatible.length) {
+      ];
+      if (sources.isEmpty) {
         for (final negative in groupNegatives) {
           recordConflict(negative, target);
         }
         continue;
       }
-      if (compatible.length == 1) {
-        final source = compatible.single;
-        final negative = groupNegatives.single;
-        recordPair(negative, source);
+      final candidates = <List<int>>[];
+      var hasEmptyCandidate = false;
+      for (final negative in groupNegatives) {
+        final negativeConfig = _configFromActualChoice(
+          negative.fact.actualChoiceId,
+        );
+        final compatible = <int>[];
+        for (var sourceIndex = 0;
+            sourceIndex < sources.length;
+            sourceIndex++) {
+          final positiveConfig = _configFromActualChoice(
+            sources[sourceIndex].fact.actualChoiceId,
+          );
+          if (_configCompatible(negativeConfig, positiveConfig)) {
+            compatible.add(sourceIndex);
+          }
+        }
+        if (compatible.isEmpty) {
+          hasEmptyCandidate = true;
+        }
+        candidates.add(compatible);
+      }
+      final negativeCount = groupNegatives.length;
+      final coverSize = hasEmptyCandidate
+          ? 0
+          : _maxMatchingSize(
+              candidates: candidates,
+              sourceCount: sources.length,
+              bannedSources: const <int>{},
+              skippedNegative: null,
+            );
+      if (hasEmptyCandidate || coverSize != negativeCount) {
+        // No legal one-to-one pairing covers every effective negative row.
+        for (final negative in groupNegatives) {
+          recordConflict(negative, target);
+        }
         continue;
+      }
+
+      // Feasible: determine which sources each negative can legally consume
+      // across complete matchings, which sources may remain unmatched, and
+      // whether source identity is ambiguous. This uses bounded matching
+      // checks, never enumeration of every assignment.
+      final possibleByNegative = <List<int>>[];
+      final possibleMatchedIndexes = <int>{};
+      for (var negativeIndex = 0;
+          negativeIndex < negativeCount;
+          negativeIndex++) {
+        final possible = <int>[];
+        for (final sourceIndex in candidates[negativeIndex]) {
+          final remaining = _maxMatchingSize(
+            candidates: candidates,
+            sourceCount: sources.length,
+            bannedSources: <int>{sourceIndex},
+            skippedNegative: negativeIndex,
+          );
+          if (remaining == negativeCount - 1) {
+            possible.add(sourceIndex);
+            possibleMatchedIndexes.add(sourceIndex);
+          }
+        }
+        possibleByNegative.add(possible);
+        if (possible.length > 1) {
+          analysis.ambiguousTargetEventIds.add(target);
+        }
+      }
+      final canRemainUnmatched = <int>{};
+      for (var sourceIndex = 0;
+          sourceIndex < sources.length;
+          sourceIndex++) {
+        final without = _maxMatchingSize(
+          candidates: candidates,
+          sourceCount: sources.length,
+          bannedSources: <int>{sourceIndex},
+          skippedNegative: null,
+        );
+        if (without == negativeCount) {
+          canRemainUnmatched.add(sourceIndex);
+        }
       }
       final group = _RevertGroup(
         targetEventId: target,
-        negativeIndexes: List<int>.unmodifiable(<int>[
-          for (final negative in groupNegatives) negative.originalIndex,
+        negatives: List<_FactEntry>.unmodifiable(groupNegatives),
+        sources: List<_FactEntry>.unmodifiable(sources),
+        candidateSourceIndexes: List<List<int>>.unmodifiable(<List<int>>[
+          for (final compatible in candidates)
+            List<int>.unmodifiable(compatible),
         ]),
-        sourceCandidates: List<_FactEntry>.unmodifiable(compatible),
+        possibleSourceIndexesByNegative: List<List<int>>.unmodifiable(
+          <List<int>>[
+            for (final possible in possibleByNegative)
+              List<int>.unmodifiable(possible),
+          ],
+        ),
+        canRemainUnmatchedSourceIndexes: Set<int>.unmodifiable(
+          canRemainUnmatched,
+        ),
         deltaMagnitude: magnitude,
       );
       analysis.ambiguousGroups.add(group);
-      analysis.ambiguousTargetEventIds.add(target);
-      if (group.exhausted) {
-        // Every source is consumed in every complete matching. The concrete
-        // pairing remains unknown, but no source can remain as an effect.
-        for (final source in compatible) {
-          analysis.neutralizedSourceKeys.add(source.key);
+      for (final source in sources) {
+        analysis.groupedSourceKeys.add(source.key);
+      }
+      for (final sourceIndex in possibleMatchedIndexes) {
+        analysis.protectedSourceKeys.add(sources[sourceIndex].key);
+      }
+      for (var sourceIndex = 0;
+          sourceIndex < sources.length;
+          sourceIndex++) {
+        if (!canRemainUnmatched.contains(sourceIndex)) {
+          analysis.neutralizedSourceKeys.add(sources[sourceIndex].key);
         }
       }
     }
     return analysis;
   }
-
-  /// Index of the last positive execution row that is not already reversed
-  /// and is not part of an ambiguous reversal target group.
+  /// Index of the last positive execution row that is neither already
+  /// reversed nor still possibly consumed by a legal reversal interpretation.
+  ///
+  /// Identity ambiguity protects only original row keys that some legal
+  /// matching actually consumes. A same-event row that no legal matching can
+  /// consume (for example a different run count or known incompatible
+  /// configuration) stays revertable.
   static int? lastRevertableSourceIndex(
     List<PlannerExecutionIdentityFact> facts, {
     String? stepId,
@@ -549,10 +813,7 @@ abstract final class PlannerLockAccounting {
       if (stepId != null && fact.stepId != stepId) {
         continue;
       }
-      if (analysis.revertedSourceKeys.contains(entry.key)) {
-        continue;
-      }
-      if (analysis.ambiguousTargetEventIds.contains(fact.eventId)) {
+      if (analysis.protectedSourceKeys.contains(entry.key)) {
         continue;
       }
       // A negative row that cannot be resolved (chain/invalid) also freezes
@@ -564,6 +825,113 @@ abstract final class PlannerLockAccounting {
       return entry.originalIndex;
     }
     return null;
+  }
+
+  static ({int minContribution, int maxContribution, bool reviewUncertain})
+  _groupLockImpact({
+    required _RevertGroup group,
+    required String lockId,
+    required Map<String, PlannerExecutionCoverageDecision>
+        decisionsByExecutionKey,
+  }) {
+    final coverages = <PlannerExecutionLockCoverage>[
+      for (final source in group.sources)
+        decisionsByExecutionKey[source.key]?.byLockId[lockId] ??
+            PlannerExecutionLockCoverage.reviewRequired,
+    ];
+    var coveredTotal = 0;
+    for (final coverage in coverages) {
+      if (coverage == PlannerExecutionLockCoverage.covered) {
+        coveredTotal++;
+      }
+    }
+
+    final negativeCount = group.negatives.length;
+    int minMatchedCovered;
+    int maxMatchedCovered;
+    final candidates = group.candidateSourceIndexes;
+    var allCandidatesEqual = true;
+    for (var i = 1; i < candidates.length; i++) {
+      final first = candidates.first;
+      final current = candidates[i];
+      if (first.length != current.length) {
+        allCandidatesEqual = false;
+        break;
+      }
+      for (var j = 0; j < first.length; j++) {
+        if (first[j] != current[j]) {
+          allCandidatesEqual = false;
+          break;
+        }
+      }
+      if (!allCandidatesEqual) {
+        break;
+      }
+    }
+
+    if (allCandidatesEqual) {
+      // Every negative can consume any source in the same shared candidate
+      // set, so any subset of the required size is a legal matching. This is
+      // the exact condition under which the count-based shortcut is valid.
+      final sharedCandidates = candidates.first;
+      var coveredInShared = 0;
+      for (final sourceIndex in sharedCandidates) {
+        if (coverages[sourceIndex] ==
+            PlannerExecutionLockCoverage.covered) {
+          coveredInShared++;
+        }
+      }
+      final zeroWeightInShared = sharedCandidates.length - coveredInShared;
+      minMatchedCovered = math.max(
+        0,
+        negativeCount - zeroWeightInShared,
+      );
+      maxMatchedCovered = math.min(negativeCount, coveredInShared);
+    } else {
+      final coveredCosts = <int>[
+        for (final coverage in coverages)
+          coverage == PlannerExecutionLockCoverage.covered ? 1 : 0,
+      ];
+      final minCovered = _minCostMatching(
+        candidates: candidates,
+        sourceCount: group.sources.length,
+        sourceCosts: coveredCosts,
+      );
+      final nonCoveredCosts = <int>[
+        for (final coverage in coverages)
+          coverage == PlannerExecutionLockCoverage.covered ? 0 : 1,
+      ];
+      final minNonCovered = _minCostMatching(
+        candidates: candidates,
+        sourceCount: group.sources.length,
+        sourceCosts: nonCoveredCosts,
+      );
+      minMatchedCovered = minCovered.flow == negativeCount
+          ? minCovered.cost
+          : 0;
+      maxMatchedCovered = minNonCovered.flow == negativeCount
+          ? negativeCount - minNonCovered.cost
+          : coveredTotal;
+    }
+
+    var reviewUncertain = false;
+    for (var sourceIndex = 0;
+        sourceIndex < coverages.length;
+        sourceIndex++) {
+      if (coverages[sourceIndex] ==
+              PlannerExecutionLockCoverage.reviewRequired &&
+          group.canRemainUnmatchedSourceIndexes.contains(sourceIndex)) {
+        reviewUncertain = true;
+        break;
+      }
+    }
+
+    final magnitude = group.deltaMagnitude;
+    return (
+      minContribution: (coveredTotal - maxMatchedCovered) * magnitude,
+      maxContribution: (coveredTotal - minMatchedCovered) * magnitude,
+      reviewUncertain: reviewUncertain,
+    );
   }
 
   /// Authoritative immutable settlement for historical execution rows.
@@ -771,12 +1139,7 @@ abstract final class PlannerLockAccounting {
     // Sources participating in a proven or ambiguous reversal are projected
     // from the effective net of that source group. Their raw positive row is
     // never also added independently.
-    final groupedSourceKeys = <String>{
-      for (final source in analysis.sourceByNegativeIndex.values)
-        PlannerExecutionKeys.encode(source.stepId, source.eventId),
-      for (final group in analysis.ambiguousGroups)
-        for (final source in group.sourceCandidates) source.key,
-    };
+    final groupedSourceKeys = analysis.groupedSourceKeys;
 
     for (final event in uniquePositiveEntries) {
       if (groupedSourceKeys.contains(event.key)) {
@@ -795,56 +1158,29 @@ abstract final class PlannerLockAccounting {
       }
     }
 
-    // An exact or uniquely resolved pair contributes zero to every lock,
-    // whether or not its historical time window was confirmed. It is a
-    // complete cancellation, not an unresolved attribution question.
+    // Each feasible cross-step group contributes the run count of the sources
+    // that remain unmatched. The value is certain only when every legal
+    // matching yields the same per-lock contribution; otherwise only the
+    // affected lock is marked unresolved (with the upper bound retained for
+    // display). Exact pairs already contribute zero and are not in a group.
     for (final group in analysis.ambiguousGroups) {
-      final negativeCount = group.negativeIndexes.length;
-      final sourceCount = group.sourceCandidates.length;
-      final unmatchedCount = sourceCount - negativeCount;
       for (final lock in locks) {
-        final coverages = <PlannerExecutionLockCoverage>[
-          for (final source in group.sourceCandidates)
-            decisionsByExecutionKey[source.key]?.byLockId[lock.lockId] ??
-                PlannerExecutionLockCoverage.reviewRequired,
-        ];
-        if (unmatchedCount == 0) {
-          // Every source is consumed in every complete matching. The exact
-          // pairing (and even which negative matched which source) can remain
-          // unknown while the net contribution is certainly zero.
-          continue;
-        }
-        if (coverages.contains(PlannerExecutionLockCoverage.reviewRequired)) {
-          unresolvedLocks.add(lock.lockId);
-          final coveredCount = coverages
-              .where((coverage) => coverage == PlannerExecutionLockCoverage.covered)
-              .length;
-          totals[lock.lockId] =
-              (totals[lock.lockId] ?? 0) +
-              group.deltaMagnitude * coveredCount;
-          continue;
-        }
-        final coveredCount = coverages
-            .where((coverage) => coverage == PlannerExecutionLockCoverage.covered)
-            .length;
-        final notCoveredCount = sourceCount - coveredCount;
-        final minCoveredUnmatched = math.max(
-          0,
-          unmatchedCount - notCoveredCount,
+        final impact = _groupLockImpact(
+          group: group,
+          lockId: lock.lockId,
+          decisionsByExecutionKey: decisionsByExecutionKey,
         );
-        final maxCoveredUnmatched = math.min(coveredCount, unmatchedCount);
-        if (minCoveredUnmatched == maxCoveredUnmatched) {
+        if (!impact.reviewUncertain &&
+            impact.minContribution == impact.maxContribution) {
           totals[lock.lockId] =
-              (totals[lock.lockId] ?? 0) +
-              group.deltaMagnitude * minCoveredUnmatched;
+              (totals[lock.lockId] ?? 0) + impact.minContribution;
         } else {
           unresolvedLocks.add(lock.lockId);
           // For a lock whose exact net is unresolved keep the conservative
           // upper bound available for diagnostics; adoption is blocked by
           // unresolvedLockIds independently of this display count.
           totals[lock.lockId] =
-              (totals[lock.lockId] ?? 0) +
-              group.deltaMagnitude * maxCoveredUnmatched;
+              (totals[lock.lockId] ?? 0) + impact.maxContribution;
         }
       }
     }

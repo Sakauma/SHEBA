@@ -7,6 +7,9 @@
 /// legal small pairings. Only synthetic test fixtures are passed here.
 library;
 
+bool _refConfigCompatible(String? left, String? right) =>
+    left == null || right == null || left == right;
+
 final class RefInterval {
   const RefInterval(this.start, this.end);
 
@@ -313,9 +316,7 @@ RefCombinedOutcome refSettleCombined({
   ];
   final negatives = <int>[
     for (var i = 0; i < effectiveRows.length; i++)
-      if (effectiveRows[i].delta < 0 &&
-          (effectiveRows[i].revertedEventId?.isNotEmpty ?? false))
-        i,
+      if (effectiveRows[i].delta < 0) i,
   ];
   final negativeEventIds = <String>{
     for (final i in negatives) effectiveRows[i].eventId,
@@ -324,7 +325,11 @@ RefCombinedOutcome refSettleCombined({
   final candidateByNegative = <int, List<int>>{};
   for (final negativeIndex in negatives) {
     final negative = effectiveRows[negativeIndex];
-    final target = negative.revertedEventId!;
+    final target = negative.revertedEventId?.trim() ?? '';
+    if (target.isEmpty) {
+      conflict = true;
+      continue;
+    }
     if (negativeEventIds.contains(target)) conflict = true;
     final targetPositives = <int>[
       for (final positiveIndex in positives)
@@ -342,7 +347,11 @@ RefCombinedOutcome refSettleCombined({
     final pool = exact.isNotEmpty ? exact : targetPositives;
     final compatible = <int>[
       for (final positiveIndex in pool)
-        if (effectiveRows[positiveIndex].delta == -negative.delta)
+        if (effectiveRows[positiveIndex].delta == -negative.delta &&
+            _refConfigCompatible(
+              negative.config,
+              effectiveRows[positiveIndex].config,
+            ))
           positiveIndex,
     ];
     if (compatible.isEmpty) {
@@ -424,6 +433,9 @@ RefCombinedOutcome refSettleCombined({
         (matching) => matching.values.contains(positiveIndex),
       ))
         positiveIndex,
+  };
+  final matchedInSomeMatching = <int>{
+    for (final matching in matchings) ...matching.values,
   };
 
   PlannerExecutionLockCoverageLike coverageFor(
@@ -541,13 +553,7 @@ RefCombinedOutcome refSettleCombined({
   for (var i = effectiveRows.length - 1; i >= 0; i--) {
     final row = effectiveRows[i];
     if (row.delta <= 0) continue;
-    final positiveIndex = positives.firstWhere(
-      (index) =>
-          effectiveRows[index].stepId == row.stepId &&
-          effectiveRows[index].eventId == row.eventId,
-    );
-    if (matchedInEveryMatching.contains(positiveIndex)) continue;
-    if (ambiguousTargets.contains(row.eventId)) continue;
+    if (matchedInSomeMatching.contains(i)) continue;
     nextUndo = <String>[row.stepId, row.eventId];
     break;
   }
@@ -585,9 +591,7 @@ RefLedgerOutcome refSettleLedger({
   ];
   final negatives = <int>[
     for (var i = 0; i < effectiveRows.length; i++)
-      if (effectiveRows[i].delta < 0 &&
-          (effectiveRows[i].revertedEventId?.isNotEmpty ?? false))
-      i,
+      if (effectiveRows[i].delta < 0) i,
   ];
   final negativeEventIds = <String>{
     for (final i in negatives) effectiveRows[i].eventId,
@@ -597,7 +601,11 @@ RefLedgerOutcome refSettleLedger({
   final candidateByNegative = <int, List<int>>{};
   for (final negativeIndex in negatives) {
     final negative = effectiveRows[negativeIndex];
-    final target = negative.revertedEventId!;
+    final target = negative.revertedEventId?.trim() ?? '';
+    if (target.isEmpty) {
+      conflict = true;
+      continue;
+    }
     if (negativeEventIds.contains(target)) {
       conflict = true;
     }
@@ -617,7 +625,11 @@ RefLedgerOutcome refSettleLedger({
     final pool = exact.isNotEmpty ? exact : targetPositives;
     final wholeReversal = <int>[
       for (final positiveIndex in pool)
-        if (effectiveRows[positiveIndex].delta == -negative.delta)
+        if (effectiveRows[positiveIndex].delta == -negative.delta &&
+            _refConfigCompatible(
+              negative.config,
+              effectiveRows[positiveIndex].config,
+            ))
           positiveIndex,
     ];
     if (wholeReversal.isEmpty) {
@@ -732,21 +744,13 @@ RefLedgerOutcome refSettleLedger({
     }
   }
 
-  final ambiguousTargets = <String>{
-    for (final negativeIndex in negatives)
-      if (assignedSourcesByNegative[negativeIndex]!.length > 1)
-        effectiveRows[negativeIndex].revertedEventId!,
-  };
-  final uniquelyAssigned = <int>{
-    for (final negativeIndex in negatives)
-      if (assignedSourcesByNegative[negativeIndex]!.length == 1)
-        assignedSourcesByNegative[negativeIndex]!.single,
+  final possibleMatchedSources = <int>{
+    for (final matching in matchings) ...matching.values,
   };
   List<String>? nextUndo;
   for (var i = effectiveRows.length - 1; i >= 0; i--) {
     final row = effectiveRows[i];
-    if (row.delta <= 0 || uniquelyAssigned.contains(i)) continue;
-    if (ambiguousTargets.contains(row.eventId)) continue;
+    if (row.delta <= 0 || possibleMatchedSources.contains(i)) continue;
     nextUndo = <String>[row.stepId, row.eventId];
     break;
   }

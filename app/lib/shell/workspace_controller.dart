@@ -961,6 +961,7 @@ final class WorkspaceController extends ChangeNotifier {
           eventId: event.eventId,
           runsDelta: event.runsDelta,
           revertedEventId: event.revertedEventId,
+          actualChoiceId: event.actualChoiceId,
         ),
     ];
 
