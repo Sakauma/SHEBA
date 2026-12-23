@@ -36,6 +36,35 @@ bool refContains(RefInterval outer, RefInterval inner) =>
 bool refCoversAny(List<RefInterval> locks, RefInterval piece) =>
     locks.any((lock) => refContains(lock, piece));
 
+bool refOverlapsAny(List<RefInterval> locks, RefInterval piece) =>
+    locks.any(
+      (lock) => lock.start < piece.end && piece.start < lock.end,
+    );
+
+List<RefInterval> refMergeConnected(List<RefInterval> input) {
+  if (input.isEmpty) return const <RefInterval>[];
+  final sorted = input.toList()
+    ..sort((a, b) {
+      final byStart = a.start.compareTo(b.start);
+      return byStart != 0 ? byStart : a.end.compareTo(b.end);
+    });
+  final merged = <RefInterval>[];
+  for (final interval in sorted) {
+    if (merged.isEmpty || interval.start > merged.last.end) {
+      merged.add(interval);
+      continue;
+    }
+    final previous = merged.removeLast();
+    merged.add(
+      RefInterval(
+        previous.start,
+        interval.end > previous.end ? interval.end : previous.end,
+      ),
+    );
+  }
+  return merged;
+}
+
 List<RefInterval> refSelectable({
   required List<RefInterval> raw,
   RefInterval? prior,
@@ -103,6 +132,19 @@ RefTimeOutcome refSettleTime({
       throw StateError('pick $pick is not selectable in $choices');
     }
     final covered = refCoversAny(lockCoverage, pick);
+    final partial =
+        !covered && refOverlapsAny(lockCoverage, pick);
+    if (partial) {
+      return RefTimeOutcome(
+        choices: choices,
+        confirmation: pick,
+        done: 0,
+        pending: 1,
+        remainingMin: lockMin,
+        remainingMax: lockMax,
+        adoptable: false,
+      );
+    }
     final done = covered ? 1 : 0;
     return RefTimeOutcome(
       choices: choices,
@@ -114,9 +156,17 @@ RefTimeOutcome refSettleTime({
       adoptable: true,
     );
   }
-  final coveredCount = choices
-      .where((piece) => refCoversAny(lockCoverage, piece))
-      .length;
+  var coveredCount = 0;
+  var partialOrMixed = false;
+  for (final piece in choices) {
+    final covered = refCoversAny(lockCoverage, piece);
+    final overlaps = refOverlapsAny(lockCoverage, piece);
+    if (covered) {
+      coveredCount++;
+    } else if (overlaps) {
+      partialOrMixed = true;
+    }
+  }
   if (choices.isNotEmpty && coveredCount == choices.length) {
     return RefTimeOutcome(
       choices: choices,
@@ -128,7 +178,7 @@ RefTimeOutcome refSettleTime({
       adoptable: true,
     );
   }
-  if (coveredCount == 0) {
+  if (coveredCount == 0 && !partialOrMixed) {
     return RefTimeOutcome(
       choices: choices,
       confirmation: prior,
@@ -359,14 +409,26 @@ RefLedgerOutcome refSettleLedger({
     }
   }
 
-  List<String>? nextUndo;
-  if (!ambiguousSource && maximumMatchings.length == 1) {
-    final matched = maximumMatchings.single.values.toSet();
-    for (var i = effectiveRows.length - 1; i >= 0; i--) {
-      if (effectiveRows[i].delta <= 0 || matched.contains(i)) continue;
-      nextUndo = <String>[effectiveRows[i].stepId, effectiveRows[i].eventId];
-      break;
+  final ambiguousTargets = <String>{};
+  final uniquelyAssigned = <int>{};
+  for (final negativeIndex in negatives) {
+    final candidates =
+        candidateByNegative[negativeIndex] ?? const <int>[];
+    if (candidates.length > 1) {
+      ambiguousTargets.add(
+        effectiveRows[negativeIndex].revertedEventId!,
+      );
+    } else if (candidates.length == 1) {
+      uniquelyAssigned.add(candidates.single);
     }
+  }
+  List<String>? nextUndo;
+  for (var i = effectiveRows.length - 1; i >= 0; i--) {
+    final row = effectiveRows[i];
+    if (row.delta <= 0 || uniquelyAssigned.contains(i)) continue;
+    if (ambiguousTargets.contains(row.eventId)) continue;
+    nextUndo = <String>[row.stepId, row.eventId];
+    break;
   }
 
   return RefLedgerOutcome(
