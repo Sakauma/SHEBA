@@ -129,6 +129,7 @@ abstract final class PlannerProblemAssembler {
     List<ExecutionProgressEvent> executionEvents = const <ExecutionProgressEvent>[],
     Map<String, String> preservedLegacyChoiceIdAliases =
         const <String, String>{},
+    Set<String> preservedPendingLegacyChoiceIds = const <String>{},
     List<PlanScriptAttachment> preservedScriptAttachments =
         const <PlanScriptAttachment>[],
     DateTime? runAtUtc,
@@ -274,21 +275,12 @@ abstract final class PlannerProblemAssembler {
     final questVariantByKey = <String, CatalogQuest>{
       for (final quest in catalog.questVariants) quest.variantKey: quest,
     };
-    final questIntervalByProfile = <String, ({DateTime start, DateTime end})>{};
     final originalQuestIntervalByProfile =
         <String, ({DateTime start, DateTime end})>{};
     for (final profile in selectedProfiles) {
       final quest =
           questVariantByKey['${profile.questId.value}#p${profile.phase}#${profile.enemyVersion}'];
       if (quest == null) {
-        continue;
-      }
-      final interval = EventScopeFilter.futureFarmingInterval(
-        window: profile.window,
-        quest: quest,
-        atUtc: asOfUtc,
-      );
-      if (interval == null) {
         continue;
       }
       final originalInterval = EventScopeFilter.futureFarmingInterval(
@@ -299,14 +291,49 @@ abstract final class PlannerProblemAssembler {
         continue;
       }
       final key = _profileKey(profile);
-      questIntervalByProfile[key] = (
-        start: interval.startUtc,
-        end: interval.endUtc,
-      );
       originalQuestIntervalByProfile[key] = (
         start: originalInterval.startUtc,
         end: originalInterval.endUtc,
       );
+    }
+    // Original business boundaries are collected from the catalog for every
+    // statically eligible quest of every selected event BEFORE any "open at
+    // planning instant" filtering. A quest that closed naturally (or has not
+    // opened yet) therefore still preserves the historical cut that gives
+    // other still-valid windows their stable identity, while only currently
+    // eligible profiles ever contribute candidates.
+    final boundaryQuestIntervals =
+        <({DateTime start, DateTime end})>[];
+    for (final eventId in selectedIds) {
+      final event = catalog.findEvent(eventId);
+      final window = viewsById[eventId]?.window ?? event?.windowFor(region);
+      if (event == null || window == null) {
+        continue;
+      }
+      for (final quest in catalog.questVariants) {
+        if (quest.eventId != event.eventId &&
+            !event.warIds.contains(quest.warId)) {
+          continue;
+        }
+        if (!quest.isRepeatable ||
+            (quest.apCost <= 0 && !quest.hasNonApEntryCost)) {
+          continue;
+        }
+        final stat = catalog.dropStatForQuest(quest);
+        if (stat == null || !stat.hasValidPositiveSamples) {
+          continue;
+        }
+        final interval = EventScopeFilter.futureFarmingInterval(
+          window: window,
+          quest: quest,
+        );
+        if (interval != null) {
+          boundaryQuestIntervals.add((
+            start: interval.startUtc,
+            end: interval.endUtc,
+          ));
+        }
+      }
     }
     final cutTimes = <DateTime>{
       for (final w in originalEventWindowByEvent.values) ...<DateTime>[
@@ -315,6 +342,10 @@ abstract final class PlannerProblemAssembler {
       ],
       for (final interval in originalQuestIntervalByProfile.values)
         ...<DateTime>[
+        interval.start,
+        interval.end,
+      ],
+      for (final interval in boundaryQuestIntervals) ...<DateTime>[
         interval.start,
         interval.end,
       ],
@@ -1020,6 +1051,9 @@ abstract final class PlannerProblemAssembler {
     final legacyChoiceIdAliases = <String, String>{
       ...preservedLegacyChoiceIdAliases,
     };
+    final pendingLegacyChoiceIds = <String>{
+      ...preservedPendingLegacyChoiceIds,
+    };
     final expiredUserLockIds = <String>{};
     ShebaError? hardConstraintError;
     String? choiceProfileKey(String choiceId) {
@@ -1122,6 +1156,16 @@ abstract final class PlannerProblemAssembler {
           aliasTo: null,
         );
       }
+      if (pendingLegacyChoiceIds.contains(choiceId)) {
+        return (
+          stableChoiceId: null,
+          expired: false,
+          legacyAmbiguous: true,
+          missing: false,
+          aliasFrom: null,
+          aliasTo: null,
+        );
+      }
       final persistedAlias = legacyChoiceIdAliases[choiceId];
       if (persistedAlias != null && persistedAlias.isNotEmpty) {
         final targetWindowId =
@@ -1129,17 +1173,30 @@ abstract final class PlannerProblemAssembler {
         final parsedTarget = targetWindowId == null
             ? null
             : PlannerWindowIdentity.parse(targetWindowId);
-        if (parsedTarget == null) {
+        final expiredByTime =
+            parsedTarget != null && !parsedTarget.endUtc.isAfter(asOfUtc);
+        final targetWindow = targetWindowId == null
+            ? null
+            : allAtomic
+                .where((window) => window.id == targetWindowId)
+                .firstOrNull;
+        if (targetWindow == null && !expiredByTime) {
+          // The proven original interval no longer exists after the player
+          // changed the selected business range (split or merge). Never
+          // silently transfer the old proof to a different interval.
+          pendingLegacyChoiceIds.add(choiceId);
           return (
             stableChoiceId: null,
             expired: false,
-            legacyAmbiguous: false,
-            missing: true,
+            legacyAmbiguous: true,
+            missing: false,
             aliasFrom: null,
             aliasTo: null,
           );
         }
-        final expired = !parsedTarget.endUtc.isAfter(asOfUtc);
+        final expired = targetWindow != null
+            ? !targetWindow.end.isAfter(asOfUtc)
+            : expiredByTime;
         final legal = legalChoiceIds.contains(persistedAlias);
         return (
           stableChoiceId: persistedAlias,
@@ -1163,6 +1220,7 @@ abstract final class PlannerProblemAssembler {
       }
       final proven = proveLegacyTarget(choiceId);
       if (proven == null) {
+        pendingLegacyChoiceIds.add(choiceId);
         return (
           stableChoiceId: null,
           expired: false,
@@ -1249,16 +1307,21 @@ abstract final class PlannerProblemAssembler {
       // aliases before counting any net completed runs. An execution row
       // written under an old window number remains attributable even after
       // every current lock has been renamed or re-saved in stable form.
+      final canonicalAliases = <String, String>{...legacyChoiceIdAliases};
       for (final event in executionEvents) {
         final raw = event.actualChoiceId.trim();
-        if (raw.isEmpty || legacyChoiceIdAliases.containsKey(raw)) {
+        if (raw.isEmpty || canonicalAliases.containsKey(raw)) {
           continue;
         }
         if (!PlannerLockAccounting.isLegacyChoiceId(raw)) {
           continue;
         }
+        if (pendingLegacyChoiceIds.contains(raw)) {
+          continue;
+        }
         final proven = proveLegacyTarget(raw);
         if (proven != null) {
+          canonicalAliases[raw] = proven;
           legacyChoiceIdAliases[raw] = proven;
         }
       }
@@ -1266,7 +1329,7 @@ abstract final class PlannerProblemAssembler {
           ? PlannerLockAccounting.completedByLock(
               locks: preservedUserLocks,
               events: executionEvents,
-              aliases: legacyChoiceIdAliases,
+              aliases: canonicalAliases,
             )
           : (completedRunsByLockId ??
                 <String, int>{
@@ -1379,6 +1442,9 @@ abstract final class PlannerProblemAssembler {
         }
       }
     }
+    pendingLegacyChoiceIds.removeWhere(
+      (id) => !preservedUserLocks.any((spec) => spec.choiceIds.contains(id)),
+    );
     // Keep locked configurations early in the deterministic request order so
     // the solver's reconstructed step list presents mandatory segments before
     // optional filler segments. This changes no feasible solution or score;
@@ -1669,6 +1735,7 @@ abstract final class PlannerProblemAssembler {
       windowDateUtcById: windowDateUtcById,
       windowRangeById: windowRangeById,
       legacyChoiceIdAliases: legacyChoiceIdAliases,
+      pendingLegacyChoiceIds: pendingLegacyChoiceIds,
       expiredUserLockIds: expiredUserLockIds,
       byproducts: bundle.byproductsByItemId.values.toList(growable: false),
       choiceIdBySignature: choiceIdBySignature,

@@ -1352,6 +1352,7 @@ final class WorkspaceController extends ChangeNotifier {
         planId: planId,
       ),
       preservedLegacyChoiceIdAliases: draft.legacyChoiceIdAliases,
+      preservedPendingLegacyChoiceIds: draft.pendingLegacyChoiceIds,
       preservedScriptAttachments:
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
       runAtUtc: planningNow,
@@ -1385,8 +1386,12 @@ final class WorkspaceController extends ChangeNotifier {
     return true;
   }
 
-  /// Merges proven legacy bindings into the persisted draft so later lock
-  /// renames/re-saves never lose the attribution evidence for history rows.
+  bool _sameStringSet(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.containsAll(b);
+
+  /// Merges proven legacy bindings and unresolved ambiguity markers into the
+  /// persisted draft. Pending markers only survive while a current lock still
+  /// references the legacy id; explicit reselection or deletion clears them.
   PlanDraftConfig _withResolvedLockEvidence(
     PlanDraftConfig draft,
     PlannerProblemContext? problem,
@@ -1396,10 +1401,23 @@ final class WorkspaceController extends ChangeNotifier {
       ...draft.legacyChoiceIdAliases,
       ...problem.legacyChoiceIdAliases,
     };
-    if (_sameStringMap(aliases, draft.legacyChoiceIdAliases)) {
+    final referencedLegacy = <String>{
+      for (final lock in draft.userLocks)
+        for (final choiceId in lock.choiceIds)
+          if (PlannerLockAccounting.isLegacyChoiceId(choiceId)) choiceId,
+    };
+    final pending = <String>{
+      ...draft.pendingLegacyChoiceIds,
+      ...problem.pendingLegacyChoiceIds,
+    }..removeWhere((id) => !referencedLegacy.contains(id));
+    if (_sameStringMap(aliases, draft.legacyChoiceIdAliases) &&
+        _sameStringSet(pending, draft.pendingLegacyChoiceIds)) {
       return draft;
     }
-    return draft.copyWith(legacyChoiceIdAliases: aliases);
+    return draft.copyWith(
+      legacyChoiceIdAliases: aliases,
+      pendingLegacyChoiceIds: pending,
+    );
   }
 
   void _absorbDraftLockEvidence(

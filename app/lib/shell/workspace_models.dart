@@ -358,6 +358,7 @@ final class PlanDraftConfig {
     List<PlanTargetLine> targets = const [],
     List<RunLockSpec> userLocks = const <RunLockSpec>[],
     Map<String, String> legacyChoiceIdAliases = const <String, String>{},
+    Set<String> pendingLegacyChoiceIds = const <String>{},
     this.baseSnapshotId,
     this.effectiveInputHash,
   }) : events = List<PlanEventToggle>.unmodifiable(events),
@@ -365,6 +366,9 @@ final class PlanDraftConfig {
        userLocks = List<RunLockSpec>.unmodifiable(userLocks),
        legacyChoiceIdAliases = Map<String, String>.unmodifiable(
          legacyChoiceIdAliases,
+       ),
+       pendingLegacyChoiceIds = Set<String>.unmodifiable(
+         pendingLegacyChoiceIds,
        );
 
   final PlannerPreferenceMode mode;
@@ -384,6 +388,8 @@ final class PlanDraftConfig {
   /// Kept independently of the current lock text so renaming/re-saving a lock
   /// never loses attribution of historical execution records.
   final Map<String, String> legacyChoiceIdAliases;
+  /// Legacy bindings that were ambiguous and require explicit reselection.
+  final Set<String> pendingLegacyChoiceIds;
   final String? baseSnapshotId;
   final String? effectiveInputHash;
 
@@ -418,6 +424,7 @@ final class PlanDraftConfig {
       targets: [for (final t in targets) t.copyWith()],
       userLocks: userLocks,
       legacyChoiceIdAliases: legacyChoiceIdAliases,
+      pendingLegacyChoiceIds: pendingLegacyChoiceIds,
       baseSnapshotId: baseSnapshotId,
       effectiveInputHash: effectiveInputHash,
     );
@@ -436,6 +443,7 @@ final class PlanDraftConfig {
     List<PlanTargetLine>? targets,
     List<RunLockSpec>? userLocks,
     Map<String, String>? legacyChoiceIdAliases,
+    Set<String>? pendingLegacyChoiceIds,
     String? baseSnapshotId,
     String? effectiveInputHash,
     bool clearEffectiveInputHash = false,
@@ -454,6 +462,8 @@ final class PlanDraftConfig {
       userLocks: userLocks ?? this.userLocks,
       legacyChoiceIdAliases:
           legacyChoiceIdAliases ?? this.legacyChoiceIdAliases,
+      pendingLegacyChoiceIds:
+          pendingLegacyChoiceIds ?? this.pendingLegacyChoiceIds,
       baseSnapshotId: baseSnapshotId ?? this.baseSnapshotId,
       effectiveInputHash: clearEffectiveInputHash
           ? null
@@ -488,6 +498,8 @@ final class PlanDraftConfig {
         for (final entry in legacyChoiceIdAliases.entries)
           entry.key: entry.value,
       },
+    if (pendingLegacyChoiceIds.isNotEmpty)
+      'pendingLegacyChoiceIds': pendingLegacyChoiceIds.toList()..sort(),
     'baseSnapshotId': baseSnapshotId,
     'effectiveInputHash': effectiveInputHash,
   };
@@ -533,6 +545,12 @@ final class PlanDraftConfig {
                 .entries)
           '${entry.key}': '${entry.value}',
       },
+      pendingLegacyChoiceIds: <String>{
+        for (final raw
+            in (json['pendingLegacyChoiceIds'] as List<Object?>?) ??
+                const <Object?>[])
+          '$raw',
+      },
       baseSnapshotId: json['baseSnapshotId'] as String?,
       effectiveInputHash: json['effectiveInputHash'] as String?,
     );
@@ -559,7 +577,8 @@ final class PlanDraftConfig {
         events.length != other.events.length ||
         targets.length != other.targets.length ||
         userLocks.length != other.userLocks.length ||
-        legacyChoiceIdAliases.length != other.legacyChoiceIdAliases.length) {
+        legacyChoiceIdAliases.length != other.legacyChoiceIdAliases.length ||
+        pendingLegacyChoiceIds.length != other.pendingLegacyChoiceIds.length) {
       return false;
     }
     for (var i = 0; i < events.length; i++) {
@@ -581,6 +600,9 @@ final class PlanDraftConfig {
       if (other.legacyChoiceIdAliases[entry.key] != entry.value) {
         return false;
       }
+    }
+    if (!pendingLegacyChoiceIds.containsAll(other.pendingLegacyChoiceIds)) {
+      return false;
     }
     return true;
   }
@@ -612,6 +634,7 @@ final class PlanDraftConfig {
     Object.hashAll(
       legacyChoiceIdAliases.entries.map((e) => Object.hash(e.key, e.value)),
     ),
+    Object.hashAll(pendingLegacyChoiceIds.toList()..sort()),
   );
 }
 

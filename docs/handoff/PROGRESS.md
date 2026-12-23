@@ -103,6 +103,8 @@
 
 | P4.506 | 统一执行记录与次数锁 | 04 | VERIFIED | 根因：求解前预计算已完成量时使用未解析的草稿旧锁（旧 `w_cn_N` 锁配新稳定记录漏计），且旧编号别名只存在于“当前锁文本仍带旧编号”的临时表，锁改名/等价重存后历史记录别名消失。修后：新增共享 `PlannerLockAccounting` 以规范稳定 choiceId 归属执行台账；`PlannerProblemAssembler` 先按当前目录/选区/业务窗及持久化证据解析锁（稳定锁、旧锁及执行记录共享同一映射），再按实际选择计算每锁一次净完成量，最后编译 `SolverLock`；`_ensureDraftAssembly` 传入真实台账事件与草稿持久化别名，Draft JSON 最小增量保存 `legacyChoiceIdAliases`（不改表结构），保存/编辑/重排/冷启动同一口径。验证：独立原件 `audit6_extra_test.dart` 筛选 `positive control|E2|E3` 3/3 退出 0（修前 1/3）；未筛选 3/5（E1/E4 归 P4.507，不在本卡声称通过）；新增 `p4_506_settlement_test.dart` 4/4（E2新记录旧锁、重复导入/撤销/二次撤销、E3旧记录改名保存冷开、上限/重叠/实际改绑/其他草稿隔离，均断言真实 SolverRequest/采用）；P4.505 正式 8/8、直接关联 7 文件 22/22、app lib+test analyze 0（含原件）、check.cjs 27/27、demo exit 0；证据 `artifacts/P4.506/verification.md`。未测真实账号/Release/干净机/外部软件；E1/E4仍待下一卡。 |
 
+| P4.507 | 时间边界与旧锁继承 | 04 | VERIFIED | 根因：装配器只从当前合格 profile 取边界，Free 本关闭后其原始分界点丢失导致其他活动窗被合并、稳定锁失效（E1）；旧编号解析只凭当前剩余候选唯一性绑定，取消活动使 A 两窗合并后被错误认领（E4）。修后：装配器固定目录/选区后先汇总选中活动的原始活动/关卡阶段静态合法边界与实时可刷 profile，再统一裁剪当前候选（保留历史分界、已关本不回到候选）；旧 `w_cn_N` 仅在唯一可证时映射，歧义/证据范围因拆分合并失效时持久化 `pendingLegacyChoiceIds` 并保持 `optimizer.lock_legacy_window_reselect_required` 阻断，显式经真实编辑器重选保存才解除；自然过期旧证据仍按时间退出请求不转移。验证：独立原件 `audit6_extra_test.dart` 不筛选 5/5 通过（修前 1/5）；上两轮 `audit4/audit5` 12 文件 14/14；新增 `p4_507_boundary_evidence_test.dart` 3/3（E1 关本瞬间/+7s/冷开与资源守恒、E4 合并阻断跨草稿保存冷开与确认、反向拆分与唯一正例）；正式 app 61 文件 178/178、`dart analyze lib test` 0、check 27/27、demo exit 0；`p4_505` 8/8 与 W1/W2 两种跨度保持；证据 `artifacts/P4.507/verification.md`。未测真实账号/Release/干净机/外部程序。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

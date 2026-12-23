@@ -305,6 +305,7 @@ final class PlannerProblemContext {
     Map<String, PlannerWindowRange> windowRangeById =
         const <String, PlannerWindowRange>{},
     Map<String, String> legacyChoiceIdAliases = const <String, String>{},
+    Set<String> pendingLegacyChoiceIds = const <String>{},
     Set<String> expiredUserLockIds = const <String>{},
     List<ByproductProjection> byproducts = const <ByproductProjection>[],
     Map<String, String> choiceIdBySignature = const <String, String>{},
@@ -339,6 +340,9 @@ final class PlannerProblemContext {
        ),
        legacyChoiceIdAliases = Map<String, String>.unmodifiable(
          legacyChoiceIdAliases,
+       ),
+       pendingLegacyChoiceIds = Set<String>.unmodifiable(
+         pendingLegacyChoiceIds,
        ),
        expiredUserLockIds = Set<String>.unmodifiable(expiredUserLockIds),
        byproducts = List<ByproductProjection>.unmodifiable(byproducts),
@@ -395,6 +399,10 @@ final class PlannerProblemContext {
   final Map<String, PlannerWindowRange> windowRangeById;
   /// Proven legacy stable-choice aliases (old choice id -> new stable id).
   final Map<String, String> legacyChoiceIdAliases;
+  /// Legacy choice ids that could not be uniquely attributed and still need
+  /// an explicit player reselection. Persisted with the draft so a later
+  /// scope merge/split cannot turn an earlier ambiguity into a guessed binding.
+  final Set<String> pendingLegacyChoiceIds;
   /// Locks whose complete binding belongs to already-ended windows. They stay
   /// in draft/history but are excluded from the current solver request.
   final Set<String> expiredUserLockIds;
@@ -449,6 +457,7 @@ final class PlannerProblemContext {
       windowDateUtcById: windowDateUtcById,
        windowRangeById: windowRangeById,
        legacyChoiceIdAliases: legacyChoiceIdAliases,
+       pendingLegacyChoiceIds: pendingLegacyChoiceIds,
        expiredUserLockIds: expiredUserLockIds,
       byproducts: byproducts,
       choiceIdBySignature: choiceIdBySignature,
