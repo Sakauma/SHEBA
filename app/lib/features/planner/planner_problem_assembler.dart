@@ -1585,6 +1585,21 @@ abstract final class PlannerProblemAssembler {
           diagnosticDetail: settlement.pendingReviewEventIds.join(', '),
         );
       }
+      final activeUnresolvedLocks = settlement.unresolvedLockIds.where(
+        (lockId) => !expiredUserLockIds.contains(lockId),
+      );
+      if (settlement.reversalConflict || activeUnresolvedLocks.isNotEmpty) {
+        hardConstraintError ??= ShebaError(
+          kind: ShebaFailureKind.inputConflict,
+          summary: settlement.reversalConflict
+              ? '历史撤销记录存在无效链或超额冲销，无法证明当前锁的净完成数；请先核对原始执行记录。'
+              : '历史撤销来源不唯一且会影响次数锁「${activeUnresolvedLocks.join('、')}」的净完成数，无法证明该锁的真实进度；请先核对原始执行记录。',
+          causeCode: 'optimizer.execution_net_impact_unresolved',
+          diagnosticDetail: settlement.reversalConflict
+              ? 'reversal_conflict'
+              : activeUnresolvedLocks.join(', '),
+        );
+      }
     }
     pendingLegacyChoiceIds.removeWhere(
       (id) => !preservedUserLocks.any((spec) => spec.choiceIds.contains(id)),

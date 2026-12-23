@@ -476,6 +476,11 @@ final class PlannerExecutionSettlement {
         const <String, PlannerExecutionChoicesEvidence>{},
     Map<String, PlannerExecutionChoicesEvidence> evidenceByStorageKey =
         const <String, PlannerExecutionChoicesEvidence>{},
+    Iterable<String> unresolvedLockIds = const <String>[],
+    Iterable<String> ambiguousReversalEventIds = const <String>[],
+    this.reversalConflict = false,
+    this.rawNetRuns = 0,
+    this.version = '',
   }) : completedByLockId = Map<String, int>.unmodifiable(
          Map<String, int>.of(completedByLockId),
        ),
@@ -495,13 +500,17 @@ final class PlannerExecutionSettlement {
              ),
            ),
        evidenceByStorageKey =
-           Map<String, PlannerExecutionChoicesEvidence>.unmodifiable(
+            Map<String, PlannerExecutionChoicesEvidence>.unmodifiable(
              Map<String, PlannerExecutionChoicesEvidence>.of(
                evidenceByStorageKey.isEmpty
                    ? evidenceByExecutionKey
                    : evidenceByStorageKey,
              ),
-           );
+           ),
+       unresolvedLockIds = Set<String>.unmodifiable(unresolvedLockIds),
+       ambiguousReversalEventIds = Set<String>.unmodifiable(
+         ambiguousReversalEventIds,
+       );
 
   const PlannerExecutionSettlement.empty()
     : completedByLockId = const <String, int>{},
@@ -511,7 +520,12 @@ final class PlannerExecutionSettlement {
       evidenceByExecutionKey =
           const <String, PlannerExecutionChoicesEvidence>{},
       evidenceByStorageKey =
-          const <String, PlannerExecutionChoicesEvidence>{};
+          const <String, PlannerExecutionChoicesEvidence>{},
+      unresolvedLockIds = const <String>{},
+      ambiguousReversalEventIds = const <String>{},
+      reversalConflict = false,
+      rawNetRuns = 0,
+      version = '';
 
   final Map<String, int> completedByLockId;
   final Map<String, PlannerExecutionCoverageDecision> decisionsByExecutionKey;
@@ -521,6 +535,35 @@ final class PlannerExecutionSettlement {
   /// Same evidence map keyed for draft persistence (bare event id only while
   /// it is unique in the plan, structured step+event key otherwise).
   final Map<String, PlannerExecutionChoicesEvidence> evidenceByStorageKey;
+
+  /// Current locks whose effective completed count cannot be proven because
+  /// an ambiguous historical reversal has different impact on them. Affected
+  /// locks are never used to justify adoption or additional accounting writes.
+  final Set<String> unresolvedLockIds;
+
+  /// Target event ids whose historical reversal source identity is ambiguous.
+  /// They remain frozen for new undo operations even when the net impact on
+  /// every lock happened to be identical.
+  final Set<String> ambiguousReversalEventIds;
+
+  /// An invalid reversal chain, over-reversal or inconsistent source was
+  /// observed. No dependent write/adoption may proceed until reconciled.
+  final bool reversalConflict;
+
+  /// Raw signed ledger net (clamped for display), kept separate from business
+  /// effective per-lock counts.
+  final int rawNetRuns;
+
+  /// Deterministic fingerprint of this immutable settlement result. Every
+  /// consumer can bind caches/revisions/adoption to the exact same version.
+  final String version;
+
+  bool get hasBlockingUncertainty =>
+      pendingReviewExecutionKeys.isNotEmpty ||
+      unresolvedLockIds.isNotEmpty ||
+      reversalConflict;
+
+  bool isLockSettled(String lockId) => !unresolvedLockIds.contains(lockId);
 
   PlannerExecutionCoverageDecision? decisionFor(
     String stepId,

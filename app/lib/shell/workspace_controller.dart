@@ -349,6 +349,11 @@ final class WorkspaceController extends ChangeNotifier {
     if (key == null || tab == null) {
       return 0;
     }
+    final problem = _problemForActiveDraft(key);
+    final settlement = problem?.executionSettlement;
+    if (settlement != null) {
+      return settlement.rawNetRuns;
+    }
     final planId = tab.key.instanceUuid;
     final store = _accountStore;
     if (store != null) {
@@ -745,7 +750,22 @@ final class WorkspaceController extends ChangeNotifier {
     );
   }
 
-  bool get canRevertActivePlanProgress => activePlanCompletedRuns > 0;
+  bool get canRevertActivePlanProgress {
+    final key = _activeAccountKey;
+    final tab = activeTab;
+    if (key == null || tab == null) {
+      return false;
+    }
+    _hydrateExecutionLedger(key);
+    final events = _executionLedger.listForPlan(
+      accountKey: key,
+      planId: tab.key.instanceUuid,
+    );
+    return PlannerLockAccounting.lastRevertableSourceIndex(
+          events.map(PlannerLockAccounting.identityFact).toList(growable: false),
+        ) !=
+        null;
+  }
 
   List<PlanScriptAttachment> get activeScriptAttachments {
     final key = _activeAccountKey;
@@ -2219,6 +2239,52 @@ final class WorkspaceController extends ChangeNotifier {
         return false;
       }
       if (!_payloadSatisfiesLocks(payload, problem.request.locks)) {
+        return false;
+      }
+      if (!_payloadSatisfiesAuthoritativeSettlement(problem, payload)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Adoption must satisfy the original user lock bounds using the same
+  /// immutable settlement that compiled the solver request. Checking only the
+  /// already-deducted request locks would let a wrong settled count validate
+  /// itself against its own wrong remaining bound.
+  bool _payloadSatisfiesAuthoritativeSettlement(
+    PlannerProblemContext problem,
+    PlannerSolverPayload payload,
+  ) {
+    final settlement = problem.executionSettlement;
+    if (settlement == null) {
+      return true;
+    }
+    if (settlement.hasBlockingUncertainty) {
+      return false;
+    }
+    final plannedRuns = <String, int>{};
+    for (final step in payload.stepBreakdowns) {
+      plannedRuns[step.choiceId] =
+          (plannedRuns[step.choiceId] ?? 0) + step.runs;
+    }
+    for (final lock in problem.userLocks) {
+      if (problem.expiredUserLockIds.contains(lock.lockId)) {
+        continue;
+      }
+      final completed = settlement.completedByLockId[lock.lockId] ?? 0;
+      var planned = 0;
+      for (final entry in plannedRuns.entries) {
+        if (lock.choiceIds.contains(entry.key)) {
+          planned += entry.value;
+        }
+      }
+      final total = completed + planned;
+      if (lock.minTotalRuns != null && total < lock.minTotalRuns!) {
+        return false;
+      }
+      if (lock.maxTotalRuns != null &&
+          (completed > lock.maxTotalRuns! || total > lock.maxTotalRuns!)) {
         return false;
       }
     }

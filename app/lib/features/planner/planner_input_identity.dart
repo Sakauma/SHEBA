@@ -116,6 +116,10 @@ abstract final class PlannerInputIdentity {
     line('dataVersion', jsonEncode(problem.dataVersion));
     line('ruleVersion', jsonEncode(problem.ruleVersion));
     line('planRevision', '${problem.planRevision}');
+    line(
+      'executionSettlementVersion',
+      jsonEncode(problem.executionSettlement?.version ?? ''),
+    );
     line('rewardBranchCount', '${problem.rewardBranches.length}');
     for (final option in problem.rewardBranches) {
       line('branchId', jsonEncode(option.branch.branchId));
