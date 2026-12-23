@@ -103,15 +103,17 @@ final class ExecutionProgressLedger {
   }) {
     final origKey = '${accountKey.value}|$planId|$stepId|$originalEventId';
     final orig = _eventsByKey[origKey];
-    if (orig == null) {
+    if (orig == null || orig.runsDelta <= 0) {
       return false;
     }
-    // Prevent double-reverting the same original event.
+    // Prevent double-reverting the same original event even when a legacy
+    // compensating row was recorded under a different step id. The full
+    // ledger settlement also enforces this, but the in-memory ledger must not
+    // create a duplicate row in the first place.
     final alreadyReverted = _eventsByKey.values.any(
       (e) =>
           e.accountKey == accountKey &&
           e.planId == planId &&
-          e.stepId == stepId &&
           e.revertedEventId == originalEventId,
     );
     if (alreadyReverted) {

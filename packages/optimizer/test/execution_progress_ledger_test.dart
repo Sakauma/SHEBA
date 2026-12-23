@@ -139,4 +139,66 @@ void main() {
       3,
     );
   });
+
+  test('progress ledger refuses cross-step double revert and negative-source chains', () {
+    final ledger = ExecutionProgressLedger();
+    final account = AccountKey('cn:p4513-ledger');
+    final recordedAt = DateTime.utc(2026, 12, 8, 2);
+    expect(
+      ledger.record(
+        ExecutionProgressEvent(
+          accountKey: account,
+          planId: 'plan-4513',
+          stepId: 'step_0',
+          eventId: 'x',
+          runsDelta: 1,
+          recordedAtUtc: recordedAt,
+          actualChoiceId: 'cA',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      ledger.revert(
+        accountKey: account,
+        planId: 'plan-4513',
+        stepId: 'step_0',
+        originalEventId: 'x',
+        revertEventId: 'u1',
+        recordedAtUtc: recordedAt.add(const Duration(minutes: 1)),
+      ),
+      isTrue,
+    );
+    expect(
+      ledger.revert(
+        accountKey: account,
+        planId: 'plan-4513',
+        stepId: 'step_1',
+        originalEventId: 'x',
+        revertEventId: 'u2',
+        recordedAtUtc: recordedAt.add(const Duration(minutes: 2)),
+      ),
+      isFalse,
+      reason: 'a different step id must not evade double-revert protection',
+    );
+    expect(
+      ledger.revert(
+        accountKey: account,
+        planId: 'plan-4513',
+        stepId: 'step_0',
+        originalEventId: 'u1',
+        revertEventId: 'u3',
+        recordedAtUtc: recordedAt.add(const Duration(minutes: 3)),
+      ),
+      isFalse,
+      reason: 'a negative compensating row is never a positive source',
+    );
+    expect(
+      ledger.netCompletedRuns(
+        accountKey: account,
+        planId: 'plan-4513',
+      ),
+      0,
+    );
+  });
 }
