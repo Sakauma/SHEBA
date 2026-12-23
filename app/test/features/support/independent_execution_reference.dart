@@ -424,9 +424,36 @@ RefCombinedOutcome refSettleCombined({
       if ((possibleSourcesByNegative[negativeIndex]?.length ?? 0) > 1)
         effectiveRows[negativeIndex].revertedEventId!.trim(),
   };
-  final sourcesTargetedByNegative = <int>{
-    for (final candidates in candidateByNegative.values) ...candidates,
-  };
+  // Production groups every remaining positive row sharing a fallback
+  // negative's target event and whole-run magnitude, including rows whose
+  // known configuration makes them ineligible as sources. Such a row can
+  // never be consumed but still contributes its own coverage verdict.
+  final fallbackPoolKeys = <String>{};
+  for (final negativeIndex in negatives) {
+    final negative = effectiveRows[negativeIndex];
+    final target = negative.revertedEventId?.trim() ?? '';
+    if (target.isEmpty) continue;
+    final targetPositives = <int>[
+      for (final positiveIndex in positives)
+        if (effectiveRows[positiveIndex].eventId == target) positiveIndex,
+    ];
+    if (targetPositives.isEmpty) continue;
+    final exact = <int>[
+      for (final positiveIndex in targetPositives)
+        if (effectiveRows[positiveIndex].stepId == negative.stepId)
+          positiveIndex,
+    ];
+    if (exact.isNotEmpty) continue;
+    fallbackPoolKeys.add('$target|${-negative.delta}');
+  }
+  final fallbackPoolPositives = <int>[
+    for (final positiveIndex in positives)
+      if (fallbackPoolKeys.contains(
+        '${effectiveRows[positiveIndex].eventId}|'
+        '${effectiveRows[positiveIndex].delta}',
+      ))
+        positiveIndex,
+  ];
   final matchedInEveryMatching = <int>{
     for (final positiveIndex in positives)
       if (matchings.every(
@@ -531,7 +558,7 @@ RefCombinedOutcome refSettleCombined({
     }
     var isUnresolved = outcomes.length > 1;
     if (!isUnresolved) {
-      for (final positiveIndex in sourcesTargetedByNegative) {
+      for (final positiveIndex in fallbackPoolPositives) {
         if (matchedInEveryMatching.contains(positiveIndex)) continue;
         if (coverageFor(positiveIndex, lockId) ==
             PlannerExecutionLockCoverageLike.reviewRequired) {

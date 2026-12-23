@@ -128,6 +128,8 @@ final class _RunStats {
   int saveRestoreCycles = 0;
   int scopeUpdates = 0;
   int deletePreconditions = 0;
+  int negativeCorrectConfig = 0;
+  int negativeMissingConfig = 0;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'effective': effective,
@@ -145,6 +147,8 @@ final class _RunStats {
     'cancellations': cancellations,
     'saveRestoreCycles': saveRestoreCycles,
     'scopeUpdates': scopeUpdates,
+    'negativeCorrectConfig': negativeCorrectConfig,
+    'negativeMissingConfig': negativeMissingConfig,
   };
 }
 
@@ -249,7 +253,7 @@ void main() {
     () {
       const seedCount = 64;
       const stepsPerSeed = 40;
-      final failureDirectory = Directory('../artifacts/P4.518/random_failures');
+      final failureDirectory = Directory('../artifacts/P4.520/random_failures');
       if (failureDirectory.existsSync()) {
         for (final file in failureDirectory.listSync().whereType<File>()) {
           if (file.path.endsWith('.json')) file.deleteSync();
@@ -276,6 +280,8 @@ void main() {
         totalStats.cancellations += stats.cancellations;
         totalStats.saveRestoreCycles += stats.saveRestoreCycles;
         totalStats.scopeUpdates += stats.scopeUpdates;
+        totalStats.negativeCorrectConfig += stats.negativeCorrectConfig;
+        totalStats.negativeMissingConfig += stats.negativeMissingConfig;
         for (final kind in _kindNames) {
           totalStats.effective[kind] =
               (totalStats.effective[kind] ?? 0) + (stats.effective[kind] ?? 0);
@@ -318,7 +324,7 @@ void main() {
         reason: 'passing run must not leave failure artifacts',
       );
       debugPrintSynchronously(
-        'P4.518 random: seeds=$seedCount stepsPerSeed=$stepsPerSeed '
+        'P4.520 random: seeds=$seedCount stepsPerSeed=$stepsPerSeed '
         'total=${totalStats.totalSteps} effective=${totalStats.effective} '
         'preconditionFailed=${totalStats.preconditionFailed} '
         'inserted=${totalStats.insertedRows} '
@@ -328,9 +334,296 @@ void main() {
         'm1Orders=${totalStats.m1Orders} m2Orders=${totalStats.m2Orders} '
         'confirms=${totalStats.confirmations} cancels=${totalStats.cancellations} '
         'saveRestore=${totalStats.saveRestoreCycles} '
+        'negativeCorrectConfig=${totalStats.negativeCorrectConfig} '
+        'negativeMissingConfig=${totalStats.negativeMissingConfig} '
         'uniqueRuns=${seedDigests.toSet().length} failedSeeds=0 '
         'shortestRepro=none',
       );
+    },
+  );
+
+  test(
+    'P4.520 seeded anomaly negatives keep normal configuration controls feasible and isolate conflicts',
+    () {
+      const seedCount = 32;
+      var controlCorrect = 0;
+      var controlMissing = 0;
+      var contradictoryConfig = 0;
+      var emptyReference = 0;
+      var blockedContradictoryConfig = 0;
+      var blockedEmptyReference = 0;
+      final deviations = <String>[];
+      final failureDirectory = Directory(
+        '../artifacts/P4.520/anomaly_failures',
+      );
+      if (failureDirectory.existsSync()) {
+        for (final file in failureDirectory.listSync().whereType<File>()) {
+          if (file.path.endsWith('.json')) file.deleteSync();
+        }
+      }
+
+      _Fact negativeFor(
+        _IntegratedState state,
+        _Fact target, {
+        required String eventId,
+        required String? config,
+        required String? reversedEventId,
+        required String stepId,
+      }) => _Fact(
+        stepId: stepId,
+        eventId: eventId,
+        delta: -target.delta,
+        config: config,
+        recordedAtUtc: state._recordedAt(state.facts.length),
+        planRevision: state.planRevision,
+        revertedEventId: reversedEventId,
+      );
+
+      for (var seed = 1; seed <= seedCount; seed++) {
+        // Control 1: correct configuration on a cross-step reversal.
+        final correctState = _IntegratedState(seed);
+        final correctTarget = correctState.facts
+            .firstWhere((fact) => fact.delta > 0);
+        final correctNegative = negativeFor(
+          correctState,
+          correctTarget,
+          eventId: 'undo_correct_$seed',
+          config: correctTarget.config,
+          reversedEventId: correctTarget.eventId,
+          stepId: 's_alt',
+        );
+        if (!correctState.commitInsert(correctNegative)) {
+          throw StateError('correct-configuration negative was rejected');
+        }
+        controlCorrect++;
+        final correctSettlement = correctState.computeSettlement();
+        final correctReference = refSettleLedger(
+          rows: <RefLedgerRow>[
+            for (final fact in correctState.facts)
+              refRow(<Object?>[
+                fact.stepId,
+                fact.eventId,
+                fact.delta,
+                fact.revertedEventId,
+                fact.config,
+              ]),
+          ],
+          locks: <String, List<String>>{'L0': <String>['A']},
+        );
+        if (correctSettlement.reversalConflict ||
+            correctReference.conflict) {
+          deviations.add(
+            'seed=$seed kind=correct expected=feasible '
+            'productionConflict=${correctSettlement.reversalConflict} '
+            'referenceConflict=${correctReference.conflict}',
+          );
+        }
+
+        // Control 2: missing configuration remains compatible.
+        final missingState = _IntegratedState(seed);
+        final missingTarget = missingState.facts.firstWhere(
+          (fact) => fact.delta > 0,
+        );
+        final missingNegative = negativeFor(
+          missingState,
+          missingTarget,
+          eventId: 'undo_missing_$seed',
+          config: null,
+          reversedEventId: missingTarget.eventId,
+          stepId: 's_alt',
+        );
+        if (!missingState.commitInsert(missingNegative)) {
+          throw StateError('missing-configuration negative was rejected');
+        }
+        controlMissing++;
+        final missingSettlement = missingState.computeSettlement();
+        final missingReference = refSettleLedger(
+          rows: <RefLedgerRow>[
+            for (final fact in missingState.facts)
+              refRow(<Object?>[
+                fact.stepId,
+                fact.eventId,
+                fact.delta,
+                fact.revertedEventId,
+                fact.config,
+              ]),
+          ],
+          locks: <String, List<String>>{'L0': <String>['A']},
+        );
+        if (missingSettlement.reversalConflict ||
+            missingReference.conflict) {
+          deviations.add(
+            'seed=$seed kind=missing expected=feasible '
+            'productionConflict=${missingSettlement.reversalConflict} '
+            'referenceConflict=${missingReference.conflict}',
+          );
+        }
+
+        // Deliberate anomaly 1: known contradictory configuration.
+        final conflictState = _IntegratedState(seed);
+        final conflictTarget = conflictState.facts.firstWhere(
+          (fact) => fact.delta > 0,
+        );
+        final otherConfig = conflictTarget.config == 'A' ? 'B' : 'A';
+        final conflictNegative = negativeFor(
+          conflictState,
+          conflictTarget,
+          eventId: 'undo_bad_config_$seed',
+          config: otherConfig,
+          reversedEventId: conflictTarget.eventId,
+          stepId: conflictTarget.stepId,
+        );
+        final beforeConflictFacts = conflictState.facts
+            .map((fact) => fact.snapshot())
+            .toList();
+        if (!conflictState.commitInsert(conflictNegative)) {
+          throw StateError('contradictory-config negative was not persisted');
+        }
+        contradictoryConfig++;
+        final conflictSettlement = conflictState.computeSettlement();
+        final conflictReference = refSettleLedger(
+          rows: <RefLedgerRow>[
+            for (final fact in conflictState.facts)
+              refRow(<Object?>[
+                fact.stepId,
+                fact.eventId,
+                fact.delta,
+                fact.revertedEventId,
+                fact.config,
+              ]),
+          ],
+          locks: <String, List<String>>{'L0': <String>['A']},
+        );
+        final conflictPrefixPreserved =
+            conflictState.facts.length == beforeConflictFacts.length + 1 &&
+            conflictState.facts
+                .take(beforeConflictFacts.length)
+                .map((fact) => fact.snapshot())
+                .toList()
+                .toString() ==
+            beforeConflictFacts.toString();
+        if (conflictSettlement.reversalConflict &&
+            conflictSettlement.hasBlockingUncertainty &&
+            conflictReference.conflict &&
+            conflictPrefixPreserved) {
+          blockedContradictoryConfig++;
+        } else {
+          final minimized = _deltaMinimize<_Fact>(
+            conflictState.facts,
+            (candidate) {
+              final s = PlannerLockAccounting.settle(
+                locks: conflictState.runLockSpecs,
+                events: candidate.map(conflictState._toEvent).toList(),
+                evidenceByEventId:
+                    const <String, PlannerExecutionChoicesEvidence>{},
+              );
+              return !s.reversalConflict;
+            },
+          );
+          deviations.add(
+            'seed=$seed kind=contradictory expected=conflict+blocked '
+            'productionConflict=${conflictSettlement.reversalConflict} '
+            'referenceConflict=${conflictReference.conflict} '
+            'prefixPreserved=$conflictPrefixPreserved '
+            'shortest=${minimized.map((fact) => fact.snapshot()).toList()}',
+          );
+        }
+
+        // Deliberate anomaly 2: empty reversal reference.
+        final emptyState = _IntegratedState(seed);
+        final emptyTarget = emptyState.facts.firstWhere(
+          (fact) => fact.delta > 0,
+        );
+        final emptyNegative = negativeFor(
+          emptyState,
+          emptyTarget,
+          eventId: 'undo_empty_ref_$seed',
+          config: emptyTarget.config,
+          reversedEventId: null,
+          stepId: emptyTarget.stepId,
+        );
+        final beforeEmptyFacts = emptyState.facts
+            .map((fact) => fact.snapshot())
+            .toList();
+        if (!emptyState.commitInsert(emptyNegative)) {
+          throw StateError('empty-reference negative was not persisted');
+        }
+        emptyReference++;
+        final emptySettlement = emptyState.computeSettlement();
+        final emptyReferenceOutcome = refSettleLedger(
+          rows: <RefLedgerRow>[
+            for (final fact in emptyState.facts)
+              refRow(<Object?>[
+                fact.stepId,
+                fact.eventId,
+                fact.delta,
+                fact.revertedEventId,
+                fact.config,
+              ]),
+          ],
+          locks: <String, List<String>>{'L0': <String>['A']},
+        );
+        final emptyPrefixPreserved =
+            emptyState.facts.length == beforeEmptyFacts.length + 1 &&
+            emptyState.facts
+                .take(beforeEmptyFacts.length)
+                .map((fact) => fact.snapshot())
+                .toList()
+                .toString() ==
+            beforeEmptyFacts.toString();
+        if (emptySettlement.reversalConflict &&
+            emptySettlement.hasBlockingUncertainty &&
+            emptyReferenceOutcome.conflict &&
+            emptyPrefixPreserved) {
+          blockedEmptyReference++;
+        } else {
+          final minimized = _deltaMinimize<_Fact>(
+            emptyState.facts,
+            (candidate) {
+              final s = PlannerLockAccounting.settle(
+                locks: emptyState.runLockSpecs,
+                events: candidate.map(emptyState._toEvent).toList(),
+                evidenceByEventId:
+                    const <String, PlannerExecutionChoicesEvidence>{},
+              );
+              return !s.reversalConflict;
+            },
+          );
+          deviations.add(
+            'seed=$seed kind=emptyRef expected=conflict+blocked '
+            'productionConflict=${emptySettlement.reversalConflict} '
+            'referenceConflict=${emptyReferenceOutcome.conflict} '
+            'prefixPreserved=$emptyPrefixPreserved '
+            'shortest=${minimized.map((fact) => fact.snapshot()).toList()}',
+          );
+        }
+      }
+      if (deviations.isNotEmpty) {
+        failureDirectory.createSync(recursive: true);
+        File('${failureDirectory.path}/grid_failures.json').writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'seed': seedCount,
+            'firstDeviation': deviations.first,
+            'count': deviations.length,
+          }),
+        );
+      }
+      debugPrintSynchronously(
+        'P4.520 anomaly negatives: seeds=$seedCount '
+        'controlCorrect=$controlCorrect controlMissing=$controlMissing '
+        'contradictoryConfig=$contradictoryConfig '
+        'emptyReference=$emptyReference '
+        'blockedContradictory=$blockedContradictoryConfig '
+        'blockedEmptyReference=$blockedEmptyReference '
+        'preconditionFailed=0 deviations=${deviations.length}',
+      );
+      expect(controlCorrect, seedCount);
+      expect(controlMissing, seedCount);
+      expect(contradictoryConfig, seedCount);
+      expect(emptyReference, seedCount);
+      expect(blockedContradictoryConfig, seedCount);
+      expect(blockedEmptyReference, seedCount);
+      expect(deviations, isEmpty);
     },
   );
 }
@@ -444,7 +737,7 @@ _RunStats _runSequence(
     return stats;
   } catch (error, stackTrace) {
     if (persistFailure) {
-      final directory = Directory('../artifacts/P4.518/random_failures')
+      final directory = Directory('../artifacts/P4.520/random_failures')
         ..createSync(recursive: true);
       final minimized = _deltaMinimize<_Action>(history, (candidate) {
         try {
@@ -466,7 +759,7 @@ _RunStats _runSequence(
           'minimizedLength': minimized.length,
         }),
       );
-      debugPrintSynchronously('P4.518 random failure saved to ${file.path}');
+      debugPrintSynchronously('P4.520 random failure saved to ${file.path}');
     }
     rethrow;
   }
@@ -629,7 +922,7 @@ final class _IntegratedState {
     final inserted = ledger.record(_toEvent(fact));
     if (!inserted) return false;
     facts.add(fact);
-    if (fact.config != null) {
+    if (fact.delta > 0 && fact.config != null) {
       evidence[fact.structuredKey] = _initialEvidence(fact.config!);
     }
     final settlement = computeSettlement();
@@ -653,7 +946,7 @@ final class _IntegratedState {
   void refreshEvidenceForExistingExecutions(Set<String> changedKeys) {
     final pieces = currentPieces;
     for (final fact in facts) {
-      if (fact.config == null) continue;
+      if (fact.delta <= 0 || fact.config == null) continue;
       final key = fact.structuredKey;
       final existing = evidence[key];
       if (existing == null) {
@@ -1063,7 +1356,7 @@ void _applyAction(
           stepId: negativeStep,
           eventId: 'undo_${seed}_${state.nextFactSerial++}',
           delta: -target.delta,
-          config: null,
+          config: action.b % 3 == 0 ? null : target.config,
           recordedAtUtc: state._recordedAt(state.facts.length),
           planRevision: state.planRevision,
           revertedEventId: target.eventId,
@@ -1072,6 +1365,11 @@ void _applyAction(
           throw StateError('fresh reversal operation was rejected');
         }
         stats.insertedRows++;
+        if (negative.config == null) {
+          stats.negativeMissingConfig++;
+        } else {
+          stats.negativeCorrectConfig++;
+        }
         final targetKey = target.operationKey;
         if (state.splitChangedKeys.contains(targetKey)) {
           stats.m1Orders++;
@@ -1233,7 +1531,7 @@ void _validateState(
   ];
   final referenceEvidence = <String, RefEvidenceInput>{};
   for (final fact in state.facts) {
-    if (fact.config == null) continue;
+    if (fact.delta <= 0 || fact.config == null) continue;
     final stored = state.evidence[fact.structuredKey]!;
     final possible = <RefInterval>[
       for (final id in stored.possibleChoiceIds)
@@ -1323,7 +1621,7 @@ void _validateState(
   // Verify the production choices and the real evidence ranges against the
   // independent selector. A player confirmation never expands the domain.
   for (final fact in state.facts) {
-    if (fact.config == null) continue;
+    if (fact.delta <= 0 || fact.config == null) continue;
     final evidenceInput = referenceEvidence[fact.operationKey]!;
     final List<RefInterval> expectedIntervals;
     if (evidenceInput.possible.isEmpty && evidenceInput.confirmed == null) {
