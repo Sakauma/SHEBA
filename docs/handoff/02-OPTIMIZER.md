@@ -109,6 +109,7 @@ Flutter 经宿主在专用工作线程一次加载固定脚本，调用全局 SH
 - **P4.502（阶段记账）**：汇编器从真实候选携带 `choicePhaseById`/`choiceEnemyVersionById`/`choiceQuestNameById`；`PlannerStepBreakdown` 与进度选项带入阶段元数据；`PlannerExecutionCompatibility.matches` 统一 UI 选项启用、控制器首次校验与 SQLite 写入前复核，window/event/quest 与 phase/enemyVersion 必须一致。旧 choice ID 仅按精确 `p:/v:` token 回退，单侧或不同元数据拒绝，合法同阶段换队放行。详见 `artifacts/P4.502/verification.md`。
 - **P4.503（合法配置可选与可辨）**：新增按当前编译问题缓存的 `PlannerLegalChoiceOption` 合法域展示模型；锁编辑器与记账选项分离，锁选项按关卡/模板分组、搜索/按需展开、列表视口虚拟化，标签显示开放位从者/礼装/满破/阶段等玩家可识别信息，不输出内部 choiceId；已选与锁绑定摘要同步显示，失效旧绑定保留并标明可纠正。大合法域记账改用按需搜索选择弹窗，面板按草稿 key 隔离；当前无解但合法域存在仍可编辑/纠正锁。详见 `artifacts/P4.503/verification.md`。
 - **P4.504（跨时段自动刷新）**：控制器只调度下一条活动 farming/商店/关卡开放关闭边界或区服 04:00 日界（以及活跃草稿 `planningValidUntilUtc`），仅在前台且非显式规划日期启用；壳暂停/销毁/切号取消，恢复前台与导航/标签激活同步复核。跨界后重算活动解析、失效旧采用并按新时钟重排；显式日期、需求库存、活动勾选与既有 CN/JP/未来有统计窗口语义不变。详见 `artifacts/P4.504/verification.md`。
+- **P4.505（跨时间窗稳定身份与次数锁继承）**：`PlannerWindowIdentity` 以区服与原始 UTC `[start,end)` 生成版本化稳定窗 ID（`w2_<region>_<startMs>_<endMs>`）；`PlannerProblemAssembler` 先按原始活动/关卡边界切出业务窗并赋稳定 ID，再按 `asOfUtc` 丢弃已结束窗、裁剪当前窗；求解器只保留临时顺序，持久 choice/lock 使用稳定窗身份。过期锁退出当前请求并记 `expiredUserLockIds`，保留草稿与历史、不迁移后继窗；旧 `w_cn_N` 仅在旧序号语义与区服/关卡阶段配置唯一可证时自动映射并记 `legacyChoiceIdAliases`，歧义保持原数据并以 `optimizer.lock_legacy_window_reselect_required` 阻断采用、提示重选时段；执行台账按已证明别名保留历史进度。锁分组、选项、已选与绑定摘要显示区服本地起止时间，步骤段与进度选择使用同一可见时段标签。详见 `artifacts/P4.505/verification.md`。
 
 ### 已交付的独立检查（不抵消 P4 接入验收）
 

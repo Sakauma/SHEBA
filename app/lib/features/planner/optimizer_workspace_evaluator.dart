@@ -1302,7 +1302,8 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
       for (final step in stepBreakdowns)
         PlanSegmentRow(
           eventName: step.eventName,
-          stageName: '${step.windowId} · ${step.questName}',
+          stageName:
+              '${step.windowLabel ?? step.windowId} · ${step.questName}',
           teamName: step.tea ? '${step.teamName}（茶壶）' : step.teamName,
           runs: step.runs,
           apCost: step.apDelta,
@@ -1520,6 +1521,7 @@ final class OptimizerWorkspaceEvaluator implements WorkspaceEvaluatorPort {
           teamId: teamId,
           teamName: problem.labelForTeam(teamId),
           setup: setup,
+          windowLabel: problem.windowLabelFor(windowId),
           tea: tea,
           runs: runs,
           apDelta: apDelta,

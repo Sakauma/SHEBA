@@ -429,6 +429,8 @@ final class WorkspaceController extends ChangeNotifier {
       key,
       tab.key.instanceUuid,
       problem?.userLocks ?? const <RunLockSpec>[],
+      legacyChoiceIdAliases:
+          problem?.legacyChoiceIdAliases ?? const <String, String>{},
     );
   }
 
@@ -626,6 +628,7 @@ final class WorkspaceController extends ChangeNotifier {
       key,
       planId,
       problem.userLocks,
+      legacyChoiceIdAliases: problem.legacyChoiceIdAliases,
     );
     for (final lock in problem.userLocks) {
       if (!coveringLocks.contains(lock.lockId) ||
@@ -887,6 +890,7 @@ final class WorkspaceController extends ChangeNotifier {
       key,
       planId,
       problem.userLocks,
+      legacyChoiceIdAliases: problem.legacyChoiceIdAliases,
     );
     final effectiveClaimedRewardIds = _collectClaimedRewardIds(
       key,
@@ -1384,8 +1388,9 @@ final class WorkspaceController extends ChangeNotifier {
   Map<String, int> _completedRunsByLocks(
     AccountKey key,
     String planId,
-    List<RunLockSpec> locks,
-  ) {
+    List<RunLockSpec> locks, {
+    Map<String, String> legacyChoiceIdAliases = const <String, String>{},
+  }) {
     _hydrateExecutionLedger(key);
     final totals = <String, int>{
       for (final lock in locks) lock.lockId: 0,
@@ -1403,8 +1408,15 @@ final class WorkspaceController extends ChangeNotifier {
         // reusable lock ID strings alone cannot prove a current binding.
         continue;
       }
+      final mappedActualId = legacyChoiceIdAliases[actualChoiceId];
       for (final lock in locks) {
-        if (lock.choiceIds.contains(actualChoiceId)) {
+        final coversActual = lock.choiceIds.contains(actualChoiceId) ||
+            (mappedActualId != null &&
+                lock.choiceIds.contains(mappedActualId)) ||
+            lock.choiceIds.any(
+              (choiceId) => legacyChoiceIdAliases[choiceId] == actualChoiceId,
+            );
+        if (coversActual) {
           totals[lock.lockId] =
               (totals[lock.lockId] ?? 0) + event.runsDelta;
         }

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:sheba_contracts/sheba_contracts.dart';
 import 'package:sheba_material/sheba_material.dart';
 import 'package:sheba_optimizer/sheba_optimizer.dart';
+import 'package:sheba_quartz/sheba_quartz.dart';
 
 /// Deterministic business identity for one compiled choice. It intentionally
 /// has no candidate-index input: reordering another template/candidate never
@@ -48,6 +49,173 @@ abstract final class PlannerChoiceIdentity {
     }
     return (phase: phase, enemyVersion: enemyVersion);
   }
+
+  /// Extract the compiled window token from an exact stable choice identity.
+  static String? windowIdFromChoiceId(String choiceId) {
+    for (final token in choiceId.split('|')) {
+      if (token.startsWith('w:')) {
+        return token.substring(2);
+      }
+    }
+    return null;
+  }
+
+  /// Replace only the window token, preserving every stable business field.
+  static String withWindowId(String choiceId, String windowId) {
+    final tokens = choiceId.split('|');
+    var replaced = false;
+    for (var i = 0; i < tokens.length; i++) {
+      if (tokens[i].startsWith('w:')) {
+        tokens[i] = 'w:$windowId';
+        replaced = true;
+        break;
+      }
+    }
+    return replaced
+        ? tokens.join('|')
+        : <String>['w:$windowId', ...tokens].join('|');
+  }
+
+  /// Business configuration without the window dimension, used only for
+  /// conservative legacy-window attribution proofs.
+  static String withoutWindowToken(String choiceId) => choiceId
+      .split('|')
+      .where((token) => !token.startsWith('w:'))
+      .join('|');
+}
+
+/// Persistent, versioned business identity of one [start,end) UTC time
+/// window. Solver window ordering and temporary numbering are never part of
+/// this identity. The interval is always the original business boundary
+/// before any "still farmable from now" clipping.
+abstract final class PlannerWindowIdentity {
+  static const int version = 2;
+
+  static String stableId({
+    required Region region,
+    required DateTime startUtc,
+    required DateTime endUtc,
+  }) {
+    final start = startUtc.toUtc().millisecondsSinceEpoch;
+    final end = endUtc.toUtc().millisecondsSinceEpoch;
+    if (end <= start) {
+      throw ArgumentError('window end must be after start');
+    }
+    return 'w${version}_${region.code.toLowerCase()}_${start}_$end';
+  }
+
+  static ({Region region, DateTime startUtc, DateTime endUtc})? parse(String id) {
+    final parts = id.split('_');
+    if (parts.length != 4 || parts[0] != 'w$version') {
+      return null;
+    }
+    Region? region;
+    for (final candidate in Region.values) {
+      if (candidate.code.toLowerCase() == parts[1]) {
+        region = candidate;
+        break;
+      }
+    }
+    if (region == null) {
+      return null;
+    }
+    final start = int.tryParse(parts[2]);
+    final end = int.tryParse(parts[3]);
+    if (start == null || end == null || end <= start) {
+      return null;
+    }
+    return (
+      region: region,
+      startUtc: DateTime.fromMillisecondsSinceEpoch(start, isUtc: true),
+      endUtc: DateTime.fromMillisecondsSinceEpoch(end, isUtc: true),
+    );
+  }
+
+  /// Legacy pre-P4.505 temporary number `w_cn_N` / `w_jp_N`.
+  static ({Region region, int number})? parseLegacy(String id) {
+    final match = RegExp(r'^w_([a-z]{2})_(\d+)$').firstMatch(id);
+    if (match == null) {
+      return null;
+    }
+    for (final region in Region.values) {
+      if (region.code.toLowerCase() == match.group(1)) {
+        return (region: region, number: int.parse(match.group(2)!));
+      }
+    }
+    return null;
+  }
+
+  static bool isLegacy(String id) => parseLegacy(id) != null;
+
+  static String _formatServerClock(
+    Region region,
+    DateTime utcInstant, {
+    required bool includeZone,
+  }) {
+    final shifted =
+        utcInstant.toUtc().add(RegionCalendar.serverOffset(region));
+    final y = shifted.year.toString().padLeft(4, '0');
+    final mo = shifted.month.toString().padLeft(2, '0');
+    final d = shifted.day.toString().padLeft(2, '0');
+    final h = shifted.hour.toString().padLeft(2, '0');
+    final mi = shifted.minute.toString().padLeft(2, '0');
+    final seconds = (shifted.second != 0 || shifted.millisecond != 0)
+        ? ':${shifted.second.toString().padLeft(2, '0')}'
+        : '';
+    final zone = includeZone ? ' (${RegionCalendar.timezoneLabel(region)})' : '';
+    return '$y-$mo-$d $h:$mi$seconds$zone';
+  }
+
+  static String formatServerRange({
+    required Region region,
+    required DateTime startUtc,
+    required DateTime endUtc,
+  }) {
+    final start = _formatServerClock(region, startUtc, includeZone: false);
+    final end = _formatServerClock(region, endUtc, includeZone: false);
+    return '$start–$end (${RegionCalendar.timezoneLabel(region)})';
+  }
+
+  /// Player-readable range decoded from a stable choice id's window token, or
+  /// null for legacy/unparseable identities.
+  static String? labelForChoiceWindow(String choiceId) {
+    final windowId = PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
+    if (windowId == null) {
+      return null;
+    }
+    final parsed = parse(windowId);
+    if (parsed == null) {
+      return null;
+    }
+    return formatServerRange(
+      region: parsed.region,
+      startUtc: parsed.startUtc,
+      endUtc: parsed.endUtc,
+    );
+  }
+}
+
+/// Player-readable business range of one compiled window.
+final class PlannerWindowRange {
+  const PlannerWindowRange({
+    required this.id,
+    required this.region,
+    required this.startUtc,
+    required this.endUtc,
+    required this.effectiveStartUtc,
+  });
+
+  final String id;
+  final Region region;
+  final DateTime startUtc;
+  final DateTime endUtc;
+  final DateTime effectiveStartUtc;
+
+  String get label => PlannerWindowIdentity.formatServerRange(
+        region: region,
+        startUtc: startUtc,
+        endUtc: endUtc,
+      );
 }
 
 /// Shared UI/controller/DB-write compatibility predicate for one actual
@@ -134,6 +302,10 @@ final class PlannerProblemContext {
     Map<String, String> teamNames = const <String, String>{},
     Map<String, String> personNames = const <String, String>{},
     Map<String, DateTime> windowDateUtcById = const <String, DateTime>{},
+    Map<String, PlannerWindowRange> windowRangeById =
+        const <String, PlannerWindowRange>{},
+    Map<String, String> legacyChoiceIdAliases = const <String, String>{},
+    Set<String> expiredUserLockIds = const <String>{},
     List<ByproductProjection> byproducts = const <ByproductProjection>[],
     Map<String, String> choiceIdBySignature = const <String, String>{},
     Map<String, PlannerChoiceFormation> choiceFormationById =
@@ -162,6 +334,13 @@ final class PlannerProblemContext {
        windowDateUtcById = Map<String, DateTime>.unmodifiable(
          windowDateUtcById,
        ),
+       windowRangeById = Map<String, PlannerWindowRange>.unmodifiable(
+         windowRangeById,
+       ),
+       legacyChoiceIdAliases = Map<String, String>.unmodifiable(
+         legacyChoiceIdAliases,
+       ),
+       expiredUserLockIds = Set<String>.unmodifiable(expiredUserLockIds),
        byproducts = List<ByproductProjection>.unmodifiable(byproducts),
        choiceIdBySignature = Map<String, String>.unmodifiable(
          choiceIdBySignature,
@@ -211,6 +390,14 @@ final class PlannerProblemContext {
   final Map<String, String> teamNames;
   final Map<String, String> personNames;
   final Map<String, DateTime> windowDateUtcById;
+  /// Original business [start,end) UTC range and its player-readable server
+  /// local label for every current solver window.
+  final Map<String, PlannerWindowRange> windowRangeById;
+  /// Proven legacy stable-choice aliases (old choice id -> new stable id).
+  final Map<String, String> legacyChoiceIdAliases;
+  /// Locks whose complete binding belongs to already-ended windows. They stay
+  /// in draft/history but are excluded from the current solver request.
+  final Set<String> expiredUserLockIds;
   final List<ByproductProjection> byproducts;
   final Map<String, String> choiceIdBySignature;
   /// Actual formation per compiled solver choice identity (stable across
@@ -260,6 +447,9 @@ final class PlannerProblemContext {
       teamNames: teamNames,
       personNames: personNames,
       windowDateUtcById: windowDateUtcById,
+      windowRangeById: windowRangeById,
+      legacyChoiceIdAliases: legacyChoiceIdAliases,
+      expiredUserLockIds: expiredUserLockIds,
       byproducts: byproducts,
       choiceIdBySignature: choiceIdBySignature,
       choiceFormationById: choiceFormationById,
@@ -291,6 +481,8 @@ final class PlannerProblemContext {
   String labelForItem(String id) => itemNames[id] ?? id;
   String labelForEvent(String id) => eventNames[id] ?? id;
   String labelForQuest(String id) => questNames[id] ?? id;
+  String? windowLabelFor(String windowId) =>
+      windowRangeById[windowId]?.label;
   String questNameForChoice(String choiceId, String fallbackId) =>
       choiceQuestNameById[choiceId] ?? labelForQuest(fallbackId);
   String labelForTeam(String id) => teamNames[id] ?? id;
@@ -470,7 +662,10 @@ List<PlannerLegalChoiceOption> plannerLegalChoiceOptions(
       stage?.phase,
       stage?.enemyVersion,
     );
-    final groupLabel = '$questName$stageSuffix · $templateName';
+    final windowLabel = problem.windowLabelFor(choice.window);
+    final groupLabel = windowLabel == null || windowLabel.isEmpty
+        ? '$questName$stageSuffix · $templateName'
+        : '$questName$stageSuffix · $templateName · $windowLabel';
     final groupKey =
         '${choice.event}|${choice.window}|${choice.quest}|'
         '${stage?.phase ?? ''}|${stage?.enemyVersion ?? ''}|'
@@ -618,6 +813,7 @@ final class PlannerStepBreakdown {
     required this.teamId,
     required this.teamName,
     required this.setup,
+    this.windowLabel,
     required this.tea,
     required this.runs,
     required this.apDelta,
@@ -656,6 +852,8 @@ final class PlannerStepBreakdown {
   final String teamId;
   final String teamName;
   final String setup;
+  /// Player-readable server-local [start,end) label for [windowId].
+  final String? windowLabel;
   final bool tea;
   final int runs;
   final int apDelta;

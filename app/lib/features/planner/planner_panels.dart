@@ -447,7 +447,7 @@ final class _StepDetailTile extends StatelessWidget {
     final milestoneText = step.crossedStones
         .map((m) {
           final dateStr = m.estimatedDateUtc == null
-              ? m.windowId
+              ? (step.windowLabel ?? m.windowId)
               : m.estimatedDateUtc!.toIso8601String().substring(0, 10);
           return '${m.personName} +${m.stones}石（$dateStr）';
         })
@@ -533,7 +533,7 @@ final class _StepDetailTile extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              '第 ${step.stepIndex + 1} 段 · ${step.windowId} · ${step.questName} · ${step.teamName}${step.tea ? '（茶壶）' : ''} × ${step.runs} 场',
+              '第 ${step.stepIndex + 1} 段${step.windowLabel == null ? '' : ' · ${step.windowLabel}'} · ${step.questName} · ${step.teamName}${step.tea ? '（茶壶）' : ''} × ${step.runs} 场',
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(fontWeight: FontWeight.w600),
             ),

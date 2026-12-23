@@ -73,12 +73,14 @@ final class _WindowGroup {
     required this.id,
     required this.startUtc,
     required this.endUtc,
+    required this.effectiveStartUtc,
     required this.naturalAp,
   });
 
   final String id;
   final DateTime startUtc;
   final DateTime endUtc;
+  final DateTime effectiveStartUtc;
   int naturalAp;
 }
 
@@ -218,14 +220,15 @@ abstract final class PlannerProblemAssembler {
           return a.enemyVersion.compareTo(b.enemyVersion);
         });
 
-    // Atomic chronological windows from every selected event/quest-phase
-    // boundary, clipped to the explicit planning instant. History before the
-    // instant is never farmable; known future events and future quest phases
-    // keep their remaining intervals.
+    // Business windows are first cut from every selected event/quest-phase
+    // ORIGINAL open/close boundary into stable UTC [start,end) intervals. Only
+    // afterwards is each interval clipped/filtered to the explicit planning
+    // instant. The persistent window identity therefore never depends on
+    // "now", list position or a temporary w_cn_N number.
     final asOfUtc = (runAtUtc ?? DateTime.now()).toUtc();
     final configuredNaturalApByEvent = <DecimalId, int>{};
-    final validEventWindows =
-        <({DecimalId eventId, DateTime start, DateTime end})>[];
+    final originalEventWindowByEvent =
+        <DecimalId, ({DateTime start, DateTime end})>{};
     for (final eventId in selectedIds) {
       final view = viewsById[eventId];
       final window =
@@ -250,8 +253,12 @@ abstract final class PlannerProblemAssembler {
         );
         continue;
       }
-      final effectiveStart = start.isBefore(asOfUtc) ? asOfUtc : start;
-      if (!end.isAfter(effectiveStart)) {
+      final configuredNaturalAp = eventScopeState
+          .rewardConfigFor(eventId)
+          .previewStartingNaturalAp;
+      configuredNaturalApByEvent[eventId] = math.max(0, configuredNaturalAp);
+      originalEventWindowByEvent[eventId] = (start: start, end: end);
+      if (!end.isAfter(asOfUtc)) {
         addIssue(
           'event_window_expired',
           '活动 ${eventId.value} 的可刷时间窗已在规划时点之前结束。',
@@ -259,18 +266,13 @@ abstract final class PlannerProblemAssembler {
         );
         continue;
       }
-      final configuredNaturalAp = eventScopeState
-          .rewardConfigFor(eventId)
-          .previewStartingNaturalAp;
-      configuredNaturalApByEvent[eventId] = math.max(0, configuredNaturalAp);
-      validEventWindows.add(
-        (eventId: eventId, start: effectiveStart, end: end),
-      );
     }
     final questVariantByKey = <String, CatalogQuest>{
       for (final quest in catalog.questVariants) quest.variantKey: quest,
     };
     final questIntervalByProfile = <String, ({DateTime start, DateTime end})>{};
+    final originalQuestIntervalByProfile =
+        <String, ({DateTime start, DateTime end})>{};
     for (final profile in selectedProfiles) {
       final quest =
           questVariantByKey['${profile.questId.value}#p${profile.phase}#${profile.enemyVersion}'];
@@ -285,19 +287,35 @@ abstract final class PlannerProblemAssembler {
       if (interval == null) {
         continue;
       }
-      questIntervalByProfile[_profileKey(profile)] = (
+      final originalInterval = EventScopeFilter.futureFarmingInterval(
+        window: profile.window,
+        quest: quest,
+      );
+      if (originalInterval == null) {
+        continue;
+      }
+      final key = _profileKey(profile);
+      questIntervalByProfile[key] = (
         start: interval.startUtc,
         end: interval.endUtc,
       );
+      originalQuestIntervalByProfile[key] = (
+        start: originalInterval.startUtc,
+        end: originalInterval.endUtc,
+      );
     }
     final cutTimes = <DateTime>{
-      for (final w in validEventWindows) ...<DateTime>[w.start, w.end],
-      for (final interval in questIntervalByProfile.values) ...<DateTime>[
+      for (final w in originalEventWindowByEvent.values) ...<DateTime>[
+        w.start,
+        w.end,
+      ],
+      for (final interval in originalQuestIntervalByProfile.values)
+        ...<DateTime>[
         interval.start,
         interval.end,
       ],
     }.toList()..sort();
-    final atomic =
+    final allAtomic =
         <
           ({
             String id,
@@ -313,12 +331,9 @@ abstract final class PlannerProblemAssembler {
       if (!end.isAfter(start)) {
         continue;
       }
-      if (!end.isAfter(asOfUtc)) {
-        continue;
-      }
       final activeEvents = <DecimalId>{};
       final activeProfiles = <String>{};
-      for (final entry in questIntervalByProfile.entries) {
+      for (final entry in originalQuestIntervalByProfile.entries) {
         final interval = entry.value;
         if (!interval.start.isAfter(start) && !interval.end.isBefore(end)) {
           activeProfiles.add(entry.key);
@@ -328,20 +343,38 @@ abstract final class PlannerProblemAssembler {
       if (activeEvents.isEmpty) {
         continue;
       }
-      atomic.add((
-        id: 'w_${region.code.toLowerCase()}_${atomic.length + 1}',
+      allAtomic.add((
+        id: PlannerWindowIdentity.stableId(
+          region: region,
+          startUtc: start,
+          endUtc: end,
+        ),
         start: start,
         end: end,
-        activeEventIds: activeEvents,
-        activeProfileKeys: activeProfiles,
+        activeEventIds: Set<DecimalId>.unmodifiable(activeEvents),
+        activeProfileKeys: Set<String>.unmodifiable(activeProfiles),
       ));
     }
+    // Original business boundaries are fixed above; only now drop windows
+    // that have already ended and clip the still-active window to "now".
+    final atomic = <({
+      String id,
+      DateTime start,
+      DateTime end,
+      Set<DecimalId> activeEventIds,
+      Set<String> activeProfileKeys,
+    })>[
+      for (final interval in allAtomic)
+        if (interval.end.isAfter(asOfUtc)) interval,
+    ];
     final windows = <_WindowGroup>[
       for (final interval in atomic)
         _WindowGroup(
           id: interval.id,
           startUtc: interval.start,
           endUtc: interval.end,
+          effectiveStartUtc:
+              interval.start.isBefore(asOfUtc) ? asOfUtc : interval.start,
           naturalAp: 0,
         ),
     ];
@@ -979,7 +1012,134 @@ abstract final class PlannerProblemAssembler {
       for (final candidate in candidates) candidate.choiceId,
     };
     final compiledLocks = <SolverLock>[];
+    final resolvedUserLocks = <RunLockSpec>[];
+    final legacyChoiceIdAliases = <String, String>{};
+    final expiredUserLockIds = <String>{};
     ShebaError? hardConstraintError;
+    String? choiceProfileKey(String choiceId) {
+      String? eventId;
+      String? questId;
+      String? phase;
+      String? enemyVersion;
+      for (final token in choiceId.split('|')) {
+        if (token.startsWith('e:')) {
+          eventId = token.substring(2);
+        } else if (token.startsWith('q:')) {
+          questId = token.substring(2);
+        } else if (token.startsWith('p:')) {
+          phase = token.substring(2);
+        } else if (token.startsWith('v:')) {
+          enemyVersion = token.substring(2);
+        }
+      }
+      if (eventId == null ||
+          questId == null ||
+          phase == null ||
+          enemyVersion == null) {
+        return null;
+      }
+      return '$eventId|$questId|$phase|$enemyVersion';
+    }
+
+    ({
+      String? stableChoiceId,
+      bool expired,
+      bool legacyAmbiguous,
+      bool missing,
+      String? aliasFrom,
+      String? aliasTo,
+    }) resolveLockChoice(String choiceId) {
+      final windowId = PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
+      if (windowId == null) {
+        return (
+          stableChoiceId: null,
+          expired: false,
+          legacyAmbiguous: false,
+          missing: true,
+          aliasFrom: null,
+          aliasTo: null,
+        );
+      }
+      final parsedWindow = PlannerWindowIdentity.parse(windowId);
+      if (parsedWindow != null) {
+        final businessWindow = allAtomic
+            .where((window) => window.id == windowId)
+            .firstOrNull;
+        final expired = businessWindow != null
+            ? !businessWindow.end.isAfter(asOfUtc)
+            : !parsedWindow.endUtc.isAfter(asOfUtc);
+        return (
+          stableChoiceId: choiceId,
+          expired: expired,
+          legacyAmbiguous: false,
+          missing: !expired && !legalChoiceIds.contains(choiceId),
+          aliasFrom: null,
+          aliasTo: null,
+        );
+      }
+      final legacy = PlannerWindowIdentity.parseLegacy(windowId);
+      if (legacy == null) {
+        return (
+          stableChoiceId: null,
+          expired: false,
+          legacyAmbiguous: false,
+          missing: true,
+          aliasFrom: null,
+          aliasTo: null,
+        );
+      }
+      final profileKey = choiceProfileKey(choiceId);
+      if (profileKey == null) {
+        return (
+          stableChoiceId: null,
+          expired: false,
+          legacyAmbiguous: true,
+          missing: false,
+          aliasFrom: null,
+          aliasTo: null,
+        );
+      }
+      final candidateIndices = <int>[];
+      for (var i = 0; i < allAtomic.length; i++) {
+        final index = i + 1;
+        if (index < legacy.number) {
+          continue;
+        }
+        final window = allAtomic[i];
+        final parsed = PlannerWindowIdentity.parse(window.id);
+        if (parsed == null || parsed.region != legacy.region) {
+          continue;
+        }
+        if (!window.activeProfileKeys.contains(profileKey)) {
+          continue;
+        }
+        candidateIndices.add(i);
+      }
+      if (candidateIndices.length != 1) {
+        return (
+          stableChoiceId: null,
+          expired: false,
+          legacyAmbiguous: true,
+          missing: false,
+          aliasFrom: null,
+          aliasTo: null,
+        );
+      }
+      final targetWindow = allAtomic[candidateIndices.single];
+      final stableId =
+          PlannerChoiceIdentity.withWindowId(choiceId, targetWindow.id);
+      final expired = !targetWindow.end.isAfter(asOfUtc);
+      final legal = legalChoiceIds.contains(stableId);
+      return (
+        stableChoiceId: stableId,
+        expired: expired,
+        legacyAmbiguous: false,
+        missing: !expired && !legal,
+        aliasFrom: choiceId,
+        aliasTo: stableId,
+      );
+    }
+
     if (preservedUserLocks.isEmpty) {
       compiledLocks.addAll(preservedLocks);
     } else {
@@ -987,19 +1147,91 @@ abstract final class PlannerProblemAssembler {
         final completed = completedRunsByLockId == null
             ? spec.completedRuns
             : (completedRunsByLockId[spec.lockId] ?? 0);
-        if (spec.maxTotalRuns != null && completed > spec.maxTotalRuns!) {
+        final resolvedIds = <String>[];
+        final activeIds = <String>[];
+        final missing = <String>[];
+        var hasExpiredBinding = false;
+        var hasLegacyAmbiguity = false;
+        for (final choiceId in spec.choiceIds) {
+          final resolved = resolveLockChoice(choiceId);
+          if (resolved.aliasFrom != null && resolved.aliasTo != null) {
+            legacyChoiceIdAliases[resolved.aliasFrom!] = resolved.aliasTo!;
+          }
+          if (resolved.legacyAmbiguous) {
+            hasLegacyAmbiguity = true;
+            resolvedIds.add(choiceId);
+            continue;
+          }
+          final stableId = resolved.stableChoiceId;
+          if (stableId != null && !resolvedIds.contains(stableId)) {
+            resolvedIds.add(stableId);
+          }
+          if (resolved.expired) {
+            hasExpiredBinding = true;
+            continue;
+          }
+          if (resolved.missing) {
+            missing.add(choiceId);
+            continue;
+          }
+          if (stableId != null) {
+            activeIds.add(stableId);
+          }
+        }
+        final effectiveUserChoiceIds =
+            resolvedIds.isEmpty ? spec.choiceIds : resolvedIds;
+        try {
+          resolvedUserLocks.add(
+            RunLockSpec(
+              lockId: spec.lockId,
+              choiceIds: effectiveUserChoiceIds,
+              minTotalRuns: spec.minTotalRuns,
+              maxTotalRuns: spec.maxTotalRuns,
+              completedRuns: spec.completedRuns,
+              label: spec.label,
+            ),
+          );
+        } on ShebaError {
+          resolvedUserLocks.add(spec);
+        }
+        if (hasLegacyAmbiguity) {
           hardConstraintError ??= ShebaError(
             kind: ShebaFailureKind.inputConflict,
             summary:
-                '锁「${spec.label ?? spec.lockId}」已完成 $completed 场，已超过上限 ${spec.maxTotalRuns} 场，请核对实际进度或编辑上限。',
-            causeCode: 'optimizer.completed_exceeds_lock_max',
+                '锁「${spec.label ?? spec.lockId}」绑定的时段来自旧版编号，无法唯一确认对应时间窗，请重新选择该锁对应的起止时段并保存。',
+            causeCode: 'optimizer.lock_legacy_window_reselect_required',
+            diagnosticDetail: '${spec.lockId}: ${spec.choiceIds.join(', ')}',
           );
           continue;
         }
-        final missing = <String>[
-          for (final choiceId in spec.choiceIds)
-            if (!legalChoiceIds.contains(choiceId)) choiceId,
-        ];
+        if (activeIds.isEmpty) {
+          if (missing.isNotEmpty) {
+            if (candidateGenerationTruncated) {
+              hardConstraintError ??= ShebaError(
+                kind: ShebaFailureKind.noFeasibleFoundYet,
+                summary:
+                    '锁「${spec.label ?? spec.lockId}」绑定的候选当前未出现在截断后的候选域中，不能据此证明不可行，请放宽条件重算或重选锁。',
+                causeCode: 'optimizer.lock_choice_unverified_due_truncation',
+                diagnosticDetail: '${spec.lockId}: ${missing.join(', ')}',
+              );
+            } else {
+              hardConstraintError ??= ShebaError(
+                kind: ShebaFailureKind.inputConflict,
+                summary:
+                    '锁「${spec.label ?? spec.lockId}」绑定的配置已不在当前合法候选中，请重新选择锁定的关卡/模板/编成配置。',
+                causeCode: 'optimizer.lock_choice_unavailable',
+                diagnosticDetail: '${spec.lockId}: ${missing.join(', ')}',
+              );
+            }
+          } else if (hasExpiredBinding) {
+            // The entire bound configuration belongs to an already-ended
+            // business window. Preserve the lock and execution facts, but it
+            // is no longer part of the current request and never transfers to
+            // a successor window.
+            expiredUserLockIds.add(spec.lockId);
+          }
+          continue;
+        }
         if (missing.isNotEmpty) {
           if (candidateGenerationTruncated) {
             hardConstraintError ??= ShebaError(
@@ -1020,10 +1252,19 @@ abstract final class PlannerProblemAssembler {
           }
           continue;
         }
+        if (spec.maxTotalRuns != null && completed > spec.maxTotalRuns!) {
+          hardConstraintError ??= ShebaError(
+            kind: ShebaFailureKind.inputConflict,
+            summary:
+                '锁「${spec.label ?? spec.lockId}」已完成 $completed 场，已超过上限 ${spec.maxTotalRuns} 场，请核对实际进度或编辑上限。',
+            causeCode: 'optimizer.completed_exceeds_lock_max',
+          );
+          continue;
+        }
         try {
           final effective = RunLockSpec(
             lockId: spec.lockId,
-            choiceIds: spec.choiceIds,
+            choiceIds: activeIds,
             minTotalRuns: spec.minTotalRuns,
             maxTotalRuns: spec.maxTotalRuns,
             completedRuns: completed,
@@ -1259,7 +1500,18 @@ abstract final class PlannerProblemAssembler {
         servant.bondGroupId.value: servant.name,
     };
     final windowDateUtcById = <String, DateTime>{
-      for (final window in orderedWindows) window.id: window.startUtc,
+      for (final window in orderedWindows)
+        window.id: window.effectiveStartUtc,
+    };
+    final windowRangeById = <String, PlannerWindowRange>{
+      for (final window in orderedWindows)
+        window.id: PlannerWindowRange(
+          id: window.id,
+          region: region,
+          startUtc: window.startUtc,
+          endUtc: window.endUtc,
+          effectiveStartUtc: window.effectiveStartUtc,
+        ),
     };
     final choiceIdBySignature = <String, String>{
       for (final entry in candidateMeta)
@@ -1312,6 +1564,9 @@ abstract final class PlannerProblemAssembler {
       teamNames: teamNames,
       personNames: personNames,
       windowDateUtcById: windowDateUtcById,
+      windowRangeById: windowRangeById,
+      legacyChoiceIdAliases: legacyChoiceIdAliases,
+      expiredUserLockIds: expiredUserLockIds,
       byproducts: bundle.byproductsByItemId.values.toList(growable: false),
       choiceIdBySignature: choiceIdBySignature,
       choiceFormationById: choiceFormationById,
@@ -1319,7 +1574,7 @@ abstract final class PlannerProblemAssembler {
       choiceEnemyVersionById: choiceEnemyVersionById,
       choiceQuestNameById: choiceQuestNameById,
       materialBaselines: materialBaselines,
-      userLocks: preservedUserLocks,
+      userLocks: resolvedUserLocks,
       scriptAttachments: preservedScriptAttachments,
       rewardBranches: rewardBranchOptions,
       rewardBranchesTruncated: rewardBranchesTruncated,
