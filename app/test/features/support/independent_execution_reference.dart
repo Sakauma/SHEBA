@@ -299,9 +299,17 @@ RefLedgerOutcome refSettleLedger({
         if (effectiveRows[positiveIndex].stepId == negative.stepId)
           positiveIndex,
     ];
-    candidateByNegative[negativeIndex] = exact.isNotEmpty
-        ? exact
-        : targetPositives;
+    final pool = exact.isNotEmpty ? exact : targetPositives;
+    final compatible = <int>[
+      for (final positiveIndex in pool)
+        if (effectiveRows[positiveIndex].delta == -negative.delta)
+          positiveIndex,
+    ];
+    if (compatible.isEmpty) {
+      conflict = true;
+      continue;
+    }
+    candidateByNegative[negativeIndex] = compatible;
   }
   if (conflict) {
     return RefLedgerOutcome(
@@ -318,22 +326,13 @@ RefLedgerOutcome refSettleLedger({
     );
   }
 
-  // Enumerate injective assignments of negatives to positive sources. Keep
-  // only maximum-cardinality matchings; an unmatched surplus negative is an
-  // idempotent duplicate, never a second subtraction.
+  // Every distinct negative operation must match one compatible original row.
+  // Operation-key retries were already deduplicated above.
   final matchings = <Map<int, int>>[];
   final current = <int, int>{};
-  var best = 0;
   void visit(int depth, Set<int> used) {
     if (depth == negatives.length) {
-      if (current.length > best) {
-        best = current.length;
-        matchings
-          ..clear()
-          ..add(Map<int, int>.of(current));
-      } else if (current.length == best) {
-        matchings.add(Map<int, int>.of(current));
-      }
+      matchings.add(Map<int, int>.of(current));
       return;
     }
     final negativeIndex = negatives[depth];
@@ -346,15 +345,23 @@ RefLedgerOutcome refSettleLedger({
       used.remove(positiveIndex);
       current.remove(negativeIndex);
     }
-    // Allow skipping only as a surplus/duplicate candidate; maximum filter
-    // removes assignments that skip while a distinct source remained.
-    visit(depth + 1, used);
   }
 
   visit(0, <int>{});
-  final maximumMatchings = matchings
-      .where((matching) => matching.length == best)
-      .toList(growable: false);
+  if (matchings.isEmpty) {
+    return RefLedgerOutcome(
+      net: net,
+      doneCertain: const {},
+      unresolvedLocks: locks.keys.toSet(),
+      ambiguousSource: false,
+      reversedSource: null,
+      nextUndo: null,
+      conflict: true,
+      adoptionAllowed: false,
+      rowCount: effectiveRows.length,
+      matchingCount: 0,
+    );
+  }
 
   final assignmentOutcomes = <String, Set<int>>{
     for (final lockId in locks.keys) lockId: <int>{},
@@ -362,7 +369,7 @@ RefLedgerOutcome refSettleLedger({
   final assignedSourcesByNegative = <int, Set<int>>{
     for (final negativeIndex in negatives) negativeIndex: <int>{},
   };
-  for (final matching in maximumMatchings) {
+  for (final matching in matchings) {
     for (final entry in matching.entries) {
       assignedSourcesByNegative[entry.key]!.add(entry.value);
     }
@@ -441,6 +448,6 @@ RefLedgerOutcome refSettleLedger({
     conflict: false,
     adoptionAllowed: unresolvedLocks.isEmpty,
     rowCount: effectiveRows.length,
-    matchingCount: maximumMatchings.length,
+    matchingCount: matchings.length,
   );
 }
