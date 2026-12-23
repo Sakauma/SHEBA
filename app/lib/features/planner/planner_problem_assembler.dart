@@ -1363,13 +1363,11 @@ abstract final class PlannerProblemAssembler {
           : (duplicateEventId || ambiguousLegacyEvidence
                 ? identityKey
                 : event.eventId);
-      executionEvidence[storageKey] = PlannerExecutionChoicesEvidence(
+      executionEvidence[storageKey] = PlannerLockAccounting.mergeEvidence(
         sourceChoiceId: raw,
-        possibleChoiceIds: mergedPossible,
-        confirmedChoiceId:
-            confirmed != null && mergedPossible.contains(confirmed)
-            ? confirmed
-            : null,
+        existing: existing,
+        additionalPossibleChoiceIds: mergedPossible,
+        confirmedChoiceId: confirmed,
       );
     }
 

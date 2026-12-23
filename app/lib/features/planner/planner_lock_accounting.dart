@@ -107,6 +107,56 @@ abstract final class PlannerLockAccounting {
   static bool _overlaps(_Interval a, _Interval b) =>
       a.start.isBefore(b.end) && b.start.isBefore(a.end);
 
+  /// Single persistence normalization for execution-choice evidence.
+  ///
+  /// Candidate lists only grow; a prior confirmation is retained only when it
+  /// is a stable choice of the same business configuration inside the raw
+  /// stable interval (a legacy raw id has no interval of its own, so a valid
+  /// stable confirmation itself is the proven upper bound). This helper is
+  /// shared by assembly, settlement expansion and draft persistence so none of
+  /// them can drop or silently expand a confirmation differently.
+  static PlannerExecutionChoicesEvidence mergeEvidence({
+    required String sourceChoiceId,
+    PlannerExecutionChoicesEvidence? existing,
+    PlannerExecutionChoicesEvidence? incoming,
+    Iterable<String> additionalPossibleChoiceIds = const <String>[],
+    String? confirmedChoiceId,
+  }) {
+    final raw = sourceChoiceId.trim().isNotEmpty
+        ? sourceChoiceId.trim()
+        : ((existing?.sourceChoiceId.trim().isNotEmpty ?? false)
+              ? existing!.sourceChoiceId.trim()
+              : (incoming?.sourceChoiceId.trim() ?? ''));
+    final possible = <String>{
+      ...?existing?.possibleChoiceIds,
+      ...?incoming?.possibleChoiceIds,
+      ...additionalPossibleChoiceIds,
+    }..removeWhere((id) => id.trim().isEmpty);
+    final sortedPossible = possible.toList()..sort();
+    final configKey = _configKey(raw);
+    final confirmedRaw =
+        (confirmedChoiceId ??
+                existing?.confirmedChoiceId ??
+                incoming?.confirmedChoiceId)
+            ?.trim();
+    final rawInterval = configKey == null
+        ? null
+        : _stableIntervalFor(raw, configKey);
+    final confirmedInterval = confirmedRaw == null ||
+            confirmedRaw.isEmpty ||
+            configKey == null
+        ? null
+        : _stableIntervalFor(confirmedRaw, configKey);
+    final confirmedValid =
+        confirmedInterval != null &&
+        (rawInterval == null || _contains(rawInterval, confirmedInterval));
+    return PlannerExecutionChoicesEvidence(
+      sourceChoiceId: raw,
+      possibleChoiceIds: sortedPossible,
+      confirmedChoiceId: confirmedValid ? confirmedRaw : null,
+    );
+  }
+
   static List<_Interval> _mergeConnected(List<_Interval> input) {
     if (input.isEmpty) {
       return const <_Interval>[];
@@ -673,18 +723,10 @@ abstract final class PlannerLockAccounting {
         sourceChoiceId: raw,
         evidence: stored,
       );
-      final mergedPossible = <String>{
-        ...?stored?.possibleChoiceIds,
-        ...selectable,
-      }.toList()..sort();
-      final confirmed = stored?.confirmedChoiceId;
-      final confirmedValid = confirmed != null &&
-          confirmed.trim().isNotEmpty &&
-          _stableIntervalFor(confirmed.trim(), _configKey(raw) ?? '') != null;
-      final expanded = PlannerExecutionChoicesEvidence(
+      final expanded = mergeEvidence(
         sourceChoiceId: raw,
-        possibleChoiceIds: mergedPossible,
-        confirmedChoiceId: confirmedValid ? confirmed : null,
+        existing: stored,
+        additionalPossibleChoiceIds: selectable,
       );
       if (stored != null || ambiguousLegacyEvidence || selectable.length > 1) {
         matchedEvidenceByExecutionKey[key] = expanded;
@@ -858,17 +900,10 @@ abstract final class PlannerLockAccounting {
         sourceChoiceId: raw,
         evidence: entry.value,
       );
-      final merged = <String>{
-        ...entry.value.possibleChoiceIds,
-        ...selectable,
-      }.toList()..sort();
-      final confirmed = entry.value.confirmedChoiceId;
-      evidenceByStorageKey[entry.key] = PlannerExecutionChoicesEvidence(
+      evidenceByStorageKey[entry.key] = mergeEvidence(
         sourceChoiceId: entry.value.sourceChoiceId,
-        possibleChoiceIds: merged,
-        confirmedChoiceId: confirmed != null && confirmed.isNotEmpty
-            ? confirmed
-            : null,
+        existing: entry.value,
+        additionalPossibleChoiceIds: selectable,
       );
     }
 

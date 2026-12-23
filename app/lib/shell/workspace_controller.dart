@@ -714,7 +714,11 @@ final class WorkspaceController extends ChangeNotifier {
     if (evidence.confirmedChoiceId == chosen) {
       return true;
     }
-    final confirmedEvidence = evidence.copyWith(confirmedChoiceId: chosen);
+    final confirmedEvidence = PlannerLockAccounting.mergeEvidence(
+      sourceChoiceId: evidence.sourceChoiceId,
+      existing: evidence,
+      confirmedChoiceId: chosen,
+    );
     await updateActivePlanDraft((draft) {
       final current = draft.executionChoiceEvidenceByEventId;
       final storageKey = current.containsKey(identityKey)
@@ -1770,21 +1774,12 @@ final class WorkspaceController extends ChangeNotifier {
         evidence[entry.key] = entry.value;
         continue;
       }
-      final mergedPossible = <String>{
-        ...prior.possibleChoiceIds,
-        ...entry.value.possibleChoiceIds,
-      }.toList()..sort();
-      final confirmed =
-          prior.confirmedChoiceId ?? entry.value.confirmedChoiceId;
-      evidence[entry.key] = PlannerExecutionChoicesEvidence(
+      evidence[entry.key] = PlannerLockAccounting.mergeEvidence(
         sourceChoiceId: prior.sourceChoiceId.isNotEmpty
             ? prior.sourceChoiceId
             : entry.value.sourceChoiceId,
-        possibleChoiceIds: mergedPossible,
-        confirmedChoiceId:
-            confirmed != null && mergedPossible.contains(confirmed)
-            ? confirmed
-            : null,
+        existing: prior,
+        incoming: entry.value,
       );
     }
     if (_sameStringMap(aliases, draft.legacyChoiceIdAliases) &&
