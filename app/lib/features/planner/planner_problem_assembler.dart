@@ -1117,6 +1117,45 @@ abstract final class PlannerProblemAssembler {
       }.toList()..sort();
     }
 
+    // A stable execution recorded on an earlier whole window keeps every
+    // business configuration token. When the selected event scope later
+    // splits that original interval along effective boundaries, each piece is
+    // a possible factual time window for the same execution. Expired pieces
+    // and pieces outside the current lock remain in the candidate set: the
+    // split boundary changes the window identity, not what configuration was
+    // played.
+    List<String> possibleStableTargets(String choiceId) {
+      final windowId = PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
+      final parsed = windowId == null
+          ? null
+          : PlannerWindowIdentity.parse(windowId);
+      if (parsed == null) {
+        return <String>[choiceId];
+      }
+      final points = <DateTime>{
+        parsed.startUtc,
+        parsed.endUtc,
+        for (final cut in cutTimes)
+          if (cut.isAfter(parsed.startUtc) && cut.isBefore(parsed.endUtc)) cut,
+      }.toList()..sort();
+      final result = <String>{};
+      for (var i = 0; i + 1 < points.length; i++) {
+        if (!points[i + 1].isAfter(points[i])) {
+          continue;
+        }
+        final pieceId = PlannerWindowIdentity.stableId(
+          region: parsed.region,
+          startUtc: points[i],
+          endUtc: points[i + 1],
+        );
+        result.add(PlannerChoiceIdentity.withWindowId(choiceId, pieceId));
+      }
+      if (result.isEmpty) {
+        result.add(choiceId);
+      }
+      return result.toList()..sort();
+    }
+
     String? proveLegacyTarget(String choiceId) {
       final targets = possibleLegacyTargets(choiceId);
       return targets.length == 1 ? targets.single : null;
@@ -1258,6 +1297,12 @@ abstract final class PlannerProblemAssembler {
     final executionEvidence = <String, PlannerExecutionChoicesEvidence>{
       ...preservedExecutionChoiceEvidence,
     };
+    final distinctIdentitiesByEventId = <String, Set<String>>{};
+    for (final event in executionEvents) {
+      distinctIdentitiesByEventId
+          .putIfAbsent(event.eventId, () => <String>{})
+          .add(PlannerExecutionKeys.encode(event.stepId, event.eventId));
+    }
     for (final event in executionEvents) {
       if (event.runsDelta <= 0) {
         continue;
@@ -1266,18 +1311,46 @@ abstract final class PlannerProblemAssembler {
       if (raw.isEmpty) {
         continue;
       }
-      final existingRaw = executionEvidence[event.eventId];
-      final existing =
-          existingRaw != null && existingRaw.sourceChoiceId.trim() == raw
-          ? existingRaw
-          : null;
+      final identityKey = PlannerExecutionKeys.encode(
+        event.stepId,
+        event.eventId,
+      );
+      final exactRaw = executionEvidence[identityKey];
+      final plainRaw = executionEvidence[event.eventId];
+      final duplicateEventId =
+          (distinctIdentitiesByEventId[event.eventId]?.length ?? 0) > 1;
+      PlannerExecutionChoicesEvidence? existing;
+      var ambiguousLegacyEvidence = false;
+      if (exactRaw != null && exactRaw.sourceChoiceId.trim() == raw) {
+        existing = exactRaw;
+        if (duplicateEventId &&
+            identityKey != event.eventId &&
+            plainRaw != null &&
+            (exactRaw.confirmedChoiceId == null ||
+                exactRaw.confirmedChoiceId!.isEmpty)) {
+          ambiguousLegacyEvidence = true;
+        }
+      } else if (plainRaw != null) {
+        if (!duplicateEventId) {
+          if (plainRaw.sourceChoiceId.trim() == raw) {
+            existing = plainRaw;
+          }
+        } else {
+          // A legacy single-event-id entry cannot say which step's row it was
+          // about. Never apply it to the first row or copy it to every row.
+          ambiguousLegacyEvidence = true;
+        }
+      }
       final computed = <String>[
         if (PlannerLockAccounting.isLegacyChoiceId(raw))
           ...possibleLegacyTargets(raw)
         else
-          raw,
+          ...possibleStableTargets(raw),
       ];
-      if (existing == null && !PlannerLockAccounting.isLegacyChoiceId(raw)) {
+      if (existing == null &&
+          !PlannerLockAccounting.isLegacyChoiceId(raw) &&
+          computed.length <= 1 &&
+          !ambiguousLegacyEvidence) {
         continue;
       }
       final mergedPossible = <String>{
@@ -1285,7 +1358,12 @@ abstract final class PlannerProblemAssembler {
         ...computed,
       }.toList()..sort();
       final confirmed = existing?.confirmedChoiceId;
-      executionEvidence[event.eventId] = PlannerExecutionChoicesEvidence(
+      final storageKey = exactRaw != null && identityKey != event.eventId
+          ? identityKey
+          : (duplicateEventId || ambiguousLegacyEvidence
+                ? identityKey
+                : event.eventId);
+      executionEvidence[storageKey] = PlannerExecutionChoicesEvidence(
         sourceChoiceId: raw,
         possibleChoiceIds: mergedPossible,
         confirmedChoiceId:
@@ -1383,12 +1461,13 @@ abstract final class PlannerProblemAssembler {
         evidenceByEventId: executionEvidence,
       );
       if (executionEvents.isEmpty && completedRunsByLockId != null) {
-        settlement = PlannerExecutionSettlement(
-          completedByLockId: completedRunsByLockId,
-          decisionsByEventId: settlement.decisionsByEventId,
-          pendingReviewEventIds: settlement.pendingReviewEventIds,
-          evidenceByEventId: executionEvidence,
-        );
+      settlement = PlannerExecutionSettlement(
+        completedByLockId: completedRunsByLockId,
+        decisionsByExecutionKey: settlement.decisionsByExecutionKey,
+        pendingReviewExecutionKeys: settlement.pendingReviewExecutionKeys,
+        evidenceByExecutionKey: settlement.evidenceByExecutionKey,
+        evidenceByStorageKey: settlement.evidenceByStorageKey,
+      );
       }
       final completedByLock = executionEvents.isNotEmpty
           ? settlement.completedByLockId
@@ -1485,17 +1564,19 @@ abstract final class PlannerProblemAssembler {
           hardConstraintError ??= error;
         }
       }
-      final hasBlockingExecutionReview = settlement.decisionsByEventId.entries
-          .any(
-            (entry) =>
-                settlement.pendingReviewEventIds.contains(entry.key) &&
-                entry.value.byLockId.entries.any(
-                  (lockEntry) =>
-                      lockEntry.value ==
-                          PlannerExecutionLockCoverage.reviewRequired &&
-                      !expiredUserLockIds.contains(lockEntry.key),
-                ),
-          );
+      final hasBlockingExecutionReview =
+          settlement.pendingReviewExecutionKeys.any((key) {
+            final decision = settlement.decisionsByExecutionKey[key];
+            if (decision == null) {
+              return false;
+            }
+            return decision.byLockId.entries.any(
+              (lockEntry) =>
+                  lockEntry.value ==
+                      PlannerExecutionLockCoverage.reviewRequired &&
+                  !expiredUserLockIds.contains(lockEntry.key),
+            );
+          });
       if (hasBlockingExecutionReview) {
         hardConstraintError ??= ShebaError(
           kind: ShebaFailureKind.inputConflict,

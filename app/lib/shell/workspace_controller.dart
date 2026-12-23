@@ -396,6 +396,18 @@ final class WorkspaceController extends ChangeNotifier {
     }
   }
 
+  /// Execution progress is part of the assembled problem's settlement. Drop
+  /// only this plan's cached assembly after the ledger changes so the next
+  /// read compiles the latest ledger once, while still keeping the current
+  /// plan revision and script attachments as assembly inputs.
+  void _invalidateDraftAssemblyAfterLedgerChange(String planId) {
+    _draftAssembliesByPlanId.remove(planId);
+    _draftSelectionByPlanId.remove(planId);
+    _draftEpochByPlanId.remove(planId);
+    _draftAssemblyAnchorByPlanId.remove(planId);
+    _draftAssemblyValidUntilByPlanId.remove(planId);
+  }
+
   /// Allocates a fresh persisted-monotonic execution operation id. Callers
   /// performing a retry of the same operation MUST pass this same id back to
   /// [recordActivePlanProgress]; a new user operation allocates a new id.
@@ -507,18 +519,26 @@ final class WorkspaceController extends ChangeNotifier {
       accountKey: key,
       planId: tab.key.instanceUuid,
     );
-    final eventById = <String, ExecutionProgressEvent>{};
+    final eventByIdentity = <String, ExecutionProgressEvent>{};
+    final identitiesByEventId = <String, Set<String>>{};
     for (final event in planEvents) {
-      eventById.putIfAbsent(event.eventId, () => event);
+      final identityKey = PlannerExecutionKeys.encode(
+        event.stepId,
+        event.eventId,
+      );
+      eventByIdentity.putIfAbsent(identityKey, () => event);
+      identitiesByEventId
+          .putIfAbsent(event.eventId, () => <String>{})
+          .add(identityKey);
     }
     final optionById = <String, PlannerLegalChoiceOption>{
       for (final option in plannerLegalChoiceOptions(problem))
         option.choiceId: option,
     };
     final items = <PlannerExecutionReviewItem>[];
-    for (final eventId in settlement.pendingReviewEventIds) {
-      final event = eventById[eventId];
-      final decision = settlement.decisionsByEventId[eventId];
+    for (final executionKey in settlement.pendingReviewExecutionKeys) {
+      final event = eventByIdentity[executionKey];
+      final decision = settlement.decisionsByExecutionKey[executionKey];
       if (event == null || decision == null) {
         continue;
       }
@@ -556,6 +576,10 @@ final class WorkspaceController extends ChangeNotifier {
           teamName: teamName,
           choices: choices,
           affectedLockIds: decision.reviewLockIds,
+          reviewKey:
+              (identitiesByEventId[event.eventId]?.length ?? 1) <= 1
+              ? event.eventId
+              : executionKey,
         ),
       );
     }
@@ -597,19 +621,77 @@ final class WorkspaceController extends ChangeNotifier {
   /// choice actually happened. The original execution row is never modified.
   Future<bool> confirmLegacyExecutionAttribution({
     required String eventId,
+    String? stepId,
     required String choiceId,
   }) async {
     final key = _activeAccountKey;
-    final tab = activeTab;
-    if (key == null || tab == null || tab.planDraft == null) {
+    final initialTab = activeTab;
+    if (key == null || initialTab == null || initialTab.planDraft == null) {
       return false;
     }
     _hydrateExecutionLedger(key);
     final problem = _problemForActiveDraft(key);
     final settlement = problem?.executionSettlement;
-    final evidence =
-        settlement?.evidenceByEventId[eventId] ??
-        tab.planDraft!.executionChoiceEvidenceByEventId[eventId];
+    final tab = activeTab;
+    if (tab == null || tab.planDraft == null) {
+      return false;
+    }
+    final events = _executionLedger.listForPlan(
+      accountKey: key,
+      planId: tab.key.instanceUuid,
+    );
+    final identityCounts = <String, Set<String>>{};
+    for (final candidate in events) {
+      identityCounts
+          .putIfAbsent(candidate.eventId, () => <String>{})
+          .add(
+            PlannerExecutionKeys.encode(
+              candidate.stepId,
+              candidate.eventId,
+            ),
+          );
+    }
+    final matches = events
+        .where(
+          (candidate) =>
+              candidate.eventId == eventId &&
+              (stepId == null || candidate.stepId == stepId) &&
+              candidate.runsDelta > 0,
+        )
+        .toList();
+    if (matches.length != 1) {
+      return false;
+    }
+    final event = matches.single;
+    final identityKey = PlannerExecutionKeys.encode(
+      event.stepId,
+      event.eventId,
+    );
+    PlannerExecutionChoicesEvidence? evidence = settlement?.evidenceFor(
+      event.stepId,
+      event.eventId,
+    );
+    if (evidence == null) {
+      final decision = settlement?.decisionFor(event.stepId, event.eventId);
+      if (decision != null &&
+          decision.possibleChoiceIds.isNotEmpty &&
+          decision.sourceChoiceId.trim() == event.actualChoiceId.trim()) {
+        evidence = PlannerExecutionChoicesEvidence(
+          sourceChoiceId: decision.sourceChoiceId,
+          possibleChoiceIds: decision.possibleChoiceIds,
+        );
+      }
+    }
+    if (evidence == null) {
+      final draftEvidence = tab.planDraft!.executionChoiceEvidenceByEventId;
+      final exact = draftEvidence[identityKey];
+      final plain = draftEvidence[event.eventId];
+      if (exact != null) {
+        evidence = exact;
+      } else if ((identityCounts[event.eventId]?.length ?? 0) <= 1) {
+        evidence = plain;
+      }
+    }
     if (evidence == null || evidence.sourceChoiceId.trim().isEmpty) {
       return false;
     }
@@ -617,28 +699,30 @@ final class WorkspaceController extends ChangeNotifier {
     if (chosen.isEmpty || !evidence.possibleChoiceIds.contains(chosen)) {
       return false;
     }
-    final events = _executionLedger.listForPlan(
-      accountKey: key,
-      planId: tab.key.instanceUuid,
-    );
-    final event = events
-        .where((candidate) => candidate.eventId == eventId)
-        .firstOrNull;
-    if (event == null ||
-        event.runsDelta <= 0 ||
-        event.actualChoiceId.trim() != evidence.sourceChoiceId.trim()) {
+    if (event.actualChoiceId.trim() != evidence.sourceChoiceId.trim()) {
       return false;
     }
     if (evidence.confirmedChoiceId == chosen) {
       return true;
     }
-    final next = <String, PlannerExecutionChoicesEvidence>{
-      ...tab.planDraft!.executionChoiceEvidenceByEventId,
-      eventId: evidence.copyWith(confirmedChoiceId: chosen),
-    };
-    await updateActivePlanDraft(
-      (draft) => draft.copyWith(executionChoiceEvidenceByEventId: next),
-    );
+    final confirmedEvidence = evidence.copyWith(confirmedChoiceId: chosen);
+    await updateActivePlanDraft((draft) {
+      final current = draft.executionChoiceEvidenceByEventId;
+      final storageKey = current.containsKey(identityKey)
+          ? identityKey
+          : PlannerExecutionKeys.storageKeyFor(
+              stepId: event.stepId,
+              eventId: event.eventId,
+              events: events,
+            );
+      return draft.copyWith(
+        executionChoiceEvidenceByEventId: <String,
+            PlannerExecutionChoicesEvidence>{
+          ...current,
+          storageKey: confirmedEvidence,
+        },
+      );
+    });
     return true;
   }
 
@@ -889,6 +973,7 @@ final class WorkspaceController extends ChangeNotifier {
       return false;
     }
     _allocatedExecutionOperations.remove(resolvedEventId);
+    _invalidateDraftAssemblyAfterLedgerChange(planId);
     await replanActiveTabFromLatestSnapshot();
     return true;
   }
@@ -917,12 +1002,15 @@ final class WorkspaceController extends ChangeNotifier {
       final events = store.listExecutions(accountKey: key, planId: planId);
       final revertedIds = <String>{
         for (final e in events)
-          if (e.revertedEventId != null) e.revertedEventId!,
+          if (e.revertedEventId != null)
+            PlannerExecutionKeys.encode(e.stepId, e.revertedEventId!),
       };
       for (var i = events.length - 1; i >= 0; i--) {
         final e = events[i];
         if (e.runsDelta > 0 &&
-            !revertedIds.contains(e.eventId) &&
+            !revertedIds.contains(
+              PlannerExecutionKeys.encode(e.stepId, e.eventId),
+            ) &&
             (stepId == null || e.stepId == stepId)) {
           targetStepId = e.stepId;
           targetEventId = e.eventId;
@@ -973,12 +1061,15 @@ final class WorkspaceController extends ChangeNotifier {
       );
       final revertedIds = <String>{
         for (final e in events)
-          if (e.revertedEventId != null) e.revertedEventId!,
+          if (e.revertedEventId != null)
+            PlannerExecutionKeys.encode(e.stepId, e.revertedEventId!),
       };
       for (var i = events.length - 1; i >= 0; i--) {
         final e = events[i];
         if (e.runsDelta > 0 &&
-            !revertedIds.contains(e.eventId) &&
+            !revertedIds.contains(
+              PlannerExecutionKeys.encode(e.stepId, e.eventId),
+            ) &&
             (stepId == null || e.stepId == stepId)) {
           targetStepId = e.stepId;
           targetEventId = e.eventId;
@@ -1001,6 +1092,7 @@ final class WorkspaceController extends ChangeNotifier {
       }
     }
 
+    _invalidateDraftAssemblyAfterLedgerChange(planId);
     await replanActiveTabFromLatestSnapshot();
     return true;
   }
@@ -1601,7 +1693,7 @@ final class WorkspaceController extends ChangeNotifier {
       ...draft.executionChoiceEvidenceByEventId,
     };
     for (final entry
-        in (problem.executionSettlement?.evidenceByEventId ??
+        in (problem.executionSettlement?.evidenceByStorageKey ??
                 const <String, PlannerExecutionChoicesEvidence>{})
             .entries) {
       final prior = evidence[entry.key];

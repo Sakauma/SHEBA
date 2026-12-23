@@ -55,10 +55,11 @@ abstract final class PlannerLockAccounting {
         continue;
       }
       final canonical = canonicalChoiceId(raw, aliases);
-      evidence[event.eventId] = PlannerExecutionChoicesEvidence(
-        sourceChoiceId: raw,
-        possibleChoiceIds: <String>[?canonical],
-      );
+      evidence[PlannerExecutionKeys.encode(event.stepId, event.eventId)] =
+          PlannerExecutionChoicesEvidence(
+            sourceChoiceId: raw,
+            possibleChoiceIds: <String>[?canonical],
+          );
     }
     return settle(
       locks: locks,
@@ -76,6 +77,13 @@ abstract final class PlannerLockAccounting {
   /// a disjoint interval contributes zero; any partial overlap or missing
   /// window evidence requires an explicit player reconciliation and therefore
   /// does not add to the lock until confirmed.
+  ///
+  /// Events are keyed by their full execution identity `(stepId, eventId)`,
+  /// never by bare event id alone. [evidenceByEventId] accepts persisted
+  /// evidence keyed either by a structured step+event key or, for backward
+  /// compatibility, by a bare event id. A bare event id is only honoured when
+  /// exactly one execution row in [events] carries it; otherwise the old entry
+  /// is treated as ambiguous and affects only the locks it could cover.
   static PlannerExecutionSettlement settle({
     required List<RunLockSpec> locks,
     required List<ExecutionProgressEvent> events,
@@ -110,36 +118,128 @@ abstract final class PlannerLockAccounting {
       exactIdsByLock[lock.lockId] = exactIds;
     }
 
-    final totals = <String, int>{for (final lock in locks) lock.lockId: 0};
-    final sourceByEventKey = <String, ExecutionProgressEvent>{};
-    final sourceByEventId = <String, ExecutionProgressEvent>{};
+    final totalRows = <String, ExecutionProgressEvent>{};
+    final identitiesByEventId = <String, Set<String>>{};
     for (final event in events) {
-      sourceByEventKey['${event.stepId}|${event.eventId}'] = event;
-      sourceByEventId.putIfAbsent(event.eventId, () => event);
+      final key = PlannerExecutionKeys.encode(event.stepId, event.eventId);
+      totalRows.putIfAbsent(key, () => event);
+      identitiesByEventId.putIfAbsent(event.eventId, () => <String>{}).add(key);
     }
-    final revertSources = <String>{
-      for (final event in events)
-        if (event.runsDelta < 0 && event.revertedEventId != null)
-          event.revertedEventId!,
-    };
-    final decisions = <String, PlannerExecutionCoverageDecision>{};
-    final appliedReverts = <String>{};
-    final pendingIds = <String>{};
-    final pendingOrder = <String>[];
+    final sourceByEventKey = totalRows;
 
     ExecutionProgressEvent? sourceOf(ExecutionProgressEvent event) {
       if (event.runsDelta >= 0 || event.revertedEventId == null) {
         return null;
       }
-      return sourceByEventKey['${event.stepId}|${event.revertedEventId}'] ??
-          sourceByEventId[event.revertedEventId];
+      final exact = sourceByEventKey[PlannerExecutionKeys.encode(
+        event.stepId,
+        event.revertedEventId!,
+      )];
+      if (exact != null) {
+        return exact;
+      }
+      // Old revert rows might not carry the source step. Only accept a bare
+      // event id lookup when it points at exactly one execution row.
+      final candidates = identitiesByEventId[event.revertedEventId!];
+      if (candidates == null || candidates.length != 1) {
+        return null;
+      }
+      return totalRows[candidates.single];
     }
+
+    final revertedSourceKeys = <String>{};
+    for (final event in events) {
+      if (event.runsDelta < 0 && event.revertedEventId != null) {
+        final source = sourceOf(event);
+        revertedSourceKeys.add(
+          source != null
+              ? PlannerExecutionKeys.encode(source.stepId, source.eventId)
+              : PlannerExecutionKeys.encode(
+                  event.stepId,
+                  event.revertedEventId!,
+                ),
+        );
+      }
+    }
+
+    // Normalize stored evidence to collision-free execution keys. A bare
+    // event-id key is only expanded when it identifies one row; ambiguous old
+    // keys are never copied to one or both rows.
+    final normalizedEvidence = <String, PlannerExecutionChoicesEvidence>{};
+    final ambiguousPlainKeys = <String>{};
+    for (final entry in evidenceByEventId.entries) {
+      final decoded = PlannerExecutionKeys.decode(entry.key);
+      if (decoded != null) {
+        normalizedEvidence[entry.key] = entry.value;
+      } else {
+        final identities = identitiesByEventId[entry.key];
+        if (identities != null && identities.length == 1) {
+          normalizedEvidence.putIfAbsent(
+            identities.single,
+            () => entry.value,
+          );
+        } else if (identities != null && identities.length > 1) {
+          ambiguousPlainKeys.add(entry.key);
+        }
+      }
+    }
+    final evidenceByStorageKey =
+        <String, PlannerExecutionChoicesEvidence>{};
+    for (final entry in normalizedEvidence.entries) {
+      final identity = PlannerExecutionKeys.decode(entry.key);
+      final eventId = identity?.eventId ?? entry.key;
+      final identities = identitiesByEventId[eventId];
+      final storageKey = identities != null && identities.length == 1
+          ? eventId
+          : entry.key;
+      evidenceByStorageKey[storageKey] = entry.value;
+    }
+
+    final totals = <String, int>{for (final lock in locks) lock.lockId: 0};
+    final decisions = <String, PlannerExecutionCoverageDecision>{};
+    final appliedReverts = <String>{};
+    final pendingKeys = <String>[];
+    final pendingSeen = <String>{};
 
     PlannerExecutionCoverageDecision decide(ExecutionProgressEvent source) {
       final raw = source.actualChoiceId.trim();
-      final stored = evidenceByEventId[source.eventId];
-      final matchingStored =
-          stored != null && stored.sourceChoiceId.trim() == raw ? stored : null;
+      final exactKey = PlannerExecutionKeys.encode(
+        source.stepId,
+        source.eventId,
+      );
+      final exactStored = evidenceByEventId[exactKey];
+      final plainStored = evidenceByEventId[source.eventId];
+      final plainIsAmbiguous = plainStored != null &&
+          (identitiesByEventId[source.eventId]?.length ?? 0) > 1 &&
+          exactKey != source.eventId;
+      PlannerExecutionChoicesEvidence? matchingStored;
+      var ambiguousLegacyEvidence = false;
+      if (exactStored != null) {
+        if (exactStored.sourceChoiceId.trim() == raw) {
+          matchingStored = exactStored;
+          if (plainIsAmbiguous &&
+              (exactStored.confirmedChoiceId == null ||
+                  exactStored.confirmedChoiceId!.isEmpty)) {
+            ambiguousLegacyEvidence = true;
+          }
+        } else if (plainIsAmbiguous) {
+          ambiguousLegacyEvidence = true;
+        }
+      } else if (plainStored != null) {
+        if ((identitiesByEventId[source.eventId]?.length ?? 0) <= 1) {
+          if (plainStored.sourceChoiceId.trim() == raw) {
+            matchingStored = plainStored;
+          }
+        } else {
+          ambiguousLegacyEvidence = true;
+        }
+      }
+      if (ambiguousPlainKeys.contains(source.eventId) &&
+          (matchingStored == null ||
+              matchingStored.confirmedChoiceId == null ||
+              matchingStored.confirmedChoiceId!.isEmpty)) {
+        ambiguousLegacyEvidence = true;
+      }
       final candidates = _candidateChoicesFor(raw, matchingStored);
       final byLock = <String, PlannerExecutionLockCoverage>{};
       for (final lock in locks) {
@@ -151,12 +251,22 @@ abstract final class PlannerLockAccounting {
           exactIds: exactIdsByLock[lock.lockId] ?? const <String>{},
         );
       }
+      if (ambiguousLegacyEvidence) {
+        for (final lock in locks) {
+          final coverage = byLock[lock.lockId];
+          if (coverage != null &&
+              coverage != PlannerExecutionLockCoverage.notCovered) {
+            byLock[lock.lockId] = PlannerExecutionLockCoverage.reviewRequired;
+          }
+        }
+      }
       return PlannerExecutionCoverageDecision(
         eventId: source.eventId,
         stepId: source.stepId,
         sourceChoiceId: raw,
         possibleChoiceIds: candidates,
         byLockId: byLock,
+        evidenceAmbiguous: ambiguousLegacyEvidence,
       );
     }
 
@@ -164,16 +274,25 @@ abstract final class PlannerLockAccounting {
       if (event.runsDelta == 0) {
         continue;
       }
-      final source = sourceOf(event);
-      if (source != null && event.runsDelta < 0) {
-        if (!appliedReverts.add(event.revertedEventId!)) {
+      final isRevert = event.runsDelta < 0 && event.revertedEventId != null;
+      final source = isRevert ? sourceOf(event) : null;
+      if (isRevert) {
+        final revertKey = source != null
+            ? PlannerExecutionKeys.encode(source.stepId, source.eventId)
+            : PlannerExecutionKeys.encode(
+                event.stepId,
+                event.revertedEventId!,
+              );
+        if (!appliedReverts.add(revertKey)) {
           continue;
         }
       }
       final effectiveSource = source ?? event;
-      final decision = decisions[effectiveSource.eventId] ??= decide(
-        effectiveSource,
+      final effectiveKey = PlannerExecutionKeys.encode(
+        effectiveSource.stepId,
+        effectiveSource.eventId,
       );
+      final decision = decisions[effectiveKey] ??= decide(effectiveSource);
       for (final lock in locks) {
         if (decision.byLockId[lock.lockId] ==
             PlannerExecutionLockCoverage.covered) {
@@ -182,19 +301,20 @@ abstract final class PlannerLockAccounting {
       }
       if (identical(effectiveSource, event) &&
           event.runsDelta > 0 &&
-          !revertSources.contains(event.eventId) &&
+          !revertedSourceKeys.contains(effectiveKey) &&
           decision.needsReview &&
-          pendingIds.add(event.eventId)) {
-        pendingOrder.add(event.eventId);
+          pendingSeen.add(effectiveKey)) {
+        pendingKeys.add(effectiveKey);
       }
     }
     return PlannerExecutionSettlement(
       completedByLockId: <String, int>{
         for (final entry in totals.entries) entry.key: math.max(0, entry.value),
       },
-      decisionsByEventId: decisions,
-      pendingReviewEventIds: pendingOrder,
-      evidenceByEventId: evidenceByEventId,
+      decisionsByExecutionKey: decisions,
+      pendingReviewExecutionKeys: pendingKeys,
+      evidenceByExecutionKey: normalizedEvidence,
+      evidenceByStorageKey: evidenceByStorageKey,
     );
   }
 

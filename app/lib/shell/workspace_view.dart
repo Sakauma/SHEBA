@@ -3745,8 +3745,13 @@ final class _PrimaryPlanColumn extends StatelessWidget {
               ),
               items: legacyExecutionReviews,
               onConfirm:
-                  ({required String eventId, required String choiceId}) =>
+                  ({
+                    required String stepId,
+                    required String eventId,
+                    required String choiceId,
+                  }) =>
                       controller.confirmLegacyExecutionAttribution(
+                        stepId: stepId,
                         eventId: eventId,
                         choiceId: choiceId,
                       ),

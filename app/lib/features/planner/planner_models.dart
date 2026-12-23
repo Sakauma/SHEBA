@@ -196,6 +196,58 @@ abstract final class PlannerWindowIdentity {
   }
 }
 
+/// Collision-free execution identity helpers.
+///
+/// A persisted execution row is identified inside one account/plan by both its
+/// step and its event id (matching the SQLite primary key and the ledger
+/// composite key). Older drafts stored reconciliation evidence under the bare
+/// event id; that single-key form is only unambiguous while exactly one
+/// execution row in the plan carries that event id.
+abstract final class PlannerExecutionKeys {
+  static const String _prefix = 'exec2';
+
+  static String encode(String stepId, String eventId) {
+    String part(String value) =>
+        base64Url.encode(utf8.encode(value)).replaceAll('=', '');
+    return '$_prefix:${part(stepId)}:${part(eventId)}';
+  }
+
+  static ({String stepId, String eventId})? decode(String key) {
+    if (!key.startsWith('$_prefix:')) {
+      return null;
+    }
+    final parts = key.substring(_prefix.length + 1).split(':');
+    if (parts.length != 2) {
+      return null;
+    }
+    try {
+      return (
+        stepId: utf8.decode(base64Url.decode(base64Url.normalize(parts[0]))),
+        eventId: utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool isStructured(String key) => decode(key) != null;
+
+  /// Canonical key used to persist one event's reconciliation evidence in the
+  /// draft: the legacy bare event id while it uniquely identifies one row in
+  /// the plan, otherwise the structured step+event key.
+  static String storageKeyFor({
+    required String stepId,
+    required String eventId,
+    required Iterable<ExecutionProgressEvent> events,
+  }) {
+    final distinct = <String>{
+      for (final event in events)
+        if (event.eventId == eventId) encode(event.stepId, event.eventId),
+    };
+    return distinct.length <= 1 ? eventId : encode(stepId, eventId);
+  }
+}
+
 /// Player-readable business range of one compiled window.
 final class PlannerWindowRange {
   const PlannerWindowRange({
@@ -381,6 +433,7 @@ final class PlannerExecutionCoverageDecision {
     required this.sourceChoiceId,
     required Iterable<String> possibleChoiceIds,
     required Map<String, PlannerExecutionLockCoverage> byLockId,
+    this.evidenceAmbiguous = false,
   }) : possibleChoiceIds = List<String>.unmodifiable(
          (possibleChoiceIds.toSet().toList()..sort()),
        ),
@@ -393,6 +446,13 @@ final class PlannerExecutionCoverageDecision {
   final String sourceChoiceId;
   final List<String> possibleChoiceIds;
   final Map<String, PlannerExecutionLockCoverage> byLockId;
+
+  /// True when an old single-event-id evidence entry could belong to more
+  /// than one execution row in this plan. Affected locks are held for review
+  /// instead of guessing an attribution.
+  final bool evidenceAmbiguous;
+
+  String get executionKey => PlannerExecutionKeys.encode(stepId, eventId);
 
   bool get needsReview =>
       byLockId.values.contains(PlannerExecutionLockCoverage.reviewRequired);
@@ -409,38 +469,115 @@ final class PlannerExecutionCoverageDecision {
 final class PlannerExecutionSettlement {
   PlannerExecutionSettlement({
     Map<String, int> completedByLockId = const <String, int>{},
-    Map<String, PlannerExecutionCoverageDecision> decisionsByEventId =
+    Map<String, PlannerExecutionCoverageDecision> decisionsByExecutionKey =
         const <String, PlannerExecutionCoverageDecision>{},
-    Iterable<String> pendingReviewEventIds = const <String>[],
-    Map<String, PlannerExecutionChoicesEvidence> evidenceByEventId =
+    Iterable<String> pendingReviewExecutionKeys = const <String>[],
+    Map<String, PlannerExecutionChoicesEvidence> evidenceByExecutionKey =
+        const <String, PlannerExecutionChoicesEvidence>{},
+    Map<String, PlannerExecutionChoicesEvidence> evidenceByStorageKey =
         const <String, PlannerExecutionChoicesEvidence>{},
   }) : completedByLockId = Map<String, int>.unmodifiable(
          Map<String, int>.of(completedByLockId),
        ),
-       decisionsByEventId =
+       decisionsByExecutionKey =
            Map<String, PlannerExecutionCoverageDecision>.unmodifiable(
              Map<String, PlannerExecutionCoverageDecision>.of(
-               decisionsByEventId,
+               decisionsByExecutionKey,
              ),
            ),
-       pendingReviewEventIds = List<String>.unmodifiable(
-         pendingReviewEventIds.toSet(),
+       pendingReviewExecutionKeys = List<String>.unmodifiable(
+         pendingReviewExecutionKeys.toSet(),
        ),
-       evidenceByEventId =
+       evidenceByExecutionKey =
            Map<String, PlannerExecutionChoicesEvidence>.unmodifiable(
-             Map<String, PlannerExecutionChoicesEvidence>.of(evidenceByEventId),
+             Map<String, PlannerExecutionChoicesEvidence>.of(
+               evidenceByExecutionKey,
+             ),
+           ),
+       evidenceByStorageKey =
+           Map<String, PlannerExecutionChoicesEvidence>.unmodifiable(
+             Map<String, PlannerExecutionChoicesEvidence>.of(
+               evidenceByStorageKey.isEmpty
+                   ? evidenceByExecutionKey
+                   : evidenceByStorageKey,
+             ),
            );
 
   const PlannerExecutionSettlement.empty()
     : completedByLockId = const <String, int>{},
-      decisionsByEventId = const <String, PlannerExecutionCoverageDecision>{},
-      pendingReviewEventIds = const <String>[],
-      evidenceByEventId = const <String, PlannerExecutionChoicesEvidence>{};
+      decisionsByExecutionKey =
+          const <String, PlannerExecutionCoverageDecision>{},
+      pendingReviewExecutionKeys = const <String>[],
+      evidenceByExecutionKey =
+          const <String, PlannerExecutionChoicesEvidence>{},
+      evidenceByStorageKey =
+          const <String, PlannerExecutionChoicesEvidence>{};
 
   final Map<String, int> completedByLockId;
-  final Map<String, PlannerExecutionCoverageDecision> decisionsByEventId;
-  final List<String> pendingReviewEventIds;
-  final Map<String, PlannerExecutionChoicesEvidence> evidenceByEventId;
+  final Map<String, PlannerExecutionCoverageDecision> decisionsByExecutionKey;
+  final List<String> pendingReviewExecutionKeys;
+  final Map<String, PlannerExecutionChoicesEvidence> evidenceByExecutionKey;
+
+  /// Same evidence map keyed for draft persistence (bare event id only while
+  /// it is unique in the plan, structured step+event key otherwise).
+  final Map<String, PlannerExecutionChoicesEvidence> evidenceByStorageKey;
+
+  PlannerExecutionCoverageDecision? decisionFor(
+    String stepId,
+    String eventId,
+  ) => decisionsByExecutionKey[PlannerExecutionKeys.encode(stepId, eventId)];
+
+  PlannerExecutionChoicesEvidence? evidenceFor(
+    String stepId,
+    String eventId,
+  ) => evidenceByExecutionKey[PlannerExecutionKeys.encode(stepId, eventId)];
+
+  /// Legacy read view: only event ids that identify one execution row are
+  /// exposed under the bare event id. Colliding rows must be addressed by
+  /// (stepId, eventId) through [decisionFor]/[evidenceFor].
+  Map<String, PlannerExecutionCoverageDecision> get decisionsByEventId {
+    final counts = <String, int>{};
+    for (final key in decisionsByExecutionKey.keys) {
+      final id = PlannerExecutionKeys.decode(key)?.eventId ?? key;
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+    return <String, PlannerExecutionCoverageDecision>{
+      for (final entry in decisionsByExecutionKey.entries)
+        if ((counts[PlannerExecutionKeys.decode(entry.key)?.eventId ??
+                entry.key]) ==
+            1)
+          (PlannerExecutionKeys.decode(entry.key)?.eventId ?? entry.key):
+              entry.value,
+    };
+  }
+
+  List<String> get pendingReviewEventIds {
+    final seen = <String>{};
+    final result = <String>[];
+    for (final key in pendingReviewExecutionKeys) {
+      final id = PlannerExecutionKeys.decode(key)?.eventId ?? key;
+      if (seen.add(id)) {
+        result.add(id);
+      }
+    }
+    return List<String>.unmodifiable(result);
+  }
+
+  Map<String, PlannerExecutionChoicesEvidence> get evidenceByEventId {
+    final counts = <String, int>{};
+    for (final key in evidenceByExecutionKey.keys) {
+      final id = PlannerExecutionKeys.decode(key)?.eventId ?? key;
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+    return <String, PlannerExecutionChoicesEvidence>{
+      for (final entry in evidenceByExecutionKey.entries)
+        if ((counts[PlannerExecutionKeys.decode(entry.key)?.eventId ??
+                entry.key]) ==
+            1)
+          (PlannerExecutionKeys.decode(entry.key)?.eventId ?? entry.key):
+              entry.value,
+    };
+  }
 }
 
 final class PlannerExecutionReviewChoice {
@@ -464,6 +601,7 @@ final class PlannerExecutionReviewItem {
     required this.teamName,
     required Iterable<PlannerExecutionReviewChoice> choices,
     required Iterable<String> affectedLockIds,
+    this.reviewKey,
   }) : choices = List<PlannerExecutionReviewChoice>.unmodifiable(choices),
        affectedLockIds = List<String>.unmodifiable(
          affectedLockIds.toSet().toList()..sort(),
@@ -478,6 +616,12 @@ final class PlannerExecutionReviewItem {
   final String teamName;
   final List<PlannerExecutionReviewChoice> choices;
   final List<String> affectedLockIds;
+
+  /// Unique widget/state key for this row: the bare event id when it is
+  /// unique in the plan, otherwise the structured step+event key.
+  final String? reviewKey;
+
+  String get uiKey => reviewKey ?? eventId;
 }
 
 /// Optional metadata accompanying a [SolverRequest] so the desktop planner UI

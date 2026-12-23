@@ -1631,6 +1631,7 @@ final class PlannerLegacyExecutionReviewPanel extends StatefulWidget {
 
   final List<PlannerExecutionReviewItem> items;
   final Future<bool> Function({
+    required String stepId,
     required String eventId,
     required String choiceId,
   })
@@ -1648,43 +1649,46 @@ final class _PlannerLegacyExecutionReviewPanelState
   final Set<String> _saving = <String>{};
 
   Future<void> _save(PlannerExecutionReviewItem item) async {
-    final selected = _selectedByEvent[item.eventId];
-    if (selected == null || _saving.contains(item.eventId)) {
+    final uiKey = item.uiKey;
+    final selected = _selectedByEvent[uiKey];
+    if (selected == null || _saving.contains(uiKey)) {
       return;
     }
     setState(() {
-      _saving.add(item.eventId);
-      _messageByEvent.remove(item.eventId);
+      _saving.add(uiKey);
+      _messageByEvent.remove(uiKey);
     });
     try {
       final ok = await widget.onConfirm(
+        stepId: item.stepId,
         eventId: item.eventId,
         choiceId: selected,
       );
       if (!mounted) return;
       setState(() {
-        _saving.remove(item.eventId);
+        _saving.remove(uiKey);
         if (ok) {
-          _selectedByEvent.remove(item.eventId);
-          _messageByEvent[item.eventId] = '已保存该执行记录的历史归属。';
+          _selectedByEvent.remove(uiKey);
+          _messageByEvent[uiKey] = '已保存该执行记录的历史归属。';
         } else {
-          _messageByEvent[item.eventId] = '核对未保存：该选项不属于这条执行记录的证据范围。';
+          _messageByEvent[uiKey] = '核对未保存：该选项不属于这条执行记录的证据范围。';
         }
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _saving.remove(item.eventId);
-        _messageByEvent[item.eventId] = '核对保存失败，可重试：$error';
+        _saving.remove(uiKey);
+        _messageByEvent[uiKey] = '核对保存失败，可重试：$error';
       });
     }
   }
 
   void _cancel(PlannerExecutionReviewItem item) {
-    if (_saving.contains(item.eventId)) return;
+    final uiKey = item.uiKey;
+    if (_saving.contains(uiKey)) return;
     setState(() {
-      _selectedByEvent.remove(item.eventId);
-      _messageByEvent[item.eventId] = '已取消选择，历史记录保持待核对。';
+      _selectedByEvent.remove(uiKey);
+      _messageByEvent[uiKey] = '已取消选择，历史记录保持待核对。';
     });
   }
 
@@ -1712,7 +1716,7 @@ final class _PlannerLegacyExecutionReviewPanelState
           const SizedBox(height: 8),
           for (final item in widget.items) ...[
             Container(
-              key: Key('planner_execution_review_${item.eventId}'),
+              key: Key('planner_execution_review_${item.uiKey}'),
               padding: const EdgeInsets.all(10),
               margin: const EdgeInsets.only(bottom: 8),
               decoration: BoxDecoration(
@@ -1724,19 +1728,19 @@ final class _PlannerLegacyExecutionReviewPanelState
                 children: [
                   Text(
                     '执行记录 ${item.eventId} · ${item.runsDelta} 场',
-                    key: Key('planner_execution_review_title_${item.eventId}'),
+                    key: Key('planner_execution_review_title_${item.uiKey}'),
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '${item.questName} · ${item.teamName} · 记录于 ${item.recordedAtUtc.toIso8601String()}',
-                    key: Key('planner_execution_review_meta_${item.eventId}'),
+                    key: Key('planner_execution_review_meta_${item.uiKey}'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '受影响次数锁：${item.affectedLockIds.join('、')}',
-                    key: Key('planner_execution_review_locks_${item.eventId}'),
+                    key: Key('planner_execution_review_locks_${item.uiKey}'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 6),
@@ -1744,23 +1748,23 @@ final class _PlannerLegacyExecutionReviewPanelState
                     Text(
                       '当前没有可用于确认的历史候选配置，记录保持待核对。',
                       key: Key(
-                        'planner_execution_review_no_choice_${item.eventId}',
+                        'planner_execution_review_no_choice_${item.uiKey}',
                       ),
                       style: Theme.of(context).textTheme.bodySmall,
                     )
                   else
                     DropdownButton<String>(
                       key: Key(
-                        'planner_execution_review_choice_${item.eventId}',
+                        'planner_execution_review_choice_${item.uiKey}',
                       ),
                       isExpanded: true,
                       value:
                           item.choices.any(
                             (choice) =>
                                 choice.choiceId ==
-                                _selectedByEvent[item.eventId],
+                                _selectedByEvent[item.uiKey],
                           )
-                          ? _selectedByEvent[item.eventId]
+                          ? _selectedByEvent[item.uiKey]
                           : null,
                       hint: const Text('请选择实际发生的时段与配置'),
                       items: <DropdownMenuItem<String>>[
@@ -1774,13 +1778,13 @@ final class _PlannerLegacyExecutionReviewPanelState
                             ),
                           ),
                       ],
-                      onChanged: _saving.contains(item.eventId)
+                      onChanged: _saving.contains(item.uiKey)
                           ? null
                           : (value) {
                               if (value == null) return;
                               setState(() {
-                                _selectedByEvent[item.eventId] = value;
-                                _messageByEvent.remove(item.eventId);
+                                _selectedByEvent[item.uiKey] = value;
+                                _messageByEvent.remove(item.uiKey);
                               });
                             },
                     ),
@@ -1791,14 +1795,14 @@ final class _PlannerLegacyExecutionReviewPanelState
                     children: [
                       FilledButton(
                         key: Key(
-                          'planner_execution_review_save_${item.eventId}',
+                          'planner_execution_review_save_${item.uiKey}',
                         ),
                         onPressed:
-                            !_saving.contains(item.eventId) &&
+                            !_saving.contains(item.uiKey) &&
                                 item.choices.any(
                                   (choice) =>
                                       choice.choiceId ==
-                                      _selectedByEvent[item.eventId],
+                                      _selectedByEvent[item.uiKey],
                                 )
                             ? () => _save(item)
                             : null,
@@ -1806,21 +1810,21 @@ final class _PlannerLegacyExecutionReviewPanelState
                       ),
                       OutlinedButton(
                         key: Key(
-                          'planner_execution_review_cancel_${item.eventId}',
+                          'planner_execution_review_cancel_${item.uiKey}',
                         ),
-                        onPressed: _saving.contains(item.eventId)
+                        onPressed: _saving.contains(item.uiKey)
                             ? null
                             : () => _cancel(item),
                         child: const Text('取消'),
                       ),
                     ],
                   ),
-                  if (_messageByEvent[item.eventId] case final message?) ...[
+                  if (_messageByEvent[item.uiKey] case final message?) ...[
                     const SizedBox(height: 4),
                     Text(
                       message,
                       key: Key(
-                        'planner_execution_review_message_${item.eventId}',
+                        'planner_execution_review_message_${item.uiKey}',
                       ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
