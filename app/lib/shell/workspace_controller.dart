@@ -27,6 +27,7 @@ import '../features/import/catalog_import_classifier.dart';
 import '../features/material/material_state.dart';
 import '../features/planner/optimizer_workspace_evaluator.dart';
 import '../features/planner/planner_input_identity.dart';
+import '../features/planner/planner_lock_accounting.dart';
 import '../features/planner/planner_models.dart';
 import '../features/planner/planner_problem_assembler.dart';
 import '../features/quartz/quartz_plan_state.dart';
@@ -1237,6 +1238,7 @@ final class WorkspaceController extends ChangeNotifier {
     _ensureMaterialStateLoaded(key);
     _ensureEventScopeStateLoaded(key);
     _ensureBondTemplateStateLoaded(key);
+    _hydrateExecutionLedger(key);
     final scopeState = _eventScopeStates[key] ?? EventScopeState();
     final selectionSignature = _draftSelectionSignature(draft, scopeState);
     final cached = _draftAssembliesByPlanId[planId];
@@ -1345,11 +1347,11 @@ final class WorkspaceController extends ChangeNotifier {
       // P4.306: draft-persisted user locks are the source of truth so locks
       // created in the UI survive edits, save/reopen and replans.
       preservedUserLocks: draft.userLocks,
-      completedRunsByLockId: _completedRunsByLockForDraft(
-        key,
-        planId,
-        draft,
+      executionEvents: _executionLedger.listForPlan(
+        accountKey: key,
+        planId: planId,
       ),
+      preservedLegacyChoiceIdAliases: draft.legacyChoiceIdAliases,
       preservedScriptAttachments:
           existing?.scriptAttachments ?? const <PlanScriptAttachment>[],
       runAtUtc: planningNow,
@@ -1371,14 +1373,54 @@ final class WorkspaceController extends ChangeNotifier {
       _draftProblemsByPlanId[planId] = result.problem!;
     }
     _publishDraftAssembly(key, planId, result);
+    _absorbDraftLockEvidence(key, planId, result.problem);
     return result;
   }
 
-  Map<String, int> _completedRunsByLockForDraft(
+  bool _sameStringMap(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
+
+  /// Merges proven legacy bindings into the persisted draft so later lock
+  /// renames/re-saves never lose the attribution evidence for history rows.
+  PlanDraftConfig _withResolvedLockEvidence(
+    PlanDraftConfig draft,
+    PlannerProblemContext? problem,
+  ) {
+    if (problem == null) return draft;
+    final aliases = <String, String>{
+      ...draft.legacyChoiceIdAliases,
+      ...problem.legacyChoiceIdAliases,
+    };
+    if (_sameStringMap(aliases, draft.legacyChoiceIdAliases)) {
+      return draft;
+    }
+    return draft.copyWith(legacyChoiceIdAliases: aliases);
+  }
+
+  void _absorbDraftLockEvidence(
     AccountKey key,
     String planId,
-    PlanDraftConfig draft,
-  ) => _completedRunsByLocks(key, planId, draft.userLocks);
+    PlannerProblemContext? problem,
+  ) {
+    if (problem == null) return;
+    final bucket = _buckets[key];
+    if (bucket == null) return;
+    final idx = bucket.tabs.indexWhere(
+      (tab) => tab.key.instanceUuid == planId,
+    );
+    if (idx < 0) return;
+    final tab = bucket.tabs[idx];
+    final draft = tab.planDraft;
+    if (draft == null) return;
+    final merged = _withResolvedLockEvidence(draft, problem);
+    if (identical(merged, draft)) return;
+    bucket.tabs[idx] = tab.copyWith(planDraft: merged);
+  }
 
   /// Derives completion per current lock exclusively from the recorded stable
   /// actual choice and the lock's current coverage. Lock display IDs are
@@ -1392,40 +1434,11 @@ final class WorkspaceController extends ChangeNotifier {
     Map<String, String> legacyChoiceIdAliases = const <String, String>{},
   }) {
     _hydrateExecutionLedger(key);
-    final totals = <String, int>{
-      for (final lock in locks) lock.lockId: 0,
-    };
-    if (locks.isEmpty) {
-      return totals;
-    }
-    for (final event in _executionLedger.listForPlan(
-      accountKey: key,
-      planId: planId,
-    )) {
-      final actualChoiceId = event.actualChoiceId.trim();
-      if (actualChoiceId.isEmpty) {
-        // Legacy rows remain in the ledger and are surfaced for review; their
-        // reusable lock ID strings alone cannot prove a current binding.
-        continue;
-      }
-      final mappedActualId = legacyChoiceIdAliases[actualChoiceId];
-      for (final lock in locks) {
-        final coversActual = lock.choiceIds.contains(actualChoiceId) ||
-            (mappedActualId != null &&
-                lock.choiceIds.contains(mappedActualId)) ||
-            lock.choiceIds.any(
-              (choiceId) => legacyChoiceIdAliases[choiceId] == actualChoiceId,
-            );
-        if (coversActual) {
-          totals[lock.lockId] =
-              (totals[lock.lockId] ?? 0) + event.runsDelta;
-        }
-      }
-    }
-    return <String, int>{
-      for (final entry in totals.entries)
-        entry.key: math.max(0, entry.value),
-    };
+    return PlannerLockAccounting.completedByLock(
+      locks: locks,
+      events: _executionLedger.listForPlan(accountKey: key, planId: planId),
+      aliases: legacyChoiceIdAliases,
+    );
   }
 
   bool _executionChoiceMatchesStep(
@@ -4836,7 +4849,10 @@ final class WorkspaceController extends ChangeNotifier {
             ),
           );
         }
-        final nextDraft = activeDraft.copyWith(events: events);
+        final nextDraft = _withResolvedLockEvidence(
+          activeDraft.copyWith(events: events),
+          _draftProblemsByPlanId[active.key.instanceUuid],
+        );
         if (nextDraft != activeDraft) {
           final currentTab = bucket.tabs[idx];
           bucket.tabs[idx] = currentTab.copyWith(
@@ -5903,7 +5919,12 @@ final class WorkspaceController extends ChangeNotifier {
       return;
     }
     final oldConfig = current.planDraft!;
-    final nextConfig = transform(oldConfig.deepCopy());
+    final priorProblem =
+        _manualPlannerAccounts.contains(current.key.accountKey)
+        ? _plannerProblems[current.key.accountKey]
+        : _draftProblemsByPlanId[current.key.instanceUuid];
+    var nextConfig = transform(oldConfig.deepCopy());
+    nextConfig = _withResolvedLockEvidence(nextConfig, priorProblem);
     if (nextConfig == oldConfig) {
       return;
     }
@@ -6117,6 +6138,7 @@ final class WorkspaceController extends ChangeNotifier {
             tabKey.instanceUuid,
             fieldsDraft,
           ).problem;
+    fieldsDraft = _withResolvedLockEvidence(fieldsDraft, problem);
     final currentSnapshotId = manual
         ? fieldsDraft.baseSnapshotId
         : _activeAccountSnapshot?.snapshotId;
@@ -6343,7 +6365,19 @@ final class WorkspaceController extends ChangeNotifier {
     if (bucket == null || index < 0 || index >= bucket.tabs.length) {
       return false;
     }
-    final tab = bucket.tabs[index];
+    var tab = bucket.tabs[index];
+    if (tab.planDraft != null) {
+      final key = tab.key.accountKey;
+      final problem =
+          _manualPlannerAccounts.contains(key)
+          ? _plannerProblems[key]
+          : _draftProblemsByPlanId[tab.key.instanceUuid];
+      final merged = _withResolvedLockEvidence(tab.planDraft!, problem);
+      if (!identical(merged, tab.planDraft)) {
+        tab = tab.copyWith(planDraft: merged);
+        bucket.tabs[index] = tab;
+      }
+    }
     try {
       await _draftPersistence.saveDraft(tab);
     } catch (error) {

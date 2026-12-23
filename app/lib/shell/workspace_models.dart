@@ -357,11 +357,15 @@ final class PlanDraftConfig {
     List<PlanEventToggle> events = const [],
     List<PlanTargetLine> targets = const [],
     List<RunLockSpec> userLocks = const <RunLockSpec>[],
+    Map<String, String> legacyChoiceIdAliases = const <String, String>{},
     this.baseSnapshotId,
     this.effectiveInputHash,
   }) : events = List<PlanEventToggle>.unmodifiable(events),
        targets = List<PlanTargetLine>.unmodifiable(targets),
-       userLocks = List<RunLockSpec>.unmodifiable(userLocks);
+       userLocks = List<RunLockSpec>.unmodifiable(userLocks),
+       legacyChoiceIdAliases = Map<String, String>.unmodifiable(
+         legacyChoiceIdAliases,
+       );
 
   final PlannerPreferenceMode mode;
   final ChartMetricKind metric;
@@ -376,6 +380,10 @@ final class PlanDraftConfig {
   /// User-created run-count locks bound to legal compiled choice ids of this
   /// draft. Persisted with the draft so save/reopen keeps the same locks.
   final List<RunLockSpec> userLocks;
+  /// Proven canonical bindings of legacy choice ids (old id -> stable id).
+  /// Kept independently of the current lock text so renaming/re-saving a lock
+  /// never loses attribution of historical execution records.
+  final Map<String, String> legacyChoiceIdAliases;
   final String? baseSnapshotId;
   final String? effectiveInputHash;
 
@@ -409,6 +417,7 @@ final class PlanDraftConfig {
       events: [for (final e in events) e.copyWith()],
       targets: [for (final t in targets) t.copyWith()],
       userLocks: userLocks,
+      legacyChoiceIdAliases: legacyChoiceIdAliases,
       baseSnapshotId: baseSnapshotId,
       effectiveInputHash: effectiveInputHash,
     );
@@ -426,6 +435,7 @@ final class PlanDraftConfig {
     List<PlanEventToggle>? events,
     List<PlanTargetLine>? targets,
     List<RunLockSpec>? userLocks,
+    Map<String, String>? legacyChoiceIdAliases,
     String? baseSnapshotId,
     String? effectiveInputHash,
     bool clearEffectiveInputHash = false,
@@ -442,6 +452,8 @@ final class PlanDraftConfig {
       events: events ?? [for (final e in this.events) e.copyWith()],
       targets: targets ?? [for (final t in this.targets) t.copyWith()],
       userLocks: userLocks ?? this.userLocks,
+      legacyChoiceIdAliases:
+          legacyChoiceIdAliases ?? this.legacyChoiceIdAliases,
       baseSnapshotId: baseSnapshotId ?? this.baseSnapshotId,
       effectiveInputHash: clearEffectiveInputHash
           ? null
@@ -471,6 +483,11 @@ final class PlanDraftConfig {
           if (lock.completedRuns != 0) 'completedRuns': lock.completedRuns,
         },
     ],
+    if (legacyChoiceIdAliases.isNotEmpty)
+      'legacyChoiceIdAliases': <String, Object?>{
+        for (final entry in legacyChoiceIdAliases.entries)
+          entry.key: entry.value,
+      },
     'baseSnapshotId': baseSnapshotId,
     'effectiveInputHash': effectiveInputHash,
   };
@@ -510,6 +527,12 @@ final class PlanDraftConfig {
             Map<String, Object?>.from(raw! as Map<Object?, Object?>),
           ),
       ],
+      legacyChoiceIdAliases: <String, String>{
+        for (final entry
+            in ((json['legacyChoiceIdAliases'] as Map?) ?? const {})
+                .entries)
+          '${entry.key}': '${entry.value}',
+      },
       baseSnapshotId: json['baseSnapshotId'] as String?,
       effectiveInputHash: json['effectiveInputHash'] as String?,
     );
@@ -535,7 +558,8 @@ final class PlanDraftConfig {
         effectiveInputHash != other.effectiveInputHash ||
         events.length != other.events.length ||
         targets.length != other.targets.length ||
-        userLocks.length != other.userLocks.length) {
+        userLocks.length != other.userLocks.length ||
+        legacyChoiceIdAliases.length != other.legacyChoiceIdAliases.length) {
       return false;
     }
     for (var i = 0; i < events.length; i++) {
@@ -550,6 +574,11 @@ final class PlanDraftConfig {
     }
     for (var i = 0; i < userLocks.length; i++) {
       if (!_sameRunLock(userLocks[i], other.userLocks[i])) {
+        return false;
+      }
+    }
+    for (final entry in legacyChoiceIdAliases.entries) {
+      if (other.legacyChoiceIdAliases[entry.key] != entry.value) {
         return false;
       }
     }
@@ -579,6 +608,9 @@ final class PlanDraftConfig {
           Object.hashAll(l.choiceIds),
         ),
       ),
+    ),
+    Object.hashAll(
+      legacyChoiceIdAliases.entries.map((e) => Object.hash(e.key, e.value)),
     ),
   );
 }

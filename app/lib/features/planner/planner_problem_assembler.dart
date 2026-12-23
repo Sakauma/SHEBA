@@ -13,6 +13,7 @@ import '../bond/bond_snapshot_mapper.dart';
 import '../bond/bond_template_state.dart';
 import '../events/event_scope_state.dart';
 import '../material/material_state.dart';
+import 'planner_lock_accounting.dart';
 import 'planner_models.dart';
 
 /// One actionable reason why the production planner input is incomplete or a
@@ -125,6 +126,9 @@ abstract final class PlannerProblemAssembler {
     List<SolverLock> preservedLocks = const <SolverLock>[],
     List<RunLockSpec> preservedUserLocks = const <RunLockSpec>[],
     Map<String, int>? completedRunsByLockId,
+    List<ExecutionProgressEvent> executionEvents = const <ExecutionProgressEvent>[],
+    Map<String, String> preservedLegacyChoiceIdAliases =
+        const <String, String>{},
     List<PlanScriptAttachment> preservedScriptAttachments =
         const <PlanScriptAttachment>[],
     DateTime? runAtUtc,
@@ -1013,7 +1017,9 @@ abstract final class PlannerProblemAssembler {
     };
     final compiledLocks = <SolverLock>[];
     final resolvedUserLocks = <RunLockSpec>[];
-    final legacyChoiceIdAliases = <String, String>{};
+    final legacyChoiceIdAliases = <String, String>{
+      ...preservedLegacyChoiceIdAliases,
+    };
     final expiredUserLockIds = <String>{};
     ShebaError? hardConstraintError;
     String? choiceProfileKey(String choiceId) {
@@ -1039,6 +1045,45 @@ abstract final class PlannerProblemAssembler {
         return null;
       }
       return '$eventId|$questId|$phase|$enemyVersion';
+    }
+
+    String? proveLegacyTarget(String choiceId) {
+      final legacyWindow =
+          PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
+      final legacy =
+          legacyWindow == null
+              ? null
+              : PlannerWindowIdentity.parseLegacy(legacyWindow);
+      if (legacy == null) {
+        return null;
+      }
+      final profileKey = choiceProfileKey(choiceId);
+      if (profileKey == null) {
+        return null;
+      }
+      final candidateIndices = <int>[];
+      for (var i = 0; i < allAtomic.length; i++) {
+        final index = i + 1;
+        if (index < legacy.number) {
+          continue;
+        }
+        final window = allAtomic[i];
+        final parsed = PlannerWindowIdentity.parse(window.id);
+        if (parsed == null || parsed.region != legacy.region) {
+          continue;
+        }
+        if (!window.activeProfileKeys.contains(profileKey)) {
+          continue;
+        }
+        candidateIndices.add(i);
+      }
+      if (candidateIndices.length != 1) {
+        return null;
+      }
+      return PlannerChoiceIdentity.withWindowId(
+        choiceId,
+        allAtomic[candidateIndices.single].id,
+      );
     }
 
     ({
@@ -1077,6 +1122,34 @@ abstract final class PlannerProblemAssembler {
           aliasTo: null,
         );
       }
+      final persistedAlias = legacyChoiceIdAliases[choiceId];
+      if (persistedAlias != null && persistedAlias.isNotEmpty) {
+        final targetWindowId =
+            PlannerChoiceIdentity.windowIdFromChoiceId(persistedAlias);
+        final parsedTarget = targetWindowId == null
+            ? null
+            : PlannerWindowIdentity.parse(targetWindowId);
+        if (parsedTarget == null) {
+          return (
+            stableChoiceId: null,
+            expired: false,
+            legacyAmbiguous: false,
+            missing: true,
+            aliasFrom: null,
+            aliasTo: null,
+          );
+        }
+        final expired = !parsedTarget.endUtc.isAfter(asOfUtc);
+        final legal = legalChoiceIds.contains(persistedAlias);
+        return (
+          stableChoiceId: persistedAlias,
+          expired: expired,
+          legacyAmbiguous: false,
+          missing: !expired && !legal,
+          aliasFrom: null,
+          aliasTo: null,
+        );
+      }
       final legacy = PlannerWindowIdentity.parseLegacy(windowId);
       if (legacy == null) {
         return (
@@ -1088,8 +1161,8 @@ abstract final class PlannerProblemAssembler {
           aliasTo: null,
         );
       }
-      final profileKey = choiceProfileKey(choiceId);
-      if (profileKey == null) {
+      final proven = proveLegacyTarget(choiceId);
+      if (proven == null) {
         return (
           stableChoiceId: null,
           expired: false,
@@ -1099,54 +1172,39 @@ abstract final class PlannerProblemAssembler {
           aliasTo: null,
         );
       }
-      final candidateIndices = <int>[];
-      for (var i = 0; i < allAtomic.length; i++) {
-        final index = i + 1;
-        if (index < legacy.number) {
-          continue;
-        }
-        final window = allAtomic[i];
-        final parsed = PlannerWindowIdentity.parse(window.id);
-        if (parsed == null || parsed.region != legacy.region) {
-          continue;
-        }
-        if (!window.activeProfileKeys.contains(profileKey)) {
-          continue;
-        }
-        candidateIndices.add(i);
-      }
-      if (candidateIndices.length != 1) {
-        return (
-          stableChoiceId: null,
-          expired: false,
-          legacyAmbiguous: true,
-          missing: false,
-          aliasFrom: null,
-          aliasTo: null,
-        );
-      }
-      final targetWindow = allAtomic[candidateIndices.single];
-      final stableId =
-          PlannerChoiceIdentity.withWindowId(choiceId, targetWindow.id);
+      final targetWindowId =
+          PlannerChoiceIdentity.windowIdFromChoiceId(proven);
+      final targetWindow = allAtomic
+          .where((window) => window.id == targetWindowId)
+          .first;
+      legacyChoiceIdAliases[choiceId] = proven;
       final expired = !targetWindow.end.isAfter(asOfUtc);
-      final legal = legalChoiceIds.contains(stableId);
+      final legal = legalChoiceIds.contains(proven);
       return (
-        stableChoiceId: stableId,
+        stableChoiceId: proven,
         expired: expired,
         legacyAmbiguous: false,
         missing: !expired && !legal,
         aliasFrom: choiceId,
-        aliasTo: stableId,
+        aliasTo: proven,
       );
     }
 
     if (preservedUserLocks.isEmpty) {
       compiledLocks.addAll(preservedLocks);
     } else {
+      final lockResolutions =
+          <
+            ({
+              RunLockSpec spec,
+              List<String> resolvedIds,
+              List<String> activeIds,
+              List<String> missing,
+              bool hasExpiredBinding,
+              bool hasLegacyAmbiguity,
+            })
+          >[];
       for (final spec in preservedUserLocks) {
-        final completed = completedRunsByLockId == null
-            ? spec.completedRuns
-            : (completedRunsByLockId[spec.lockId] ?? 0);
         final resolvedIds = <String>[];
         final activeIds = <String>[];
         final missing = <String>[];
@@ -1178,6 +1236,51 @@ abstract final class PlannerProblemAssembler {
             activeIds.add(stableId);
           }
         }
+        lockResolutions.add((
+          spec: spec,
+          resolvedIds: resolvedIds,
+          activeIds: activeIds,
+          missing: missing,
+          hasExpiredBinding: hasExpiredBinding,
+          hasLegacyAmbiguity: hasLegacyAmbiguity,
+        ));
+      }
+      // Resolve historical actual-choice identities through the same proven
+      // aliases before counting any net completed runs. An execution row
+      // written under an old window number remains attributable even after
+      // every current lock has been renamed or re-saved in stable form.
+      for (final event in executionEvents) {
+        final raw = event.actualChoiceId.trim();
+        if (raw.isEmpty || legacyChoiceIdAliases.containsKey(raw)) {
+          continue;
+        }
+        if (!PlannerLockAccounting.isLegacyChoiceId(raw)) {
+          continue;
+        }
+        final proven = proveLegacyTarget(raw);
+        if (proven != null) {
+          legacyChoiceIdAliases[raw] = proven;
+        }
+      }
+      final completedByLock = executionEvents.isNotEmpty
+          ? PlannerLockAccounting.completedByLock(
+              locks: preservedUserLocks,
+              events: executionEvents,
+              aliases: legacyChoiceIdAliases,
+            )
+          : (completedRunsByLockId ??
+                <String, int>{
+                  for (final spec in preservedUserLocks)
+                    spec.lockId: spec.completedRuns,
+                });
+      for (final resolution in lockResolutions) {
+        final spec = resolution.spec;
+        final resolvedIds = resolution.resolvedIds;
+        final activeIds = resolution.activeIds;
+        final missing = resolution.missing;
+        final hasExpiredBinding = resolution.hasExpiredBinding;
+        final hasLegacyAmbiguity = resolution.hasLegacyAmbiguity;
+        final completed = completedByLock[spec.lockId] ?? 0;
         final effectiveUserChoiceIds =
             resolvedIds.isEmpty ? spec.choiceIds : resolvedIds;
         try {
