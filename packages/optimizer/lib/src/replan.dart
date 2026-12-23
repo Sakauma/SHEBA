@@ -161,7 +161,9 @@ final class ExecutionProgressLedger {
             if (e.accountKey == accountKey && e.planId == planId) e,
         ]..sort((a, b) {
           final t = a.recordedAtUtc.compareTo(b.recordedAtUtc);
-          return t != 0 ? t : a.eventId.compareTo(b.eventId);
+          if (t != 0) return t;
+          final byEvent = a.eventId.compareTo(b.eventId);
+          return byEvent != 0 ? byEvent : a.stepId.compareTo(b.stepId);
         });
     return List<ExecutionProgressEvent>.unmodifiable(list);
   }

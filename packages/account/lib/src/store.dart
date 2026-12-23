@@ -1085,7 +1085,7 @@ final class AccountStore implements AccountSummaryPort {
       SELECT *
       FROM plan_executions
       WHERE account_key = ? AND plan_id = ?
-      ORDER BY recorded_at_utc ASC, event_id ASC;
+      ORDER BY recorded_at_utc ASC, event_id ASC, step_id ASC;
       ''',
       <Object?>[accountKey.value, planId],
     );

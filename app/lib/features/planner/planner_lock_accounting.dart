@@ -6,6 +6,16 @@ import 'package:sheba_optimizer/sheba_optimizer.dart';
 
 import 'planner_models.dart';
 
+/// Minimal execution-row facts used by the shared reversal rules. Both the
+/// SQLite records and the in-memory ledger map to this shape so source
+/// resolution and "last reversible" selection cannot drift between paths.
+typedef PlannerExecutionIdentityFact = ({
+  String stepId,
+  String eventId,
+  int runsDelta,
+  String? revertedEventId,
+});
+
 /// Single business-identity accounting entry shared by visible lock progress,
 /// execution validation, replanning, adoption checks and cold restarts.
 ///
@@ -37,6 +47,243 @@ abstract final class PlannerLockAccounting {
       return null;
     }
     return trimmed;
+  }
+
+  /// Selectable factual pieces for one execution row.
+  ///
+  /// Historical evidence may keep parent and child intervals together for
+  /// durability, but only the finest evidenced UTC partition inside the
+  /// confirmed range (or the original interval before confirmation) is a
+  /// valid answer. A confirmed parent is an upper bound, not a permanent
+  /// opaque answer when later activity changes introduce finer boundaries.
+  static List<String> selectableChoicesFor({
+    required String sourceChoiceId,
+    PlannerExecutionChoicesEvidence? evidence,
+  }) {
+    final raw = sourceChoiceId.trim();
+    if (raw.isEmpty) {
+      return const <String>[];
+    }
+    if (isLegacyChoiceId(raw)) {
+      if (evidence == null) {
+        return const <String>[];
+      }
+      final confirmed = evidence.confirmedChoiceId;
+      if (confirmed != null &&
+          confirmed.isNotEmpty &&
+          evidence.possibleChoiceIds.contains(confirmed)) {
+        return <String>[confirmed];
+      }
+      return List<String>.unmodifiable(evidence.possibleChoiceIds);
+    }
+    final rawWindowId = PlannerChoiceIdentity.windowIdFromChoiceId(raw);
+    final rawParsed = rawWindowId == null
+        ? null
+        : PlannerWindowIdentity.parse(rawWindowId);
+    if (rawParsed == null) {
+      final confirmed = evidence?.confirmedChoiceId;
+      if (confirmed != null && confirmed.isNotEmpty) {
+        return <String>[confirmed];
+      }
+      return <String>[raw];
+    }
+    final configKey = _configKey(raw);
+    if (configKey == null) {
+      return <String>[raw];
+    }
+
+    var upperStart = rawParsed.startUtc;
+    var upperEnd = rawParsed.endUtc;
+    final confirmed = evidence?.confirmedChoiceId?.trim();
+    if (confirmed != null && confirmed.isNotEmpty) {
+      final confirmedWindowId =
+          PlannerChoiceIdentity.windowIdFromChoiceId(confirmed);
+      final confirmedParsed = confirmedWindowId == null
+          ? null
+          : PlannerWindowIdentity.parse(confirmedWindowId);
+      if (confirmedParsed != null &&
+          _configKey(confirmed) == configKey &&
+          !confirmedParsed.startUtc.isBefore(rawParsed.startUtc) &&
+          !confirmedParsed.endUtc.isAfter(rawParsed.endUtc) &&
+          confirmedParsed.endUtc.isAfter(confirmedParsed.startUtc)) {
+        upperStart = confirmedParsed.startUtc;
+        upperEnd = confirmedParsed.endUtc;
+      }
+    }
+
+    final endpoints = <DateTime>{upperStart, upperEnd};
+    void include(String choiceId) {
+      if (_configKey(choiceId) != configKey) {
+        return;
+      }
+      final windowId = PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
+      final parsed = windowId == null
+          ? null
+          : PlannerWindowIdentity.parse(windowId);
+      if (parsed == null) {
+        return;
+      }
+      final start = parsed.startUtc.isBefore(upperStart)
+          ? upperStart
+          : parsed.startUtc;
+      final end = parsed.endUtc.isAfter(upperEnd) ? upperEnd : parsed.endUtc;
+      if (!end.isAfter(start)) {
+        return;
+      }
+      endpoints
+        ..add(start)
+        ..add(end);
+    }
+
+    include(raw);
+    if (confirmed != null && confirmed.isNotEmpty) {
+      include(confirmed);
+    }
+    for (final choiceId in evidence?.possibleChoiceIds ?? const <String>[]) {
+      include(choiceId);
+    }
+
+    final ordered = endpoints.toList()..sort();
+    final result = <String>[];
+    for (var i = 0; i + 1 < ordered.length; i++) {
+      final start = ordered[i];
+      final end = ordered[i + 1];
+      if (!end.isAfter(start)) {
+        continue;
+      }
+      final pieceWindowId = PlannerWindowIdentity.stableId(
+        region: rawParsed.region,
+        startUtc: start,
+        endUtc: end,
+      );
+      result.add(PlannerChoiceIdentity.withWindowId(raw, pieceWindowId));
+    }
+    if (result.isEmpty) {
+      return <String>[raw];
+    }
+    return List<String>.unmodifiable(result);
+  }
+
+  static PlannerExecutionIdentityFact identityFact(
+    ExecutionProgressEvent event,
+  ) => (
+    stepId: event.stepId,
+    eventId: event.eventId,
+    runsDelta: event.runsDelta,
+    revertedEventId: event.revertedEventId,
+  );
+
+  /// Resolve the positive original execution reversed by one historical row.
+  ///
+  /// Exact `(stepId, eventId)` wins. Only when that exact positive is absent
+  /// may a unique positive row with the same event id serve as the legacy
+  /// source; another negative/revert row is never accepted as the original,
+  /// and multiple remaining positives are ambiguous (null).
+  static PlannerExecutionIdentityFact? resolveRevertSource({
+    required String revertStepId,
+    required String? revertedEventId,
+    required Iterable<PlannerExecutionIdentityFact> facts,
+  }) {
+    final targetId = revertedEventId?.trim() ?? '';
+    if (targetId.isEmpty) {
+      return null;
+    }
+    final exact = <PlannerExecutionIdentityFact>[];
+    final byEventId = <PlannerExecutionIdentityFact>[];
+    for (final fact in facts) {
+      if (fact.runsDelta <= 0 || fact.eventId != targetId) {
+        continue;
+      }
+      byEventId.add(fact);
+      if (fact.stepId == revertStepId) {
+        exact.add(fact);
+      }
+    }
+    if (exact.length == 1) {
+      return exact.single;
+    }
+    if (exact.length > 1) {
+      return null;
+    }
+    return byEventId.length == 1 ? byEventId.single : null;
+  }
+
+  static Set<String> revertedSourceKeys(
+    Iterable<PlannerExecutionIdentityFact> facts,
+  ) {
+    final all = facts.toList(growable: false);
+    final keys = <String>{};
+    for (final fact in all) {
+      if (fact.runsDelta >= 0 || fact.revertedEventId == null) {
+        continue;
+      }
+      final source = resolveRevertSource(
+        revertStepId: fact.stepId,
+        revertedEventId: fact.revertedEventId,
+        facts: all,
+      );
+      if (source != null) {
+        keys.add(PlannerExecutionKeys.encode(source.stepId, source.eventId));
+      }
+    }
+    return keys;
+  }
+
+  /// Ambiguous historical reversal targets. A positive execution whose event
+  /// id is referenced by an unresolved revert cannot safely be selected for a
+  /// new undo until that old evidence is reconciled.
+  static Set<String> ambiguousRevertEventIds(
+    Iterable<PlannerExecutionIdentityFact> facts,
+  ) {
+    final all = facts.toList(growable: false);
+    final positiveCounts = <String, int>{};
+    for (final fact in all) {
+      if (fact.runsDelta > 0) {
+        positiveCounts[fact.eventId] =
+            (positiveCounts[fact.eventId] ?? 0) + 1;
+      }
+    }
+    final result = <String>{};
+    for (final fact in all) {
+      final revertedId = fact.revertedEventId?.trim() ?? '';
+      if (fact.runsDelta >= 0 || revertedId.isEmpty) {
+        continue;
+      }
+      final source = resolveRevertSource(
+        revertStepId: fact.stepId,
+        revertedEventId: revertedId,
+        facts: all,
+      );
+      if (source == null && (positiveCounts[revertedId] ?? 0) > 1) {
+        result.add(revertedId);
+      }
+    }
+    return result;
+  }
+
+  /// Index of the last positive execution row that is not already reversed.
+  /// Shared by both persisted and in-memory reversal target selection.
+  static int? lastRevertableSourceIndex(
+    List<PlannerExecutionIdentityFact> facts, {
+    String? stepId,
+  }) {
+    final reverted = revertedSourceKeys(facts);
+    final ambiguousIds = ambiguousRevertEventIds(facts);
+    for (var i = facts.length - 1; i >= 0; i--) {
+      final fact = facts[i];
+      if (fact.runsDelta <= 0) {
+        continue;
+      }
+      if (stepId != null && fact.stepId != stepId) {
+        continue;
+      }
+      final key = PlannerExecutionKeys.encode(fact.stepId, fact.eventId);
+      if (reverted.contains(key) || ambiguousIds.contains(fact.eventId)) {
+        continue;
+      }
+      return i;
+    }
+    return null;
   }
 
   /// Net complete runs per lock. Each execution event contributes its full
@@ -120,10 +367,12 @@ abstract final class PlannerLockAccounting {
 
     final totalRows = <String, ExecutionProgressEvent>{};
     final identitiesByEventId = <String, Set<String>>{};
+    final facts = <PlannerExecutionIdentityFact>[];
     for (final event in events) {
       final key = PlannerExecutionKeys.encode(event.stepId, event.eventId);
       totalRows.putIfAbsent(key, () => event);
       identitiesByEventId.putIfAbsent(event.eventId, () => <String>{}).add(key);
+      facts.add(identityFact(event));
     }
     final sourceByEventKey = totalRows;
 
@@ -131,36 +380,21 @@ abstract final class PlannerLockAccounting {
       if (event.runsDelta >= 0 || event.revertedEventId == null) {
         return null;
       }
-      final exact = sourceByEventKey[PlannerExecutionKeys.encode(
-        event.stepId,
-        event.revertedEventId!,
-      )];
-      if (exact != null) {
-        return exact;
-      }
-      // Old revert rows might not carry the source step. Only accept a bare
-      // event id lookup when it points at exactly one execution row.
-      final candidates = identitiesByEventId[event.revertedEventId!];
-      if (candidates == null || candidates.length != 1) {
+      final source = resolveRevertSource(
+        revertStepId: event.stepId,
+        revertedEventId: event.revertedEventId,
+        facts: facts,
+      );
+      if (source == null) {
         return null;
       }
-      return totalRows[candidates.single];
+      return sourceByEventKey[PlannerExecutionKeys.encode(
+        source.stepId,
+        source.eventId,
+      )];
     }
 
-    final revertedSourceKeys = <String>{};
-    for (final event in events) {
-      if (event.runsDelta < 0 && event.revertedEventId != null) {
-        final source = sourceOf(event);
-        revertedSourceKeys.add(
-          source != null
-              ? PlannerExecutionKeys.encode(source.stepId, source.eventId)
-              : PlannerExecutionKeys.encode(
-                  event.stepId,
-                  event.revertedEventId!,
-                ),
-        );
-      }
-    }
+    final alreadyRevertedSourceKeys = revertedSourceKeys(facts);
 
     // Normalize stored evidence to collision-free execution keys. A bare
     // event-id key is only expanded when it identifies one row; ambiguous old
@@ -277,12 +511,14 @@ abstract final class PlannerLockAccounting {
       final isRevert = event.runsDelta < 0 && event.revertedEventId != null;
       final source = isRevert ? sourceOf(event) : null;
       if (isRevert) {
-        final revertKey = source != null
-            ? PlannerExecutionKeys.encode(source.stepId, source.eventId)
-            : PlannerExecutionKeys.encode(
-                event.stepId,
-                event.revertedEventId!,
-              );
+        // An old reversal that cannot be resolved to one positive original
+        // is never guessed against another negative row or an arbitrary
+        // positive. Leave every original row and its ledger intact.
+        if (source == null) {
+          continue;
+        }
+        final revertKey =
+            PlannerExecutionKeys.encode(source.stepId, source.eventId);
         if (!appliedReverts.add(revertKey)) {
           continue;
         }
@@ -301,7 +537,7 @@ abstract final class PlannerLockAccounting {
       }
       if (identical(effectiveSource, event) &&
           event.runsDelta > 0 &&
-          !revertedSourceKeys.contains(effectiveKey) &&
+          !alreadyRevertedSourceKeys.contains(effectiveKey) &&
           decision.needsReview &&
           pendingSeen.add(effectiveKey)) {
         pendingKeys.add(effectiveKey);
@@ -359,19 +595,13 @@ abstract final class PlannerLockAccounting {
     if (rawChoiceId.isEmpty) {
       return const <String>[];
     }
-    if (stored != null) {
-      final confirmed = stored.confirmedChoiceId;
-      if (confirmed != null &&
-          confirmed.isNotEmpty &&
-          stored.possibleChoiceIds.contains(confirmed)) {
-        return <String>[confirmed];
-      }
-      return stored.possibleChoiceIds;
-    }
-    if (isLegacyChoiceId(rawChoiceId)) {
+    if (stored == null && isLegacyChoiceId(rawChoiceId)) {
       return const <String>[];
     }
-    return <String>[rawChoiceId];
+    return selectableChoicesFor(
+      sourceChoiceId: rawChoiceId,
+      evidence: stored,
+    );
   }
 
   static PlannerExecutionLockCoverage _coverageForLock({

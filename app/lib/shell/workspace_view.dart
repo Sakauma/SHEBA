@@ -3768,8 +3768,7 @@ final class _PrimaryPlanColumn extends StatelessWidget {
             candidateDomainTruncationReason:
                 activeProblem?.candidateGenerationTruncationReason,
             completedByLock: controller.activeCompletedRunsByLockId,
-            pendingReviewCount:
-                controller.activeUnreconciledExecutionEventIds.length,
+            pendingReviewCount: legacyExecutionReviews.length,
             onSaveLock:
                 ({
                   required String lockId,

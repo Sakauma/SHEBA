@@ -21,6 +21,7 @@ import 'package:sheba_game_data/sheba_game_data.dart';
 
 bool p6ClosingQuest = false;
 bool p6BothDrops = false;
+bool p6ThirdEvent = false;
 int _epoch(int y, int m, int d) =>
     DateTime.utc(y, m, d).millisecondsSinceEpoch ~/ 1000;
 
@@ -48,6 +49,15 @@ final class P6CatalogTransport implements CatalogTransportPort {
         'endedAt': _epoch(2025, 12, 15),
         'shopClosedAt': _epoch(2025, 12, 22),
       },
+      if (p6ThirdEvent)
+        '8003': <String, Object?>{
+          'id': 8003,
+          'name': '活动C',
+          'warIds': <Object?>[9103],
+          'startedAt': _epoch(2025, 12, 1),
+          'endedAt': _epoch(2025, 12, 15),
+          'shopClosedAt': _epoch(2025, 12, 22),
+        },
     };
     final wars = <String, Object?>{
       '9101': <String, Object?>{
@@ -86,6 +96,20 @@ final class P6CatalogTransport implements CatalogTransportPort {
           },
         ],
       },
+      if (p6ThirdEvent)
+        '9103': <String, Object?>{
+          'id': 9103,
+          'quests': <Object?>[
+            <String, Object?>{
+              'id': 930301,
+              'warId': 9103,
+              'name': 'C关卡',
+              'type': 'free',
+              'consume': 40,
+              'bond': 50,
+            },
+          ],
+        },
     };
     final drops = <String, Object?>{
       '91010101': <String, Object?>{
@@ -107,6 +131,13 @@ final class P6CatalogTransport implements CatalogTransportPort {
         'groups': <String, Object?>{'6502': 100},
         'sampleRegion': 'CN',
       },
+      if (p6ThirdEvent)
+        '93030101': <String, Object?>{
+          'runs': 100,
+          'items': <String, Object?>{'6501': 10},
+          'groups': <String, Object?>{'6501': 10},
+          'sampleRegion': 'CN',
+        },
     };
     return <String, String>{
       'servants.json': jsonEncode(<Object?>[
@@ -161,11 +192,11 @@ final class P6CatalogTransport implements CatalogTransportPort {
       }),
       'events.json': jsonEncode(events),
       'wiki_events.json': jsonEncode(<String, Object?>{
-        for (final id in <String>['8001', '8002'])
+        for (final id in <String>['8001', '8002', if (p6ThirdEvent) '8003'])
           id: <String, Object?>{
             'id': int.parse(id),
             'startTime': <String, Object?>{
-              'cn': _epoch(2026, 12, id == '8002' ? 8 : 1),
+              'cn': _epoch(2026, 12, id == '8002' ? 8 : id == '8003' ? 7 : 1),
             },
             'endTime': <String, Object?>{'cn': _epoch(2026, 12, 15)},
             'shopClosedAt': <String, Object?>{'cn': _epoch(2026, 12, 22)},

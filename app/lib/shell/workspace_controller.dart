@@ -512,7 +512,7 @@ final class WorkspaceController extends ChangeNotifier {
     final settlement = problem?.executionSettlement;
     if (problem == null ||
         settlement == null ||
-        settlement.pendingReviewEventIds.isEmpty) {
+        settlement.pendingReviewExecutionKeys.isEmpty) {
       return const <PlannerExecutionReviewItem>[];
     }
     final planEvents = _executionLedger.listForPlan(
@@ -696,7 +696,11 @@ final class WorkspaceController extends ChangeNotifier {
       return false;
     }
     final chosen = choiceId.trim();
-    if (chosen.isEmpty || !evidence.possibleChoiceIds.contains(chosen)) {
+    final selectable = PlannerLockAccounting.selectableChoicesFor(
+      sourceChoiceId: event.actualChoiceId,
+      evidence: evidence,
+    );
+    if (chosen.isEmpty || !selectable.contains(chosen)) {
       return false;
     }
     if (event.actualChoiceId.trim() != evidence.sourceChoiceId.trim()) {
@@ -991,54 +995,95 @@ final class WorkspaceController extends ChangeNotifier {
     final store = _accountStore;
     _hydrateExecutionLedger(key);
 
-    String? targetStepId;
-    String? targetEventId;
-    int? targetDelta;
-    int targetRevision = 1;
-    String targetChoiceId = '';
-    List<String> targetLocks = const <String>[];
+    List<PlannerExecutionIdentityFact> factsOfRecords(
+      List<PlanExecutionEventRecord> records,
+    ) => <PlannerExecutionIdentityFact>[
+      for (final event in records)
+        (
+          stepId: event.stepId,
+          eventId: event.eventId,
+          runsDelta: event.runsDelta,
+          revertedEventId: event.revertedEventId,
+        ),
+    ];
+
+    String nextRevertEventId(String targetEventId, Set<String> occupied) {
+      String id;
+      do {
+        id = 'revert_${targetEventId}_${++_execEventSerial}';
+      } while (occupied.contains(id));
+      return id;
+    }
 
     if (store != null) {
-      final events = store.listExecutions(accountKey: key, planId: planId);
-      final revertedIds = <String>{
-        for (final e in events)
-          if (e.revertedEventId != null)
-            PlannerExecutionKeys.encode(e.stepId, e.revertedEventId!),
-      };
-      for (var i = events.length - 1; i >= 0; i--) {
-        final e = events[i];
-        if (e.runsDelta > 0 &&
-            !revertedIds.contains(
-              PlannerExecutionKeys.encode(e.stepId, e.eventId),
-            ) &&
-            (stepId == null || e.stepId == stepId)) {
-          targetStepId = e.stepId;
-          targetEventId = e.eventId;
-          targetDelta = e.runsDelta;
-          targetRevision = e.planRevision;
-          targetChoiceId = e.actualChoiceId;
-          targetLocks = e.applicableLockIds;
-          break;
-        }
-      }
-      if (targetEventId == null ||
-          targetStepId == null ||
-          targetDelta == null) {
+      final initialEvents = store.listExecutions(
+        accountKey: key,
+        planId: planId,
+      );
+      final initialIndex = PlannerLockAccounting.lastRevertableSourceIndex(
+        factsOfRecords(initialEvents),
+        stepId: stepId,
+      );
+      if (initialIndex == null) {
         return false;
       }
-      final revId = 'revert_${targetEventId}_${++_execEventSerial}';
-      store.recordExecution(
+      final target = initialEvents[initialIndex];
+      // Re-read and apply the exact same source/reversal rules immediately
+      // before inserting the compensating row.
+      final latestEvents = store.listExecutions(
+        accountKey: key,
+        planId: planId,
+      );
+      final latestIndex = PlannerLockAccounting.lastRevertableSourceIndex(
+        factsOfRecords(latestEvents),
+        stepId: stepId,
+      );
+      if (latestIndex == null) {
+        return false;
+      }
+      final confirmed = latestEvents[latestIndex];
+      if (confirmed.stepId != target.stepId ||
+          confirmed.eventId != target.eventId ||
+          confirmed.runsDelta != target.runsDelta) {
+        return false;
+      }
+      final memoryEvents = _executionLedger.listForPlan(
+        accountKey: key,
+        planId: planId,
+      );
+      final memoryFacts = memoryEvents
+          .map(PlannerLockAccounting.identityFact)
+          .toList(growable: false);
+      final memoryIndex = PlannerLockAccounting.lastRevertableSourceIndex(
+        memoryFacts,
+        stepId: stepId,
+      );
+      if (memoryIndex == null) {
+        return false;
+      }
+      final memoryTarget = memoryEvents[memoryIndex];
+      if (memoryTarget.stepId != confirmed.stepId ||
+          memoryTarget.eventId != confirmed.eventId ||
+          memoryTarget.runsDelta != confirmed.runsDelta) {
+        return false;
+      }
+      final occupied = <String>{
+        for (final event in latestEvents) event.eventId,
+        for (final event in memoryEvents) event.eventId,
+      };
+      final revId = nextRevertEventId(confirmed.eventId, occupied);
+      final inserted = store.recordExecution(
         event: PlanExecutionEventRecord(
           accountKey: key,
           planId: planId,
-          stepId: targetStepId,
+          stepId: confirmed.stepId,
           eventId: revId,
-          runsDelta: -targetDelta,
+          runsDelta: -confirmed.runsDelta,
           recordedAtUtc: nowUtc,
-          revertedEventId: targetEventId,
-          planRevision: targetRevision,
-          actualChoiceId: targetChoiceId,
-          applicableLockIds: targetLocks,
+          revertedEventId: confirmed.eventId,
+          planRevision: confirmed.planRevision,
+          actualChoiceId: confirmed.actualChoiceId,
+          applicableLockIds: confirmed.applicableLockIds,
         ),
         requestContext: RequestContext(
           accountKey: key,
@@ -1046,45 +1091,49 @@ final class WorkspaceController extends ChangeNotifier {
           planId: planId,
         ),
       );
-      _executionLedger.revert(
+      if (!inserted) {
+        return false;
+      }
+      final memoryReverted = _executionLedger.revert(
         accountKey: key,
         planId: planId,
-        stepId: targetStepId,
-        originalEventId: targetEventId,
+        stepId: confirmed.stepId,
+        originalEventId: confirmed.eventId,
         revertEventId: revId,
         recordedAtUtc: nowUtc,
       );
+      if (!memoryReverted) {
+        // The persisted row is authoritative. Rebuild the in-memory view from
+        // it so a stale cache can never remain half-updated after the write.
+        _executionLedgerHydrated.remove(key);
+        _hydrateExecutionLedger(key);
+      }
     } else {
       final events = _executionLedger.listForPlan(
         accountKey: key,
         planId: planId,
       );
-      final revertedIds = <String>{
-        for (final e in events)
-          if (e.revertedEventId != null)
-            PlannerExecutionKeys.encode(e.stepId, e.revertedEventId!),
-      };
-      for (var i = events.length - 1; i >= 0; i--) {
-        final e = events[i];
-        if (e.runsDelta > 0 &&
-            !revertedIds.contains(
-              PlannerExecutionKeys.encode(e.stepId, e.eventId),
-            ) &&
-            (stepId == null || e.stepId == stepId)) {
-          targetStepId = e.stepId;
-          targetEventId = e.eventId;
-          break;
-        }
-      }
-      if (targetEventId == null || targetStepId == null) {
+      final facts = events
+          .map(PlannerLockAccounting.identityFact)
+          .toList(growable: false);
+      final targetIndex = PlannerLockAccounting.lastRevertableSourceIndex(
+        facts,
+        stepId: stepId,
+      );
+      if (targetIndex == null) {
         return false;
       }
+      final target = events[targetIndex];
+      final occupied = <String>{
+        for (final event in events) event.eventId,
+      };
+      final revertEventId = nextRevertEventId(target.eventId, occupied);
       final ok = _executionLedger.revert(
         accountKey: key,
         planId: planId,
-        stepId: targetStepId,
-        originalEventId: targetEventId,
-        revertEventId: 'revert_${targetEventId}_${++_execEventSerial}',
+        stepId: target.stepId,
+        originalEventId: target.eventId,
+        revertEventId: revertEventId,
         recordedAtUtc: nowUtc,
       );
       if (!ok) {
