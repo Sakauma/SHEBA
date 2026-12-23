@@ -349,20 +349,9 @@ final class WorkspaceController extends ChangeNotifier {
     if (key == null || tab == null) {
       return 0;
     }
+    _hydrateExecutionLedger(key);
     final problem = _problemForActiveDraft(key);
-    final settlement = problem?.executionSettlement;
-    if (settlement != null) {
-      return settlement.rawNetRuns;
-    }
-    final planId = tab.key.instanceUuid;
-    final store = _accountStore;
-    if (store != null) {
-      return math.max<int>(
-        0,
-        store.sumExecutedRuns(accountKey: key, planId: planId),
-      );
-    }
-    return _executionLedger.netCompletedRuns(accountKey: key, planId: planId);
+    return _settlementForTab(key, tab, problem).rawNetRuns;
   }
 
   void _hydrateExecutionLedger(AccountKey key) {
@@ -449,17 +438,7 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _hydrateExecutionLedger(key);
     final problem = _problemForActiveDraft(key);
-    final settlement = problem?.executionSettlement;
-    if (settlement != null) {
-      return settlement.completedByLockId;
-    }
-    return _completedRunsByLocks(
-      key,
-      tab.key.instanceUuid,
-      problem?.userLocks ?? const <RunLockSpec>[],
-      legacyChoiceIdAliases:
-          problem?.legacyChoiceIdAliases ?? const <String, String>{},
-    );
+    return _settlementForTab(key, tab, problem).completedByLockId;
   }
 
   /// Legacy execution rows without a stable actual choice cannot prove which
@@ -474,33 +453,7 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _hydrateExecutionLedger(key);
     final problem = _problemForActiveDraft(key);
-    final lockIds = <String>{
-      for (final lock in problem?.userLocks ?? const <RunLockSpec>[])
-        lock.lockId,
-    };
-    if (lockIds.isEmpty) {
-      return const <String>[];
-    }
-    final settlement = problem?.executionSettlement;
-    if (settlement != null) {
-      return settlement.pendingReviewEventIds;
-    }
-    final events = _executionLedger.listForPlan(
-      accountKey: key,
-      planId: tab.key.instanceUuid,
-    );
-    final revertedEventIds = <String>{
-      for (final event in events)
-        if (event.revertedEventId != null) event.revertedEventId!,
-    };
-    return <String>[
-      for (final event in events)
-        if (event.actualChoiceId.trim().isEmpty &&
-            event.runsDelta > 0 &&
-            !revertedEventIds.contains(event.eventId) &&
-            event.applicableLockIds.any(lockIds.contains))
-          event.eventId,
-    ];
+    return _settlementForTab(key, tab, problem).pendingReviewEventIds;
   }
 
   /// Player-facing reconciliation rows derived from the same settlement that
@@ -514,7 +467,9 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _hydrateExecutionLedger(key);
     final problem = _problemForActiveDraft(key);
-    final settlement = problem?.executionSettlement;
+    final settlement = problem == null
+        ? null
+        : _settlementForTab(key, tab, problem);
     if (problem == null ||
         settlement == null ||
         settlement.pendingReviewExecutionKeys.isEmpty) {
@@ -636,26 +591,17 @@ final class WorkspaceController extends ChangeNotifier {
     }
     _hydrateExecutionLedger(key);
     final problem = _problemForActiveDraft(key);
-    final settlement = problem?.executionSettlement;
     final tab = activeTab;
     if (tab == null || tab.planDraft == null) {
       return false;
     }
+    final settlement = problem == null
+        ? null
+        : _settlementForTab(key, tab, problem);
     final events = _executionLedger.listForPlan(
       accountKey: key,
       planId: tab.key.instanceUuid,
     );
-    final identityCounts = <String, Set<String>>{};
-    for (final candidate in events) {
-      identityCounts
-          .putIfAbsent(candidate.eventId, () => <String>{})
-          .add(
-            PlannerExecutionKeys.encode(
-              candidate.stepId,
-              candidate.eventId,
-            ),
-          );
-    }
     final matches = events
         .where(
           (candidate) =>
@@ -685,16 +631,6 @@ final class WorkspaceController extends ChangeNotifier {
           sourceChoiceId: decision.sourceChoiceId,
           possibleChoiceIds: decision.possibleChoiceIds,
         );
-      }
-    }
-    if (evidence == null) {
-      final draftEvidence = tab.planDraft!.executionChoiceEvidenceByEventId;
-      final exact = draftEvidence[identityKey];
-      final plain = draftEvidence[event.eventId];
-      if (exact != null) {
-        evidence = exact;
-      } else if ((identityCounts[event.eventId]?.length ?? 0) <= 1) {
-        evidence = plain;
       }
     }
     if (evidence == null || evidence.sourceChoiceId.trim().isEmpty) {
@@ -904,14 +840,11 @@ final class WorkspaceController extends ChangeNotifier {
         }
       }
     }
-    final completedByLock =
-        problem.executionSettlement?.completedByLockId ??
-        _completedRunsByLocks(
-          key,
-          planId,
-          problem.userLocks,
-          legacyChoiceIdAliases: problem.legacyChoiceIdAliases,
-        );
+    final settlement = _settlementForTab(key, tab, problem, draft: draft);
+    if (settlement.hasBlockingUncertainty) {
+      return false;
+    }
+    final completedByLock = settlement.completedByLockId;
     for (final lock in problem.userLocks) {
       if (!coveringLocks.contains(lock.lockId) || lock.maxTotalRuns == null) {
         continue;
@@ -1219,15 +1152,9 @@ final class WorkspaceController extends ChangeNotifier {
       }
     }
 
-    final completedRuns = activePlanCompletedRuns;
-    final completedByLock =
-        problem.executionSettlement?.completedByLockId ??
-        _completedRunsByLocks(
-          key,
-          planId,
-          problem.userLocks,
-          legacyChoiceIdAliases: problem.legacyChoiceIdAliases,
-        );
+    final settlement = _settlementForTab(key, tab, problem);
+    final completedRuns = settlement.rawNetRuns;
+    final completedByLock = settlement.completedByLockId;
     final effectiveClaimedRewardIds = _collectClaimedRewardIds(
       key,
       problem,
@@ -1297,6 +1224,7 @@ final class WorkspaceController extends ChangeNotifier {
             'remainingByTargetId': compiled.remainingByTargetId,
             'completedRuns': completedRuns,
             'completedRunsByLockId': completedByLock,
+            'settlementVersion': settlement.version,
             'claimedRewardIds': effectiveClaimedRewardIds.toList()..sort(),
           }),
           locksJson: jsonEncode(<Object?>[
@@ -1826,22 +1754,35 @@ final class WorkspaceController extends ChangeNotifier {
     bucket.tabs[idx] = tab.copyWith(planDraft: merged);
   }
 
-  /// Derives completion per current lock exclusively from the recorded stable
-  /// actual choice and the lock's current coverage. Lock display IDs are
-  /// reusable, so a stored historical ID can never override an explicit
-  /// choice mismatch. Overlapping locks each receive one full count of the
-  /// same event (never split and never double-counted within a lock).
-  Map<String, int> _completedRunsByLocks(
+  /// Every production consumer (page totals, per-lock progress, review rows,
+  /// actual solver request, replanning and revision persistence, adoption and
+  /// write validation) resolves execution accounting through this one entry.
+  /// The assembler already embeds the authoritative settlement; only manually
+  /// injected problems or incomplete drafts need the same pure settlement
+  /// applied to their persisted facts and evidence.
+  PlannerExecutionSettlement _settlementForTab(
     AccountKey key,
-    String planId,
-    List<RunLockSpec> locks, {
-    Map<String, String> legacyChoiceIdAliases = const <String, String>{},
+    WorkspaceTab tab,
+    PlannerProblemContext? problem, {
+    PlanDraftConfig? draft,
   }) {
-    _hydrateExecutionLedger(key);
-    return PlannerLockAccounting.completedByLock(
+    final embedded = problem?.executionSettlement;
+    if (embedded != null) {
+      return embedded;
+    }
+    final effectiveDraft = draft ?? tab.planDraft;
+    final locks = problem != null && problem.userLocks.isNotEmpty
+        ? problem.userLocks
+        : (effectiveDraft?.userLocks ?? const <RunLockSpec>[]);
+    return PlannerLockAccounting.settle(
       locks: locks,
-      events: _executionLedger.listForPlan(accountKey: key, planId: planId),
-      aliases: legacyChoiceIdAliases,
+      events: _executionLedger.listForPlan(
+        accountKey: key,
+        planId: tab.key.instanceUuid,
+      ),
+      evidenceByEventId:
+          effectiveDraft?.executionChoiceEvidenceByEventId ??
+          const <String, PlannerExecutionChoicesEvidence>{},
     );
   }
 
@@ -2236,7 +2177,17 @@ final class WorkspaceController extends ChangeNotifier {
       if (!_payloadSatisfiesLocks(payload, problem.request.locks)) {
         return false;
       }
-      if (!_payloadSatisfiesAuthoritativeSettlement(problem, payload)) {
+      final settlement = _settlementForTab(
+        key,
+        tab,
+        problem,
+        draft: draft,
+      );
+      if (!_payloadSatisfiesAuthoritativeSettlement(
+        problem,
+        payload,
+        settlement,
+      )) {
         return false;
       }
     }
@@ -2250,9 +2201,13 @@ final class WorkspaceController extends ChangeNotifier {
   bool _payloadSatisfiesAuthoritativeSettlement(
     PlannerProblemContext problem,
     PlannerSolverPayload payload,
+    PlannerExecutionSettlement settlement,
   ) {
-    final settlement = problem.executionSettlement;
-    if (settlement == null) {
+    // Manually injected planner problems have no assembler settlement and may
+    // intentionally provide an externally compiled request without lock
+    // projection (the manual path remains supported). The unified settlement
+    // still supplies all progress/replan counts through _settlementForTab.
+    if (problem.executionSettlement == null) {
       return true;
     }
     if (settlement.hasBlockingUncertainty) {

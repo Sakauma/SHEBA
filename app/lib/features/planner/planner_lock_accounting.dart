@@ -57,26 +57,6 @@ abstract final class PlannerLockAccounting {
     return windowId != null && PlannerWindowIdentity.isLegacy(windowId);
   }
 
-  /// Canonical stable choice id for [choiceId], or null when a legacy id has
-  /// no proven alias yet.
-  static String? canonicalChoiceId(
-    String choiceId,
-    Map<String, String> aliases,
-  ) {
-    final trimmed = choiceId.trim();
-    if (trimmed.isEmpty) {
-      return null;
-    }
-    final aliased = aliases[trimmed];
-    if (aliased != null && aliased.isNotEmpty) {
-      return aliased;
-    }
-    if (isLegacyChoiceId(trimmed)) {
-      return null;
-    }
-    return trimmed;
-  }
-
   static String? _configKey(String choiceId) {
     final trimmed = choiceId.trim();
     if (trimmed.isEmpty) {
@@ -230,6 +210,15 @@ abstract final class PlannerLockAccounting {
       base.addAll(_mergeConnected(possibleIntervals));
     }
     if (base.isEmpty) {
+      // Opaque non-window choice ids (manual/legacy test-compatible problem
+      // contexts) carry no interval to split. Legacy w_cn_N ids are handled
+      // above and must never fall back to guessing a window.
+      if (!isLegacyChoiceId(raw)) {
+        if (confirmed != null) {
+          return <String>[confirmedRaw!];
+        }
+        return <String>[raw];
+      }
       return const <String>[];
     }
 
@@ -333,38 +322,6 @@ abstract final class PlannerLockAccounting {
   ) => <PlannerExecutionIdentityFact>[
     for (final event in events) identityFact(event),
   ];
-
-  /// Resolve the positive original execution reversed by one historical row.
-  ///
-  /// Exact `(stepId, eventId)` wins. Only when that exact positive is absent
-  /// may a unique positive row with the same event id serve as the legacy
-  /// source; another negative/revert row is never accepted as the original,
-  /// and multiple remaining positives are ambiguous (null).
-  static PlannerExecutionIdentityFact? resolveRevertSource({
-    required String revertStepId,
-    required String? revertedEventId,
-    required Iterable<PlannerExecutionIdentityFact> facts,
-  }) {
-    final targetId = revertedEventId?.trim() ?? '';
-    if (targetId.isEmpty) {
-      return null;
-    }
-    final positives = <PlannerExecutionIdentityFact>[
-      for (final fact in facts)
-        if (fact.runsDelta > 0 && fact.eventId == targetId) fact,
-    ];
-    final exact = <PlannerExecutionIdentityFact>[
-      for (final fact in positives)
-        if (fact.stepId == revertStepId) fact,
-    ];
-    if (exact.length == 1) {
-      return exact.single;
-    }
-    if (exact.length > 1) {
-      return null;
-    }
-    return positives.length == 1 ? positives.single : null;
-  }
 
   static String _factKey(PlannerExecutionIdentityFact fact) =>
       PlannerExecutionKeys.encode(fact.stepId, fact.eventId);
@@ -509,17 +466,6 @@ abstract final class PlannerLockAccounting {
     return analysis;
   }
 
-  static Set<String> revertedSourceKeys(
-    Iterable<PlannerExecutionIdentityFact> facts,
-  ) => _analyzeReversals(facts.toList(growable: false)).revertedSourceKeys;
-
-  /// Ambiguous historical reversal targets. A positive execution whose event
-  /// id is referenced by an unresolved revert cannot safely be selected for a
-  /// new undo until that old evidence is reconciled.
-  static Set<String> ambiguousRevertEventIds(
-    Iterable<PlannerExecutionIdentityFact> facts,
-  ) => _analyzeReversals(facts.toList(growable: false)).ambiguousTargetEventIds;
-
   /// Index of the last positive execution row that is not already reversed
   /// and is not part of an ambiguous reversal target group.
   static int? lastRevertableSourceIndex(
@@ -555,32 +501,6 @@ abstract final class PlannerLockAccounting {
       return i;
     }
     return null;
-  }
-
-  /// Net complete runs per lock. Shared by every legacy caller.
-  static Map<String, int> completedByLock({
-    required List<RunLockSpec> locks,
-    required List<ExecutionProgressEvent> events,
-    required Map<String, String> aliases,
-  }) {
-    final evidence = <String, PlannerExecutionChoicesEvidence>{};
-    for (final event in events) {
-      final raw = event.actualChoiceId.trim();
-      if (raw.isEmpty) {
-        continue;
-      }
-      final canonical = canonicalChoiceId(raw, aliases);
-      evidence[PlannerExecutionKeys.encode(event.stepId, event.eventId)] =
-          PlannerExecutionChoicesEvidence(
-            sourceChoiceId: raw,
-            possibleChoiceIds: <String>[?canonical],
-          );
-    }
-    return settle(
-      locks: locks,
-      events: events,
-      evidenceByEventId: evidence,
-    ).completedByLockId;
   }
 
   /// Authoritative immutable settlement for historical execution rows.

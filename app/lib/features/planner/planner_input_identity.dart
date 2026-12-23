@@ -120,6 +120,48 @@ abstract final class PlannerInputIdentity {
       'executionSettlementVersion',
       jsonEncode(problem.executionSettlement?.version ?? ''),
     );
+    final draftLocks = draft.userLocks.toList()
+      ..sort((a, b) => a.lockId.compareTo(b.lockId));
+    line(
+      'draftUserLocks',
+      jsonEncode(<Object?>[
+        for (final lock in draftLocks)
+          <Object?>[
+            lock.lockId,
+            lock.minTotalRuns,
+            lock.maxTotalRuns,
+            lock.completedRuns,
+            (lock.choiceIds.toList()..sort()).join('|'),
+          ],
+      ]),
+    );
+    final evidenceEntries = draft.executionChoiceEvidenceByEventId.entries
+        .toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    line(
+      'draftExecutionEvidence',
+      jsonEncode(<Object?>[
+        for (final entry in evidenceEntries)
+          <Object?>[
+            entry.key,
+            entry.value.sourceChoiceId,
+            (entry.value.possibleChoiceIds.toList()..sort()).join('|'),
+            entry.value.confirmedChoiceId,
+          ],
+      ]),
+    );
+    final aliasEntries = draft.legacyChoiceIdAliases.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    line(
+      'draftLegacyAliases',
+      jsonEncode(<Object?>[
+        for (final entry in aliasEntries) <Object?>[entry.key, entry.value],
+      ]),
+    );
+    line(
+      'draftPendingLegacyIds',
+      jsonEncode(draft.pendingLegacyChoiceIds.toList()..sort()),
+    );
     line('rewardBranchCount', '${problem.rewardBranches.length}');
     for (final option in problem.rewardBranches) {
       line('branchId', jsonEncode(option.branch.branchId));
