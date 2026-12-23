@@ -252,6 +252,321 @@ final class RefLedgerOutcome {
   final int matchingCount;
 }
 
+final class RefEvidenceInput {
+  const RefEvidenceInput({
+    required this.possible,
+    this.confirmed,
+  });
+
+  final List<RefInterval> possible;
+  final RefInterval? confirmed;
+}
+
+final class RefCombinedOutcome {
+  const RefCombinedOutcome({
+    required this.net,
+    required this.conflict,
+    required this.unresolvedLocks,
+    required this.doneCertain,
+    required this.displayByLockId,
+    required this.pendingRowKeys,
+    required this.ambiguousTargets,
+    required this.nextUndo,
+    required this.matchingCount,
+  });
+
+  final int net;
+  final bool conflict;
+  final Set<String> unresolvedLocks;
+  final Map<String, int> doneCertain;
+  final Map<String, int> displayByLockId;
+  final Set<String> pendingRowKeys;
+  final Set<String> ambiguousTargets;
+  final List<String>? nextUndo;
+  final int matchingCount;
+
+  bool get adoptable =>
+      !conflict && unresolvedLocks.isEmpty && pendingRowKeys.isEmpty;
+}
+
+/// Independent small-model oracle that combines the same immutable rows,
+/// real evidence intervals and lock coverage. It enumerates complete legal
+/// source/negative pairings and projects each positive row's evidenced
+/// choices onto every lock. It never calls production matching, settlement,
+/// time projection or compiler helpers.
+RefCombinedOutcome refSettleCombined({
+  required List<RefLedgerRow> rows,
+  required Map<String, RefEvidenceInput> evidenceByOperationKey,
+  required Map<String, Map<String, List<RefInterval>>>
+      lockIntervalsByConfig,
+}) {
+  final rawNetRaw = rows.fold<int>(0, (sum, row) => sum + row.delta);
+  final net = rawNetRaw < 0 ? 0 : rawNetRaw;
+  final uniqueOperations = <String, RefLedgerRow>{};
+  for (final row in rows) {
+    uniqueOperations.putIfAbsent(row.operationKey, () => row);
+  }
+  final effectiveRows = uniqueOperations.values.toList(growable: false);
+  final positives = <int>[
+    for (var i = 0; i < effectiveRows.length; i++)
+      if (effectiveRows[i].delta > 0) i,
+  ];
+  final negatives = <int>[
+    for (var i = 0; i < effectiveRows.length; i++)
+      if (effectiveRows[i].delta < 0 &&
+          (effectiveRows[i].revertedEventId?.isNotEmpty ?? false))
+        i,
+  ];
+  final negativeEventIds = <String>{
+    for (final i in negatives) effectiveRows[i].eventId,
+  };
+  var conflict = false;
+  final candidateByNegative = <int, List<int>>{};
+  for (final negativeIndex in negatives) {
+    final negative = effectiveRows[negativeIndex];
+    final target = negative.revertedEventId!;
+    if (negativeEventIds.contains(target)) conflict = true;
+    final targetPositives = <int>[
+      for (final positiveIndex in positives)
+        if (effectiveRows[positiveIndex].eventId == target) positiveIndex,
+    ];
+    if (targetPositives.isEmpty) {
+      conflict = true;
+      continue;
+    }
+    final exact = <int>[
+      for (final positiveIndex in targetPositives)
+        if (effectiveRows[positiveIndex].stepId == negative.stepId)
+          positiveIndex,
+    ];
+    final pool = exact.isNotEmpty ? exact : targetPositives;
+    final compatible = <int>[
+      for (final positiveIndex in pool)
+        if (effectiveRows[positiveIndex].delta == -negative.delta)
+          positiveIndex,
+    ];
+    if (compatible.isEmpty) {
+      conflict = true;
+      continue;
+    }
+    candidateByNegative[negativeIndex] = compatible;
+  }
+  if (conflict) {
+    return RefCombinedOutcome(
+      net: net,
+      conflict: true,
+      unresolvedLocks: lockIntervalsByConfig.keys.toSet(),
+      doneCertain: const {},
+      displayByLockId: <String, int>{
+        for (final lockId in lockIntervalsByConfig.keys) lockId: 0,
+      },
+      pendingRowKeys: const {},
+      ambiguousTargets: const {},
+      nextUndo: null,
+      matchingCount: 0,
+    );
+  }
+  final matchings = <Map<int, int>>[];
+  final current = <int, int>{};
+  void visit(int depth, Set<int> used) {
+    if (depth == negatives.length) {
+      matchings.add(Map<int, int>.of(current));
+      return;
+    }
+    final negativeIndex = negatives[depth];
+    for (final positiveIndex
+        in candidateByNegative[negativeIndex] ?? const <int>[]) {
+      if (used.contains(positiveIndex)) continue;
+      current[negativeIndex] = positiveIndex;
+      used.add(positiveIndex);
+      visit(depth + 1, used);
+      used.remove(positiveIndex);
+      current.remove(negativeIndex);
+    }
+  }
+
+  visit(0, <int>{});
+  if (matchings.isEmpty) {
+    return RefCombinedOutcome(
+      net: net,
+      conflict: true,
+      unresolvedLocks: lockIntervalsByConfig.keys.toSet(),
+      doneCertain: const {},
+      displayByLockId: <String, int>{
+        for (final lockId in lockIntervalsByConfig.keys) lockId: 0,
+      },
+      pendingRowKeys: const {},
+      ambiguousTargets: const {},
+      nextUndo: null,
+      matchingCount: 0,
+    );
+  }
+
+  final possibleSourcesByNegative = <int, Set<int>>{
+    for (final negativeIndex in negatives) negativeIndex: <int>{},
+  };
+  for (final matching in matchings) {
+    for (final entry in matching.entries) {
+      possibleSourcesByNegative[entry.key]!.add(entry.value);
+    }
+  }
+  final ambiguousTargets = <String>{
+    for (final negativeIndex in negatives)
+      if ((possibleSourcesByNegative[negativeIndex]?.length ?? 0) > 1)
+        effectiveRows[negativeIndex].revertedEventId!.trim(),
+  };
+  final sourcesTargetedByNegative = <int>{
+    for (final candidates in candidateByNegative.values) ...candidates,
+  };
+  final matchedInEveryMatching = <int>{
+    for (final positiveIndex in positives)
+      if (matchings.every(
+        (matching) => matching.values.contains(positiveIndex),
+      ))
+        positiveIndex,
+  };
+
+  PlannerExecutionLockCoverageLike coverageFor(
+    int positiveIndex,
+    String lockId,
+  ) {
+    final row = effectiveRows[positiveIndex];
+    final evidence = evidenceByOperationKey[row.operationKey];
+    final possible = evidence?.possible ?? const <RefInterval>[];
+    final confirmed = evidence?.confirmed;
+    final List<RefInterval> choices;
+    if (possible.isEmpty && confirmed == null) {
+      choices = const <RefInterval>[];
+    } else if (confirmed != null) {
+      final cuts = <int>{
+        for (final interval in possible) ...<int>[
+          interval.start,
+          interval.end,
+        ],
+      }.toList();
+      choices = refSelectable(
+        raw: const <RefInterval>[],
+        prior: confirmed,
+        cuts: cuts,
+      );
+    } else {
+      final merged = refMergeConnected(possible);
+      final cuts = <int>{
+        for (final interval in possible) ...<int>[
+          interval.start,
+          interval.end,
+        ],
+      }.toList();
+      choices = refSelectable(raw: merged, cuts: cuts);
+    }
+    final lockIntervals =
+        lockIntervalsByConfig[lockId]?[row.config] ??
+        const <RefInterval>[];
+    if (choices.isEmpty) {
+      return lockIntervals.isEmpty
+          ? PlannerExecutionLockCoverageLike.notCovered
+          : PlannerExecutionLockCoverageLike.reviewRequired;
+    }
+    var covered = 0;
+    var notCovered = 0;
+    for (final piece in choices) {
+      if (lockIntervals.any((lock) => refContains(lock, piece))) {
+        covered++;
+      } else if (lockIntervals.any((lock) => refOverlapsAny(<RefInterval>[lock], piece))) {
+        return PlannerExecutionLockCoverageLike.reviewRequired;
+      } else {
+        notCovered++;
+      }
+    }
+    if (covered == choices.length) {
+      return PlannerExecutionLockCoverageLike.covered;
+    }
+    if (notCovered == choices.length) {
+      return PlannerExecutionLockCoverageLike.notCovered;
+    }
+    return PlannerExecutionLockCoverageLike.reviewRequired;
+  }
+
+  final pendingRowKeys = <String>{};
+  for (final positiveIndex in positives) {
+    if (matchedInEveryMatching.contains(positiveIndex)) continue;
+    final row = effectiveRows[positiveIndex];
+    if (lockIntervalsByConfig.keys.any(
+      (lockId) =>
+          coverageFor(positiveIndex, lockId) ==
+          PlannerExecutionLockCoverageLike.reviewRequired,
+    )) {
+      pendingRowKeys.add(row.operationKey);
+    }
+  }
+
+  final unresolved = <String>{};
+  final doneCertain = <String, int>{};
+  final display = <String, int>{};
+  for (final lockId in lockIntervalsByConfig.keys) {
+    final outcomes = <int>{};
+    for (final matching in matchings) {
+      final matchedSources = matching.values.toSet();
+      var total = 0;
+      for (final positiveIndex in positives) {
+        if (matchedSources.contains(positiveIndex)) continue;
+        if (coverageFor(positiveIndex, lockId) ==
+            PlannerExecutionLockCoverageLike.covered) {
+          total += effectiveRows[positiveIndex].delta;
+        }
+      }
+      outcomes.add(total);
+    }
+    var isUnresolved = outcomes.length > 1;
+    if (!isUnresolved) {
+      for (final positiveIndex in sourcesTargetedByNegative) {
+        if (matchedInEveryMatching.contains(positiveIndex)) continue;
+        if (coverageFor(positiveIndex, lockId) ==
+            PlannerExecutionLockCoverageLike.reviewRequired) {
+          isUnresolved = true;
+          break;
+        }
+      }
+    }
+    final sorted = outcomes.toList()..sort();
+    display[lockId] = sorted.isEmpty ? 0 : sorted.last;
+    if (isUnresolved) {
+      unresolved.add(lockId);
+    } else {
+      doneCertain[lockId] = sorted.isEmpty ? 0 : sorted.single;
+    }
+  }
+
+  List<String>? nextUndo;
+  for (var i = effectiveRows.length - 1; i >= 0; i--) {
+    final row = effectiveRows[i];
+    if (row.delta <= 0) continue;
+    final positiveIndex = positives.firstWhere(
+      (index) =>
+          effectiveRows[index].stepId == row.stepId &&
+          effectiveRows[index].eventId == row.eventId,
+    );
+    if (matchedInEveryMatching.contains(positiveIndex)) continue;
+    if (ambiguousTargets.contains(row.eventId)) continue;
+    nextUndo = <String>[row.stepId, row.eventId];
+    break;
+  }
+
+  return RefCombinedOutcome(
+    net: net,
+    conflict: false,
+    unresolvedLocks: unresolved,
+    doneCertain: doneCertain,
+    displayByLockId: display,
+    pendingRowKeys: pendingRowKeys,
+    ambiguousTargets: ambiguousTargets,
+    nextUndo: nextUndo,
+    matchingCount: matchings.length,
+  );
+}
+
+enum PlannerExecutionLockCoverageLike { covered, notCovered, reviewRequired }
+
 RefLedgerOutcome refSettleLedger({
   required List<RefLedgerRow> rows,
   required Map<String, List<String>> locks,
@@ -300,16 +615,16 @@ RefLedgerOutcome refSettleLedger({
           positiveIndex,
     ];
     final pool = exact.isNotEmpty ? exact : targetPositives;
-    final compatible = <int>[
+    final wholeReversal = <int>[
       for (final positiveIndex in pool)
         if (effectiveRows[positiveIndex].delta == -negative.delta)
           positiveIndex,
     ];
-    if (compatible.isEmpty) {
+    if (wholeReversal.isEmpty) {
       conflict = true;
       continue;
     }
-    candidateByNegative[negativeIndex] = compatible;
+    candidateByNegative[negativeIndex] = wholeReversal;
   }
   if (conflict) {
     return RefLedgerOutcome(
@@ -326,8 +641,9 @@ RefLedgerOutcome refSettleLedger({
     );
   }
 
-  // Every distinct negative operation must match one compatible original row.
-  // Operation-key retries were already deduplicated above.
+  // Every distinct negative operation must have a compatible original row.
+  // Operation-key retries were already deduplicated above; a second distinct
+  // negative cannot silently share or discard a source.
   final matchings = <Map<int, int>>[];
   final current = <int, int>{};
   void visit(int depth, Set<int> used) {

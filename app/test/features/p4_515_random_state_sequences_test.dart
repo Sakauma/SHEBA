@@ -4,7 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show debugPrint, debugPrintSynchronously;
+import 'package:flutter/foundation.dart'
+    show debugPrintSynchronously, listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sheba/features/planner/planner_lock_accounting.dart';
 import 'package:sheba/features/planner/planner_models.dart';
@@ -15,19 +16,25 @@ import 'package:sheba_optimizer/sheba_optimizer.dart';
 import 'support/independent_execution_reference.dart';
 
 const List<String> _kindNames = <String>[
-  'fact.add',
-  'fact.retry',
-  'fact.reverse',
+  'event.add',
+  'event.remove',
+  'window.split_merge',
   'lock.edit',
-  'lock.remove_or_add',
-  'event.toggle_cell',
-  'event.toggle_boundary',
+  'lock.remove',
+  'lock.add',
   'time.confirm',
   'time.cancel',
   'time.save_restore',
+  'fact.record',
+  'fact.retry',
+  'fact.reverse',
   'snapshot.scope_update',
-  'lock.add',
 ];
+
+const List<String> _configLetters = <String>['A', 'B', 'C'];
+const List<String> _eventIds = <String>['E0', 'E1', 'E2'];
+const List<int> _eventCellMasks = <int>[1, 2, 12];
+const int _maxRunsPerLock = 20;
 
 final class _Action {
   const _Action({
@@ -61,6 +68,8 @@ final class _Fact {
     required this.eventId,
     required this.delta,
     required this.config,
+    required this.recordedAtUtc,
+    required this.planRevision,
     this.revertedEventId,
   });
 
@@ -68,7 +77,12 @@ final class _Fact {
   final String eventId;
   final int delta;
   final String? config;
+  final DateTime recordedAtUtc;
+  final int planRevision;
   final String? revertedEventId;
+
+  String get operationKey => '$stepId|$eventId';
+  String get structuredKey => PlannerExecutionKeys.encode(stepId, eventId);
 
   Map<String, Object?> snapshot() => <String, Object?>{
     'step': stepId,
@@ -76,57 +90,94 @@ final class _Fact {
     'delta': delta,
     'config': config,
     'reverted': revertedEventId,
+    'recordedAt': recordedAtUtc.toIso8601String(),
+    'planRevision': planRevision,
   };
 }
 
-String _configChoice(String config) => PlannerChoiceIdentity.withWindowId(
-  'e:8501|q:910101|p:1|v:default|t:tpl@r1|b:$config',
-  PlannerWindowIdentity.stableId(
-    region: Region.cn,
-    startUtc: DateTime.utc(2026, 12, 1),
-    endUtc: DateTime.utc(2026, 12, 5),
-  ),
-);
+final class _LockState {
+  _LockState({
+    required this.configMask,
+    required this.timeMask,
+    required this.minRuns,
+  });
 
-String _legacyConfigChoice(String config) =>
-    PlannerChoiceIdentity.withWindowId(
-      'e:8501|q:910101|p:1|v:default|t:tpl@r1|b:$config',
-      'w_cn_1',
-    );
-
-String _stablePiece(int start, int end) => PlannerChoiceIdentity.withWindowId(
-  'e:8501|q:910101|p:1|v:default|t:tpl@r1|b:cfg',
-  PlannerWindowIdentity.stableId(
-    region: Region.cn,
-    startUtc: DateTime.utc(2026, 12, start),
-    endUtc: DateTime.utc(2026, 12, end),
-  ),
-);
-
-int _dayOf(DateTime utc) =>
-    utc.toUtc().difference(DateTime.utc(2026, 11, 30)).inDays;
-
-RefInterval _intervalOfChoice(String choiceId) {
-  final windowId = PlannerChoiceIdentity.windowIdFromChoiceId(choiceId);
-  if (windowId == null) {
-    throw StateError('choice has no window: $choiceId');
-  }
-  final parsed = PlannerWindowIdentity.parse(windowId);
-  if (parsed == null) {
-    throw StateError('choice window is not stable: $choiceId');
-  }
-  return RefInterval(
-    _dayOf(parsed.startUtc),
-    _dayOf(parsed.endUtc),
-  );
+  int configMask;
+  int timeMask;
+  int minRuns;
 }
 
-String _letterForBit(int bit) => const <String>['A', 'B', 'C'][bit];
+final class _RunStats {
+  final Map<String, int> effective = <String, int>{
+    for (final kind in _kindNames) kind: 0,
+  };
+  final Map<String, int> preconditionFailed = <String, int>{
+    for (final kind in _kindNames) kind: 0,
+  };
+  int totalSteps = 0;
+  int insertedRows = 0;
+  int retryAttempts = 0;
+  int retryRejected = 0;
+  int independentAfterRetryInserted = 0;
+  int splitActions = 0;
+  int splitChangedExistingExecution = 0;
+  int m1Orders = 0;
+  int m2Orders = 0;
+  int confirmations = 0;
+  int cancellations = 0;
+  int saveRestoreCycles = 0;
+  int scopeUpdates = 0;
+  int deletePreconditions = 0;
 
-List<String> _lettersForMask(int mask) => <String>[
-  for (var bit = 0; bit < 3; bit++)
-    if ((mask & (1 << bit)) != 0) _letterForBit(bit),
-];
+  Map<String, Object?> toJson() => <String, Object?>{
+    'effective': effective,
+    'preconditionFailed': preconditionFailed,
+    'totalSteps': totalSteps,
+    'insertedRows': insertedRows,
+    'retryAttempts': retryAttempts,
+    'retryRejected': retryRejected,
+    'independentAfterRetryInserted': independentAfterRetryInserted,
+    'splitActions': splitActions,
+    'splitChangedExistingExecution': splitChangedExistingExecution,
+    'm1Orders': m1Orders,
+    'm2Orders': m2Orders,
+    'confirmations': confirmations,
+    'cancellations': cancellations,
+    'saveRestoreCycles': saveRestoreCycles,
+    'scopeUpdates': scopeUpdates,
+  };
+}
+
+DateTime _day(int day) => DateTime.utc(2026, 11, 30).add(Duration(days: day));
+
+String _configToken(String config) =>
+    'e:8501|q:910101|p:1|v:default|t:tpl@r1|b:$config';
+
+String _legacyChoice(String config) => PlannerChoiceIdentity.withWindowId(
+  _configToken(config),
+  'w_cn_1',
+);
+
+final Map<String, ({String config, RefInterval interval})> _stableMetaById =
+    <String, ({String config, RefInterval interval})>{};
+final Map<String, String> _stableIdByConfigInterval = <String, String>{};
+
+String _stableChoice(String config, RefInterval interval) {
+  final key = '$config|${interval.start}|${interval.end}';
+  final existing = _stableIdByConfigInterval[key];
+  if (existing != null) return existing;
+  final id = PlannerChoiceIdentity.withWindowId(
+    _configToken(config),
+    PlannerWindowIdentity.stableId(
+      region: Region.cn,
+      startUtc: _day(interval.start),
+      endUtc: _day(interval.end),
+    ),
+  );
+  _stableIdByConfigInterval[key] = id;
+  _stableMetaById[id] = (config: config, interval: interval);
+  return id;
+}
 
 List<RefInterval> _possibleTimePieces(int rawMask, int boundaryMask) {
   final pieces = <RefInterval>[];
@@ -149,539 +200,251 @@ List<RefInterval> _possibleTimePieces(int rawMask, int boundaryMask) {
   return pieces;
 }
 
+List<RefInterval> _runsForMask(int mask) {
+  final result = <RefInterval>[];
+  for (var i = 0; i < 4; i++) {
+    if ((mask & (1 << i)) == 0) continue;
+    var j = i;
+    while (j + 1 < 4 && (mask & (1 << (j + 1))) != 0) {
+      j++;
+    }
+    result.add(RefInterval(i + 1, j + 2));
+    i = j;
+  }
+  return result;
+}
+
+int _rawMaskForEvents(Set<String> selectedEvents) {
+  var mask = 0;
+  for (var i = 0; i < _eventIds.length; i++) {
+    if (selectedEvents.contains(_eventIds[i])) {
+      mask |= _eventCellMasks[i];
+    }
+  }
+  return mask;
+}
+
+Set<String> _selectedEventsForSubset(int subsetMask) => <String>{
+  for (var i = 0; i < _eventIds.length; i++)
+    if ((subsetMask & (1 << i)) != 0) _eventIds[i],
+};
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('P4.518 failure recorder minimizes a reproducible sequence', () {
+    final original = <int>[3, 9, 1, 5, 2, 7];
+    final minimized = _deltaMinimize<int>(
+      original,
+      (candidate) =>
+          candidate.contains(9) && candidate.contains(5),
+    );
+    expect(minimized.toSet(), <int>{9, 5});
+    expect(minimized.length, 2);
+    expect(minimized.length, lessThan(original.length));
+  });
+
+  test(
+    'P4.518 64 fixed seeds x 40 integrated steps advance product and independent oracle from the same state',
+    () {
+      const seedCount = 64;
+      const stepsPerSeed = 40;
+      final failureDirectory = Directory('../artifacts/P4.518/random_failures');
+      if (failureDirectory.existsSync()) {
+        for (final file in failureDirectory.listSync().whereType<File>()) {
+          if (file.path.endsWith('.json')) file.deleteSync();
+        }
+      }
+      final totalStats = _RunStats();
+      final seedDigests = <String>[];
+      for (var seed = 1; seed <= seedCount; seed++) {
+        final actions = _generateActions(seed);
+        expect(actions, hasLength(stepsPerSeed));
+        final stats = _runSequence(seed, actions);
+        totalStats.totalSteps += stats.totalSteps;
+        totalStats.insertedRows += stats.insertedRows;
+        totalStats.retryAttempts += stats.retryAttempts;
+        totalStats.retryRejected += stats.retryRejected;
+        totalStats.independentAfterRetryInserted +=
+            stats.independentAfterRetryInserted;
+        totalStats.splitActions += stats.splitActions;
+        totalStats.splitChangedExistingExecution +=
+            stats.splitChangedExistingExecution;
+        totalStats.m1Orders += stats.m1Orders;
+        totalStats.m2Orders += stats.m2Orders;
+        totalStats.confirmations += stats.confirmations;
+        totalStats.cancellations += stats.cancellations;
+        totalStats.saveRestoreCycles += stats.saveRestoreCycles;
+        totalStats.scopeUpdates += stats.scopeUpdates;
+        for (final kind in _kindNames) {
+          totalStats.effective[kind] =
+              (totalStats.effective[kind] ?? 0) + (stats.effective[kind] ?? 0);
+          totalStats.preconditionFailed[kind] =
+              (totalStats.preconditionFailed[kind] ?? 0) +
+              (stats.preconditionFailed[kind] ?? 0);
+        }
+        seedDigests.add(
+          '$seed:${actions.map((action) => action.kind).join(',')}',
+        );
+      }
+      expect(totalStats.totalSteps, 2560);
+      final failures = <String, int>{};
+      for (final kind in _kindNames) {
+        final effective = totalStats.effective[kind] ?? 0;
+        if (effective == 0) failures[kind] = effective;
+        expect(
+          effective,
+          greaterThan(0),
+          reason: 'action coverage requires a real effective $kind transition',
+        );
+      }
+      expect(failures, isEmpty);
+      expect(totalStats.retryAttempts, greaterThan(0));
+      expect(totalStats.retryRejected, totalStats.retryAttempts);
+      expect(
+        totalStats.independentAfterRetryInserted,
+        totalStats.retryAttempts,
+      );
+      expect(totalStats.splitChangedExistingExecution, greaterThan(0));
+      expect(totalStats.m1Orders, greaterThan(0));
+      expect(totalStats.m2Orders, greaterThan(0));
+      expect(totalStats.saveRestoreCycles, greaterThan(0));
+      expect(
+        failureDirectory.existsSync() &&
+            failureDirectory.listSync().whereType<File>().any(
+              (file) => file.path.endsWith('.json'),
+            ),
+        isFalse,
+        reason: 'passing run must not leave failure artifacts',
+      );
+      debugPrintSynchronously(
+        'P4.518 random: seeds=$seedCount stepsPerSeed=$stepsPerSeed '
+        'total=${totalStats.totalSteps} effective=${totalStats.effective} '
+        'preconditionFailed=${totalStats.preconditionFailed} '
+        'inserted=${totalStats.insertedRows} '
+        'retry=${totalStats.retryRejected}/${totalStats.retryAttempts} '
+        'independentAfterRetry=${totalStats.independentAfterRetryInserted} '
+        'splitChangedExisting=${totalStats.splitChangedExistingExecution} '
+        'm1Orders=${totalStats.m1Orders} m2Orders=${totalStats.m2Orders} '
+        'confirms=${totalStats.confirmations} cancels=${totalStats.cancellations} '
+        'saveRestore=${totalStats.saveRestoreCycles} '
+        'uniqueRuns=${seedDigests.toSet().length} failedSeeds=0 '
+        'shortestRepro=none',
+      );
+    },
+  );
+}
+
 List<_Action> _generateActions(int seed) {
-  final rng = math.Random(seed * 7919 + 4515);
+  final rng = math.Random(seed * 7919 + 4518);
   final kinds = <String>[
     for (final kind in _kindNames)
       for (var repeat = 0; repeat < 3; repeat++) kind,
-  ];
-  kinds.addAll(_kindNames.take(4));
-  kinds.shuffle(rng);
+    _kindNames[seed % _kindNames.length],
+  ]..shuffle(rng);
+  expect(kinds, hasLength(40));
 
-  final usedStepsByEvent = <String, Set<int>>{
-    'seedA': <int>{0},
-    'seedB': <int>{1},
-  };
-  var addIndex = 0;
+  void moveKindToFront(String kind, int position) {
+    final index = kinds.indexOf(kind, position);
+    if (index < 0) throw StateError('missing action kind $kind');
+    kinds.removeAt(index);
+    kinds.insert(position, kind);
+  }
 
-  List<_Action> actions = <_Action>[];
-  for (var index = 0; index < kinds.length; index++) {
-    final kind = kinds[index];
-    switch (kind) {
-      case 'fact.add':
-        String eventId;
-        var step = rng.nextInt(3);
-        if (usedStepsByEvent.isNotEmpty && rng.nextDouble() < 0.35) {
-          final existing = usedStepsByEvent.keys.toList();
-          final chosen =
-              existing[rng.nextInt(existing.length)];
-          final used = usedStepsByEvent[chosen]!;
-          final available = <int>[
-            for (var candidate = 0; candidate < 3; candidate++)
-              if (!used.contains(candidate)) candidate,
-          ];
-          if (available.isNotEmpty) {
-            eventId = chosen;
-            step = available[rng.nextInt(available.length)];
-          } else {
-            eventId = 'ev_${seed}_$addIndex';
-            addIndex++;
-          }
-        } else {
-          eventId = 'ev_${seed}_$addIndex';
-          addIndex++;
-        }
-        usedStepsByEvent.putIfAbsent(eventId, () => <int>{}).add(step);
-        actions.add(
-          _Action(
-            kind: kind,
-            a: step,
-            b: rng.nextInt(3),
-            id: eventId,
-          ),
-        );
-      case 'fact.retry':
-        actions.add(_Action(kind: kind, a: rng.nextInt(64)));
-      case 'fact.reverse':
-        actions.add(
-          _Action(
-            kind: kind,
-            a: rng.nextInt(4) == 0 ? 1 : 0,
-            b: rng.nextInt(3),
-            c: rng.nextInt(3),
-            id: 'u_${seed}_$index',
-          ),
-        );
-      case 'lock.edit':
-      case 'lock.add':
-        actions.add(
-          _Action(kind: kind, a: rng.nextInt(7) + 1),
-        );
-      case 'lock.remove_or_add':
-        actions.add(_Action(kind: kind, a: rng.nextInt(8)));
-      case 'event.toggle_cell':
-        actions.add(_Action(kind: kind, a: rng.nextInt(4)));
-      case 'event.toggle_boundary':
-        actions.add(_Action(kind: kind, a: rng.nextInt(3)));
-      case 'time.confirm':
-        actions.add(_Action(kind: kind, a: rng.nextInt(16)));
-      case 'time.cancel':
-      case 'time.save_restore':
-        actions.add(_Action(kind: kind));
-      case 'snapshot.scope_update':
-        actions.add(_Action(kind: kind, a: rng.nextInt(3)));
-      default:
-        throw StateError('unknown action kind $kind');
+  // Fixed openings guarantee the three exact-reversal orders from AUDIT11
+  // M0/M1/M2 are exercised on the same execution state and real evidence:
+  //   M1: record -> split -> (unconfirmed) undo
+  //   M2: record -> undo -> split -> lock edit
+  //   M0: record -> split -> confirm -> undo
+  if (seed == 1) {
+    moveKindToFront('fact.record', 0);
+    moveKindToFront('window.split_merge', 1);
+    moveKindToFront('fact.reverse', 2);
+  } else if (seed == 2) {
+    moveKindToFront('fact.record', 0);
+    moveKindToFront('fact.reverse', 1);
+    moveKindToFront('window.split_merge', 2);
+    moveKindToFront('lock.edit', 3);
+  } else if (seed == 3) {
+    moveKindToFront('fact.record', 0);
+    moveKindToFront('window.split_merge', 1);
+    moveKindToFront('time.confirm', 2);
+    moveKindToFront('fact.reverse', 3);
+  }
+
+  final actions = <_Action>[];
+  for (var i = 0; i < kinds.length; i++) {
+    final kind = kinds[i];
+    if (seed == 1 && i < 3) {
+      actions.add(
+        switch (i) {
+          0 => const _Action(kind: 'fact.record', a: 0, b: 0, c: 0),
+          1 => const _Action(kind: 'window.split_merge', a: 0),
+          _ => const _Action(kind: 'fact.reverse', a: 0),
+        },
+      );
+      continue;
     }
+    if (seed == 2 && i < 4) {
+      actions.add(
+        switch (i) {
+          0 => const _Action(kind: 'fact.record', a: 0, b: 0, c: 0),
+          1 => const _Action(kind: 'fact.reverse', a: 0),
+          2 => const _Action(kind: 'window.split_merge', a: 0),
+          _ => const _Action(kind: 'lock.edit', a: 0, b: 0, c: 0),
+        },
+      );
+      continue;
+    }
+    if (seed == 3 && i < 4) {
+      actions.add(
+        switch (i) {
+          0 => const _Action(kind: 'fact.record', a: 0, b: 0, c: 0),
+          1 => const _Action(kind: 'window.split_merge', a: 0),
+          2 => const _Action(kind: 'time.confirm', a: 0, b: 0),
+          _ => const _Action(kind: 'fact.reverse', a: 0),
+        },
+      );
+      continue;
+    }
+    actions.add(
+      _Action(
+        kind: kind,
+        a: rng.nextInt(1000),
+        b: rng.nextInt(97),
+        c: rng.nextInt(89),
+        id: kind == 'fact.record' ? '' : '${kind}_${seed}_$i',
+      ),
+    );
   }
   return actions;
 }
 
-final class _LedgerState {
-  _LedgerState()
-    : rows = <_Fact>[
-        const _Fact(
-          stepId: 's0',
-          eventId: 'seedA',
-          delta: 1,
-          config: 'A',
-        ),
-        const _Fact(
-          stepId: 's1',
-          eventId: 'seedB',
-          delta: 1,
-          config: 'B',
-        ),
-      ],
-      locks = <String, int>{'L0': 1, 'L1': 2};
-
-  final List<_Fact> rows;
-  final Map<String, int> locks;
-  int nextLockIndex = 2;
-}
-
-final class _TimeState {
-  _TimeState({required this.rawMask, required this.boundaryMask})
-    : possible = <RefInterval>{
-        ..._possibleTimePieces(rawMask, boundaryMask),
-      };
-
-  int rawMask;
-  int boundaryMask;
-  final Set<RefInterval> possible;
-  RefInterval? confirmed;
-
-  void addCurrentPossible() {
-    possible.addAll(_possibleTimePieces(rawMask, boundaryMask));
-  }
-}
-
-List<ExecutionProgressEvent> _eventsFor(_LedgerState state) => <
-  ExecutionProgressEvent
->[
-  for (var i = 0; i < state.rows.length; i++)
-    ExecutionProgressEvent(
-      accountKey: AccountKey('synthetic-p4515-random'),
-      planId: 'plan-p4515-random',
-      stepId: state.rows[i].stepId,
-      eventId: state.rows[i].eventId,
-      runsDelta: state.rows[i].delta,
-      recordedAtUtc: DateTime.utc(2026, 12, 20).add(Duration(seconds: i)),
-      revertedEventId: state.rows[i].revertedEventId,
-      actualChoiceId: state.rows[i].config == null
-          ? ''
-          : _configChoice(state.rows[i].config!),
-    ),
-];
-
-List<RunLockSpec> _locksFor(_LedgerState state) {
-  final ids = state.locks.keys.toList()..sort();
-  return <RunLockSpec>[
-    for (final id in ids)
-      RunLockSpec(
-        lockId: id,
-        choiceIds: <String>[
-          for (final config in _lettersForMask(state.locks[id]!))
-            _configChoice(config),
-        ],
-        minTotalRuns: 0,
-        maxTotalRuns: 10,
-      ),
-  ];
-}
-
-Map<String, List<String>> _refLocksFor(_LedgerState state) => <
-  String,
-  List<String>
->{
-  for (final id in state.locks.keys.toList()..sort())
-    id: _lettersForMask(state.locks[id]!),
-};
-
-List<RefLedgerRow> _refRowsFor(_LedgerState state) => <RefLedgerRow>[
-  for (final fact in state.rows)
-    RefLedgerRow(
-      stepId: fact.stepId,
-      eventId: fact.eventId,
-      delta: fact.delta,
-      revertedEventId: fact.revertedEventId,
-      config: fact.config,
-    ),
-];
-
-List<String>? _productionNextUndo(_LedgerState state) {
-  final events = _eventsFor(state);
-  final facts = events
-      .map(PlannerLockAccounting.identityFact)
-      .toList(growable: false);
-  final index = PlannerLockAccounting.lastRevertableSourceIndex(facts);
-  if (index == null) return null;
-  return <String>[events[index].stepId, events[index].eventId];
-}
-
-PlannerExecutionSettlement _validateLedger(
-  _LedgerState state, {
-  required String context,
+_RunStats _runSequence(
+  int seed,
+  List<_Action> actions, {
+  bool persistFailure = true,
 }) {
-  final events = _eventsFor(state);
-  final settlement = PlannerLockAccounting.settle(
-    locks: _locksFor(state),
-    events: events,
-    evidenceByEventId: const <String, PlannerExecutionChoicesEvidence>{},
-  );
-  final reference = refSettleLedger(
-    rows: _refRowsFor(state),
-    locks: _refLocksFor(state),
-  );
-  expect(
-    settlement.rawNetRuns,
-    reference.net,
-    reason: '$context raw net',
-  );
-  expect(
-    settlement.reversalConflict,
-    reference.conflict,
-    reason: '$context conflict',
-  );
-  expect(
-    settlement.pendingReviewExecutionKeys,
-    isEmpty,
-    reason: '$context pending review',
-  );
-  if (!reference.conflict) {
-    expect(
-      settlement.unresolvedLockIds,
-      reference.unresolvedLocks,
-      reason: '$context unresolved locks',
-    );
-    for (final entry in reference.doneCertain.entries) {
-      expect(
-        settlement.completedByLockId[entry.key],
-        entry.value,
-        reason: '$context certain done ${entry.key}',
-      );
-    }
-    expect(
-      _productionNextUndo(state),
-      reference.nextUndo,
-      reason: '$context next undo',
-    );
-    expect(
-      settlement.ambiguousReversalEventIds.isNotEmpty,
-      reference.ambiguousSource,
-      reason: '$context ambiguous source',
-    );
-  }
-  return settlement;
-}
-
-String _timeEvidenceSource() => _legacyConfigChoice('cfg');
-
-PlannerExecutionChoicesEvidence _timeEvidence(_TimeState state) {
-  final sortedPossible = state.possible.toList()
-    ..sort((a, b) {
-      final byStart = a.start.compareTo(b.start);
-      return byStart != 0 ? byStart : a.end.compareTo(b.end);
-    });
-  return PlannerExecutionChoicesEvidence(
-    sourceChoiceId: _timeEvidenceSource(),
-    possibleChoiceIds: <String>[
-      for (final interval in sortedPossible)
-        _stablePiece(interval.start, interval.end),
-    ],
-    confirmedChoiceId: state.confirmed == null
-        ? null
-        : _stablePiece(state.confirmed!.start, state.confirmed!.end),
-  );
-}
-
-List<String> _validateTime(_TimeState state, {required String context}) {
-  final evidence = _timeEvidence(state);
-  final production = PlannerLockAccounting.selectableChoicesFor(
-    sourceChoiceId: evidence.sourceChoiceId,
-    evidence: evidence,
-  );
-  final possible = state.possible.toList()
-    ..sort((a, b) {
-      final byStart = a.start.compareTo(b.start);
-      return byStart != 0 ? byStart : a.end.compareTo(b.end);
-    });
-  final base = state.confirmed != null
-      ? <RefInterval>[state.confirmed!]
-      : refMergeConnected(possible);
-  final cuts = <int>{
-    for (final interval in possible) ...<int>[
-      interval.start,
-      interval.end,
-    ],
-  }.toList();
-  final reference = refSelectable(
-    raw: base,
-    prior: state.confirmed,
-    cuts: cuts,
-  );
-  final expected = <String>[
-    for (final interval in reference)
-      _stablePiece(interval.start, interval.end),
-  ];
-  expect(
-    production,
-    expected,
-    reason:
-        '$context selectable confirmed=${state.confirmed} possible=$possible',
-  );
-  if (state.confirmed != null) {
-    for (final interval in reference) {
-      expect(
-        refContains(state.confirmed!, interval),
-        isTrue,
-        reason: '$context confirmation must not expand into $interval',
-      );
-    }
-  }
-  return production;
-}
-
-void _applyLedgerAction(_LedgerState state, _Action action, int seed, int step) {
-  final beforeRows = state.rows.map((row) => row.snapshot()).toList();
-  var appended = 0;
-  switch (action.kind) {
-    case 'fact.add':
-      state.rows.add(
-        _Fact(
-          stepId: 's${action.a}',
-          eventId: action.id,
-          delta: 1,
-          config: _letterForBit(action.b),
-        ),
-      );
-      appended = 1;
-    case 'fact.retry':
-      final positives = <_Fact>[
-        for (final row in state.rows)
-          if (row.delta > 0) row,
-      ];
-      final chosen = positives[action.a % positives.length];
-      final duplicate = _Fact(
-        stepId: chosen.stepId,
-        eventId: chosen.eventId,
-        delta: chosen.delta,
-        config: chosen.config,
-      );
-      expect(
-        state.rows.any(
-          (row) =>
-              row.stepId == duplicate.stepId &&
-              row.eventId == duplicate.eventId,
-        ),
-        isTrue,
-      );
-      // Retry resolves to the existing immutable operation key: no append.
-      appended = 0;
-    case 'fact.reverse':
-      final events = _eventsFor(state);
-      final facts = events
-          .map(PlannerLockAccounting.identityFact)
-          .toList(growable: false);
-      var targetIndex = PlannerLockAccounting.lastRevertableSourceIndex(facts);
-      if (targetIndex == null) {
-        state.rows.add(
-          _Fact(
-            stepId: 's${action.b}',
-            eventId: '${action.id}_seed',
-            delta: 1,
-            config: _letterForBit(action.c),
-          ),
-        );
-        appended++;
-        targetIndex = state.rows.length - 1;
-      }
-      final target = state.rows[targetIndex];
-      var negativeStep = target.stepId;
-      if (action.a == 1) {
-        final candidateSteps = <String>[
-          for (final stepName in const <String>['s0', 's1', 's2'])
-            if (!state.rows.any(
-              (row) =>
-                  row.delta > 0 &&
-                  row.eventId == target.eventId &&
-                  row.stepId == stepName,
-            ))
-              stepName,
-        ];
-        negativeStep = candidateSteps.isNotEmpty
-            ? candidateSteps.first
-            : 's${(int.parse(target.stepId.substring(1)) + 1) % 3}';
-      }
-      state.rows.add(
-        _Fact(
-          stepId: negativeStep,
-          eventId: action.id,
-          delta: -1,
-          config: null,
-          revertedEventId: target.eventId,
-        ),
-      );
-      appended++;
-    case 'lock.edit':
-      final keys = state.locks.keys.toList()..sort();
-      final key = keys[action.a % keys.length];
-      final old = state.locks[key]!;
-      var next = old ^ (1 << (action.a % 3));
-      if (next == 0) {
-        next = 1 << ((action.a + 1) % 3);
-      }
-      state.locks[key] = next;
-    case 'lock.add':
-      // Draft lock additions/edit are independent of immutable fact rows.
-      if (state.locks.length < 3) {
-        state.locks['L${state.nextLockIndex++}'] = action.a % 7 + 1;
-      } else {
-        final keys = state.locks.keys.toList()..sort();
-        final key = keys[action.a % keys.length];
-        final old = state.locks[key]!;
-        var next = old ^ (1 << (action.a % 3));
-        if (next == 0 || next == old) {
-          next = old == 1 ? 2 : 1;
-        }
-        state.locks[key] = next;
-      }
-    case 'lock.remove_or_add':
-      final keys = state.locks.keys.toList()..sort();
-      if (keys.length > 1) {
-        state.locks.remove(keys[action.a % keys.length]);
-      } else {
-        state.locks['L${state.nextLockIndex++}'] =
-            action.a.isEven ? 2 : 4;
-      }
-    default:
-      // Time-only actions must not mutate the immutable ledger.
-      break;
-  }
-  final afterRows = state.rows.map((row) => row.snapshot()).toList();
-  expect(
-    afterRows.take(beforeRows.length).toList(),
-    beforeRows,
-    reason: 'I1 seed=$seed step=$step action=${action.describe()}',
-  );
-  expect(
-    afterRows.length,
-    beforeRows.length + appended,
-    reason: 'seed=$seed step=$step action=${action.describe()} rows',
-  );
-  expect(state.locks, isNotEmpty, reason: 'ledger state remains usable');
-}
-
-void _applyTimeAction(_TimeState state, _Action action) {
-  switch (action.kind) {
-    case 'event.toggle_cell':
-      state.rawMask ^= 1 << action.a;
-      if (state.rawMask == 0) {
-        state.rawMask = 1 << ((action.a + 1) % 4);
-      }
-      state.addCurrentPossible();
-    case 'event.toggle_boundary':
-      state.boundaryMask ^= 1 << action.a;
-      state.addCurrentPossible();
-    case 'snapshot.scope_update':
-      state.rawMask =
-          ((state.rawMask << 1) & 0x0f) | ((state.rawMask >> 3) & 0x01);
-      if (state.rawMask == 0) state.rawMask = 1;
-      state.boundaryMask ^= 1 << action.a;
-      state.addCurrentPossible();
-    case 'time.confirm':
-      final choices = _validateTime(
-        state,
-        context: 'before confirm choose',
-      );
-      var chosen = _intervalOfChoice(
-        choices[action.a % choices.length],
-      );
-      if (chosen == state.confirmed && choices.length > 1) {
-        chosen = _intervalOfChoice(
-          choices[(action.a + 1) % choices.length],
-        );
-      }
-      state.confirmed = chosen;
-    case 'time.cancel':
-      if (state.confirmed == null) {
-        final choices = _validateTime(state, context: 'before cancel seed');
-        state.confirmed = _intervalOfChoice(choices.first);
-      }
-      state.confirmed = null;
-    case 'time.save_restore':
-      final evidence = _timeEvidence(state);
-      final draft = PlanDraftConfig(
-        executionChoiceEvidenceByEventId:
-            <String, PlannerExecutionChoicesEvidence>{'hist': evidence},
-      );
-      final loaded = PlanDraftConfig.fromJson(
-        (jsonDecode(jsonEncode(draft.toJson())) as Map)
-            .cast<String, Object?>(),
-      );
-      final restored = loaded.executionChoiceEvidenceByEventId['hist'];
-      expect(restored, evidence);
-      final before = _validateTime(state, context: 'before save restore');
-      final after = PlannerLockAccounting.selectableChoicesFor(
-        sourceChoiceId: restored!.sourceChoiceId,
-        evidence: restored,
-      );
-      expect(after, before);
-    default:
-      // Ledger-only actions leave event/time evidence untouched.
-      break;
-  }
-}
-
-void _runSequence(int seed, List<_Action> actions, {bool persistFailure = true}) {
-  final ledger = _LedgerState();
-  final rng = math.Random(seed);
-  var rawMask = (seed % 15) + 1;
-  var boundaryMask = rng.nextInt(8);
-  if (rawMask == 0) rawMask = 1;
-  final time = _TimeState(rawMask: rawMask, boundaryMask: boundaryMask);
+  final state = _IntegratedState(seed);
+  final stats = _RunStats();
   final history = <_Action>[];
-
   try {
-    _validateLedger(ledger, context: 'seed=$seed initial');
-    _validateTime(time, context: 'seed=$seed initial');
+    _validateState(state, stats, context: 'seed=$seed initial');
     for (var index = 0; index < actions.length; index++) {
       final action = actions[index];
-      _applyLedgerAction(ledger, action, seed, index);
-      _applyTimeAction(time, action);
-      _validateLedger(
-        ledger,
-        context: 'seed=$seed step=$index ${action.describe()}',
-      );
-      _validateTime(
-        time,
+      _applyAction(state, action, seed, index, stats);
+      stats.totalSteps++;
+      _validateState(
+        state,
+        stats,
         context: 'seed=$seed step=$index ${action.describe()}',
       );
       history.add(action);
     }
+    return stats;
   } catch (error, stackTrace) {
     if (persistFailure) {
-      final directory = Directory('../artifacts/P4.515/random_failures')
+      final directory = Directory('../artifacts/P4.518/random_failures')
         ..createSync(recursive: true);
       final minimized = _deltaMinimize<_Action>(history, (candidate) {
         try {
@@ -698,12 +461,12 @@ void _runSequence(int seed, List<_Action> actions, {bool persistFailure = true})
           'failureAtStep': history.length,
           'error': error.toString(),
           'stack': stackTrace.toString(),
-          'history': history.map((a) => a.toJson()).toList(),
-          'minimized': minimized.map((a) => a.toJson()).toList(),
+          'history': history.map((action) => action.toJson()).toList(),
+          'minimized': minimized.map((action) => action.toJson()).toList(),
           'minimizedLength': minimized.length,
         }),
       );
-      debugPrint('P4.515 random failure saved to ${file.path}');
+      debugPrintSynchronously('P4.518 random failure saved to ${file.path}');
     }
     rethrow;
   }
@@ -740,62 +503,912 @@ List<T> _deltaMinimize<T>(
   return current;
 }
 
-void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
-  test('P4.515 failure recorder minimizes a reproducible sequence', () {
-    final original = <int>[3, 9, 1, 5, 2, 7];
-    final minimized = _deltaMinimize<int>(
-      original,
-      (candidate) =>
-          candidate.contains(9) && candidate.contains(5),
+final class _IntegratedState {
+  _IntegratedState(this.seed) {
+    ledger = ExecutionProgressLedger();
+    if (seed <= 3) {
+      selectedEvents = <String>{'E0', 'E1'};
+      boundaryMask = 0;
+    } else {
+      final first = seed % _eventIds.length;
+      final second = (seed + 1) % _eventIds.length;
+      selectedEvents = <String>{
+        _eventIds[first],
+        if (seed.isEven) _eventIds[second],
+      };
+      boundaryMask = seed % 8;
+    }
+    locks['L0'] = _LockState(configMask: 1, timeMask: 1, minRuns: 0);
+    locks['L1'] = _LockState(
+      configMask: 6,
+      timeMask: (((seed * 3) % 15) + 1),
+      minRuns: seed % 3,
     );
-    expect(minimized.toSet(), <int>{9, 5});
-    expect(minimized.length, 2);
-    expect(minimized.length, lessThan(original.length));
-  });
+    for (var i = 0; i < 2; i++) {
+      final config = _configLetters[i == 0 ? 0 : 1];
+      final fact = _Fact(
+        stepId: 's$i',
+        eventId: 'seed${i == 0 ? 'A' : 'B'}_$seed',
+        delta: 1,
+        config: config,
+        recordedAtUtc: _recordedAt(0),
+        planRevision: 1,
+      );
+      final event = _toEvent(fact);
+      if (!ledger.record(event)) {
+        throw StateError('initial fact was not inserted');
+      }
+      facts.add(fact);
+      evidence[fact.structuredKey] = _initialEvidence(fact.config!);
+    }
+  }
 
-  test('P4.515 64 fixed seeds x 40 mixed steps compare unified production with independent oracle', () {
-    const seedCount = 64;
-    const stepsPerSeed = 40;
-    final originalDirectories = Directory('../artifacts/P4.515/random_failures');
-    if (originalDirectories.existsSync()) {
-      for (final file in originalDirectories.listSync().whereType<File>()) {
-        if (file.path.endsWith('.json')) file.deleteSync();
+  final int seed;
+  late final ExecutionProgressLedger ledger;
+  final List<_Fact> facts = <_Fact>[];
+  final Map<String, PlannerExecutionChoicesEvidence> evidence =
+      <String, PlannerExecutionChoicesEvidence>{};
+  final Map<String, _LockState> locks = <String, _LockState>{};
+  late Set<String> selectedEvents;
+  late int boundaryMask;
+  int planRevision = 1;
+  int nextFactSerial = 0;
+  int nextLockIndex = 2;
+  final List<int> revisions = <int>[1];
+  final Set<String> splitChangedKeys = <String>{};
+  final Set<String> reversedKeys = <String>{};
+
+  int get rawMask => _rawMaskForEvents(selectedEvents);
+
+  List<RefInterval> get currentPieces =>
+      _possibleTimePieces(rawMask, boundaryMask);
+
+  DateTime _recordedAt(int ordinal) =>
+      DateTime.utc(2026, 12, 20).add(Duration(seconds: ordinal));
+
+  PlannerExecutionChoicesEvidence _initialEvidence(String config) {
+    final pieces = currentPieces;
+    return PlannerExecutionChoicesEvidence(
+      sourceChoiceId: _legacyChoice(config),
+      possibleChoiceIds: <String>[
+        for (final piece in pieces) _stableChoice(config, piece),
+      ],
+    );
+  }
+
+  ExecutionProgressEvent _toEvent(_Fact fact) => ExecutionProgressEvent(
+    accountKey: AccountKey('synthetic-p4518-random'),
+    planId: 'plan-p4518-random',
+    stepId: fact.stepId,
+    eventId: fact.eventId,
+    runsDelta: fact.delta,
+    recordedAtUtc: fact.recordedAtUtc,
+    revertedEventId: fact.revertedEventId,
+    planRevision: fact.planRevision,
+    actualChoiceId: fact.config == null ? '' : _legacyChoice(fact.config!),
+    applicableLockIds: fact.config == null
+        ? const <String>[]
+        : <String>[
+            for (final entry in locks.entries)
+              if ((entry.value.configMask &
+                      (1 << _configLetters.indexOf(fact.config!))) !=
+                  0)
+                entry.key,
+          ],
+  );
+
+  List<String> _lockChoiceIds(_LockState lock) => <String>[
+    for (var configIndex = 0; configIndex < _configLetters.length; configIndex++)
+      if ((lock.configMask & (1 << configIndex)) != 0)
+        for (final run in _runsForMask(lock.timeMask))
+          _stableChoice(_configLetters[configIndex], run),
+  ];
+
+  RunLockSpec _runLockSpec(String lockId, _LockState lock) => RunLockSpec(
+    lockId: lockId,
+    choiceIds: _lockChoiceIds(lock),
+    minTotalRuns: lock.minRuns,
+    maxTotalRuns: _maxRunsPerLock,
+  );
+
+  List<RunLockSpec> get runLockSpecs => <RunLockSpec>[
+    for (final lockId in locks.keys.toList()..sort())
+      _runLockSpec(lockId, locks[lockId]!),
+  ];
+
+  PlannerExecutionSettlement computeSettlement() =>
+      PlannerLockAccounting.settle(
+        locks: runLockSpecs,
+        events: facts.map(_toEvent).toList(growable: false),
+        evidenceByEventId: Map<String, PlannerExecutionChoicesEvidence>.of(
+          evidence,
+        ),
+      );
+
+  bool commitInsert(_Fact fact) {
+    final inserted = ledger.record(_toEvent(fact));
+    if (!inserted) return false;
+    facts.add(fact);
+    if (fact.config != null) {
+      evidence[fact.structuredKey] = _initialEvidence(fact.config!);
+    }
+    final settlement = computeSettlement();
+    final nextRevision = planRevision + 1;
+    final compiled = ExecutionReplanEngine.replan(
+      accountKey: AccountKey('synthetic-p4518-random'),
+      planId: 'plan-p4518-random',
+      newPlanRevision: nextRevision,
+      baseRequest: _baseRequest(),
+      userLocks: runLockSpecs,
+      completedRunsByLockId: settlement.completedByLockId,
+    );
+    if (compiled.planRevision != nextRevision) {
+      throw StateError('replan returned wrong revision ${compiled.planRevision}');
+    }
+    planRevision = compiled.planRevision;
+    revisions.add(planRevision);
+    return true;
+  }
+
+  void refreshEvidenceForExistingExecutions(Set<String> changedKeys) {
+    final pieces = currentPieces;
+    for (final fact in facts) {
+      if (fact.config == null) continue;
+      final key = fact.structuredKey;
+      final existing = evidence[key];
+      if (existing == null) {
+        throw StateError('positive execution missing evidence $key');
+      }
+      final beforeChoices = PlannerLockAccounting.selectableChoicesFor(
+        sourceChoiceId: existing.sourceChoiceId,
+        evidence: existing,
+      );
+      final merged = PlannerLockAccounting.mergeEvidence(
+        sourceChoiceId: existing.sourceChoiceId,
+        existing: existing,
+        additionalPossibleChoiceIds: <String>[
+          for (final piece in pieces)
+            _stableChoice(fact.config!, piece),
+        ],
+      );
+      evidence[key] = merged;
+      final afterChoices = PlannerLockAccounting.selectableChoicesFor(
+        sourceChoiceId: merged.sourceChoiceId,
+        evidence: merged,
+      );
+      if (!listEquals(beforeChoices, afterChoices)) {
+        changedKeys.add(fact.operationKey);
       }
     }
-    final counts = <String, int>{for (final kind in _kindNames) kind: 0};
-    var totalSteps = 0;
-    final seedDigests = <String>[];
-    for (var seed = 1; seed <= seedCount; seed++) {
-      final actions = _generateActions(seed);
-      expect(actions, hasLength(stepsPerSeed));
-      _runSequence(seed, actions);
-      for (final action in actions) {
-        counts[action.kind] = (counts[action.kind] ?? 0) + 1;
+  }
+}
+
+SolverRequest _baseRequest() {
+  final choices = <SolverChoice>[];
+  for (var configIndex = 0; configIndex < _configLetters.length; configIndex++) {
+    final config = _configLetters[configIndex];
+    for (var start = 1; start <= 4; start++) {
+      for (var end = start + 1; end <= 5; end++) {
+        final id = _stableChoice(config, RefInterval(start, end));
+        choices.add(
+          SolverChoice(
+            id: id,
+            event: 'E',
+            window: 'W',
+            quest: 'Q',
+            team: 'T@r1',
+            setup: 'setup',
+            approved: true,
+            ap: 40,
+            source: 'chaldea',
+            samples: 100,
+            items: const <String, int>{'X': 1},
+          ),
+        );
       }
-      totalSteps += actions.length;
-      seedDigests.add(
-        '$seed:${actions.map((a) => a.kind).join(',')}',
-      );
     }
-    expect(totalSteps, 2560);
-    for (final kind in _kindNames) {
-      expect(
-        counts[kind],
-        greaterThan(0),
-        reason: 'action coverage missing $kind',
+  }
+  return SolverRequest(
+    selectedEvents: const <String>['E'],
+    targets: const <SolverTarget>[
+      SolverTarget(id: 'X', need: 1, hard: true),
+    ],
+    people: const <SolverPerson>[],
+    apples: const <SolverApple>[
+      SolverApple(id: 'gold', ap: 40, stock: 1),
+    ],
+    windows: <SolverWindow>[SolverWindow(id: 'W', ap: 40, maxRuns: 20)],
+    choices: choices,
+    locks: const <SolverLock>[],
+  );
+}
+
+void _applyAction(
+  _IntegratedState state,
+  _Action action,
+  int seed,
+  int step,
+  _RunStats stats,
+) {
+  final beforeFacts = state.facts.map((fact) => fact.snapshot()).toList();
+  final beforeEvidencePossible = <String, Set<String>>{
+    for (final entry in state.evidence.entries)
+      entry.key: entry.value.possibleChoiceIds.toSet(),
+  };
+  var effective = false;
+  var acceptedPrecondition = true;
+
+  switch (action.kind) {
+    case 'event.add':
+      final candidates = <String>[
+        for (final id in _eventIds)
+          if (!state.selectedEvents.contains(id)) id,
+      ];
+      if (candidates.isEmpty) {
+        acceptedPrecondition = false;
+      } else {
+        final chosen = candidates[action.a % candidates.length];
+        final oldMask = state.rawMask;
+        state.selectedEvents.add(chosen);
+        if (state.rawMask == oldMask) {
+          acceptedPrecondition = false;
+        } else {
+          final changed = <String>{};
+          state.refreshEvidenceForExistingExecutions(changed);
+          _recordSplitChanges(state, changed, stats);
+          stats.scopeUpdates++;
+          effective = true;
+        }
+      }
+    case 'event.remove':
+      if (state.selectedEvents.length <= 1) {
+        acceptedPrecondition = false;
+      } else {
+        final selected = state.selectedEvents.toList()..sort();
+        final chosen = selected[action.a % selected.length];
+        final oldMask = state.rawMask;
+        state.selectedEvents.remove(chosen);
+        if (state.rawMask == oldMask) {
+          acceptedPrecondition = false;
+        } else {
+          final changed = <String>{};
+          state.refreshEvidenceForExistingExecutions(changed);
+          _recordSplitChanges(state, changed, stats);
+          stats.scopeUpdates++;
+          effective = true;
+        }
+      }
+    case 'snapshot.scope_update':
+      final alternatives = <int>[
+        for (var mask = 1; mask <= 7; mask++)
+          if (_rawMaskForEvents(_selectedEventsForSubset(mask)) !=
+              state.rawMask)
+            mask,
+      ];
+      if (alternatives.isEmpty) {
+        acceptedPrecondition = false;
+      } else {
+        final chosen = alternatives[action.a % alternatives.length];
+        final oldMask = state.rawMask;
+        state.selectedEvents = _selectedEventsForSubset(chosen);
+        if (state.rawMask == oldMask) {
+          acceptedPrecondition = false;
+        } else {
+          final changed = <String>{};
+          state.refreshEvidenceForExistingExecutions(changed);
+          _recordSplitChanges(state, changed, stats);
+          stats.scopeUpdates++;
+          effective = true;
+        }
+      }
+    case 'window.split_merge':
+      final oldPieces = state.currentPieces;
+      var applied = false;
+      for (var offset = 0; offset < 3; offset++) {
+        final bit = (action.a + offset) % 3;
+        final nextBoundary = state.boundaryMask ^ (1 << bit);
+        final nextPieces = _possibleTimePieces(state.rawMask, nextBoundary);
+        if (!listEquals(oldPieces, nextPieces)) {
+          state.boundaryMask = nextBoundary;
+          final changed = <String>{};
+          state.refreshEvidenceForExistingExecutions(changed);
+          _recordSplitChanges(state, changed, stats);
+          if (changed.isNotEmpty) {
+            stats.splitChangedExistingExecution++;
+          }
+          stats.splitActions++;
+          applied = true;
+          break;
+        }
+      }
+      if (!applied) acceptedPrecondition = false;
+      effective = applied;
+    case 'lock.edit':
+      final ids = state.locks.keys.toList()..sort();
+      final lock = state.locks[ids[action.a % ids.length]]!;
+      final oldConfig = lock.configMask;
+      final oldTime = lock.timeMask;
+      final oldMin = lock.minRuns;
+      var changed = false;
+      final configBit = action.b % 3;
+      final nextConfig = lock.configMask ^ (1 << configBit);
+      if (nextConfig != 0) {
+        lock.configMask = nextConfig;
+        changed = true;
+      }
+      if (!changed) {
+        final timeBit = action.c % 4;
+        final nextTime = lock.timeMask ^ (1 << timeBit);
+        if (nextTime != 0) {
+          lock.timeMask = nextTime;
+          changed = true;
+        }
+      }
+      if (!changed) {
+        lock.minRuns = (lock.minRuns + 1) % 3;
+        changed = lock.minRuns != oldMin;
+      }
+      if (changed ||
+          lock.configMask != oldConfig ||
+          lock.timeMask != oldTime ||
+          lock.minRuns != oldMin) {
+        effective = true;
+      } else {
+        acceptedPrecondition = false;
+      }
+    case 'lock.add':
+      if (state.locks.length >= 3) {
+        acceptedPrecondition = false;
+      } else {
+        final id = 'L${state.nextLockIndex++}';
+        state.locks[id] = _LockState(
+          configMask: (action.a % 7) + 1,
+          timeMask: (action.b % 15) + 1,
+          minRuns: action.c % 3,
+        );
+        effective = true;
+      }
+    case 'lock.remove':
+      if (state.locks.length <= 1) {
+        acceptedPrecondition = false;
+      } else {
+        final ids = state.locks.keys.toList()..sort();
+        state.locks.remove(ids[action.a % ids.length]);
+        effective = true;
+      }
+    case 'time.confirm':
+      final positives = state.facts
+          .where((fact) => fact.delta > 0)
+          .toList()
+          .reversed;
+      for (final fact in positives) {
+        final existing = state.evidence[fact.structuredKey];
+        if (existing == null) continue;
+        final choices = PlannerLockAccounting.selectableChoicesFor(
+          sourceChoiceId: existing.sourceChoiceId,
+          evidence: existing,
+        );
+        if (choices.isEmpty) continue;
+        var chosen = choices[action.a % choices.length];
+        if (chosen == existing.confirmedChoiceId) {
+          if (choices.length > 1) {
+            chosen = choices[(action.a + 1) % choices.length];
+          } else {
+            continue;
+          }
+        }
+        final confirmed = PlannerLockAccounting.mergeEvidence(
+          sourceChoiceId: existing.sourceChoiceId,
+          existing: existing,
+          confirmedChoiceId: chosen,
+        );
+        if (confirmed.confirmedChoiceId != chosen) continue;
+        state.evidence[fact.structuredKey] = confirmed;
+        stats.confirmations++;
+        effective = true;
+        break;
+      }
+      if (!effective) acceptedPrecondition = false;
+    case 'time.cancel':
+      final positives = state.facts
+          .where((fact) => fact.delta > 0)
+          .toList()
+          .reversed;
+      for (final fact in positives) {
+        final existing = state.evidence[fact.structuredKey];
+        if (existing == null || existing.confirmedChoiceId == null) continue;
+        state.evidence[fact.structuredKey] = existing.copyWith(
+          clearConfirmedChoiceId: true,
+        );
+        stats.cancellations++;
+        effective = true;
+        break;
+      }
+      if (!effective) acceptedPrecondition = false;
+    case 'time.save_restore':
+      final draft = PlanDraftConfig(
+        userLocks: state.runLockSpecs,
+        executionChoiceEvidenceByEventId:
+            Map<String, PlannerExecutionChoicesEvidence>.of(state.evidence),
       );
-    }
+      final encoded = jsonEncode(draft.toJson());
+      final loaded = PlanDraftConfig.fromJson(
+        (jsonDecode(encoded) as Map).cast<String, Object?>(),
+      );
+      if (loaded.userLocks.length != state.locks.length ||
+          loaded.executionChoiceEvidenceByEventId.length !=
+              state.evidence.length) {
+        throw StateError('draft round-trip lost persisted items');
+      }
+      for (var i = 0; i < loaded.userLocks.length; i++) {
+        final original = state.runLockSpecs[i];
+        final restored = loaded.userLocks[i];
+        if (original.lockId != restored.lockId ||
+            original.minTotalRuns != restored.minTotalRuns ||
+            original.maxTotalRuns != restored.maxTotalRuns ||
+            !listEquals(original.choiceIds, restored.choiceIds)) {
+          throw StateError('draft round-trip changed a lock');
+        }
+      }
+      for (final entry in state.evidence.entries) {
+        if (loaded.executionChoiceEvidenceByEventId[entry.key] != entry.value) {
+          throw StateError('draft round-trip changed evidence ${entry.key}');
+        }
+      }
+      state.evidence
+        ..clear()
+        ..addAll(loaded.executionChoiceEvidenceByEventId);
+      stats.saveRestoreCycles++;
+      effective = true;
+    case 'fact.record':
+      final fact = _newPositiveFact(state, action);
+      if (!state.commitInsert(fact)) {
+        throw StateError('fresh positive operation was rejected');
+      }
+      stats.insertedRows++;
+      effective = true;
+    case 'fact.retry':
+      if (state.facts.isEmpty) {
+        acceptedPrecondition = false;
+      } else {
+        final existing = state.facts[action.a % state.facts.length];
+        final beforeRevision = state.planRevision;
+        final beforeRows = state.facts.length;
+        final beforeLedgerRows = state.ledger
+            .listForPlan(
+              accountKey: AccountKey('synthetic-p4518-random'),
+              planId: 'plan-p4518-random',
+            )
+            .length;
+        final rejected = state.ledger.record(state._toEvent(existing));
+        stats.retryAttempts++;
+        if (rejected ||
+            state.facts.length != beforeRows ||
+            state.ledger
+                    .listForPlan(
+                      accountKey: AccountKey('synthetic-p4518-random'),
+                      planId: 'plan-p4518-random',
+                    )
+                    .length !=
+                beforeLedgerRows ||
+            state.planRevision != beforeRevision) {
+          throw StateError('production retry appended a row or revision');
+        }
+        stats.retryRejected++;
+        final independent = _newPositiveFact(
+          state,
+          _Action(
+            kind: 'fact.record',
+            a: action.a + 1,
+            b: action.b + 1,
+            c: 0,
+          ),
+        );
+        if (!state.commitInsert(independent)) {
+          throw StateError('independent operation after retry did not accumulate');
+        }
+        if (state.planRevision != beforeRevision + 1 ||
+            state.facts.length != beforeRows + 1 ||
+            state.ledger
+                    .listForPlan(
+                      accountKey: AccountKey('synthetic-p4518-random'),
+                      planId: 'plan-p4518-random',
+                    )
+                    .length !=
+                beforeRows + 1) {
+          throw StateError('independent operation after retry did not advance rows/revision');
+        }
+        stats.independentAfterRetryInserted++;
+        stats.insertedRows++;
+        effective = true;
+      }
+    case 'fact.reverse':
+      final facts = state.facts
+          .map(
+            (fact) => (
+              stepId: fact.stepId,
+              eventId: fact.eventId,
+              runsDelta: fact.delta,
+              revertedEventId: fact.revertedEventId,
+            ),
+          )
+          .toList(growable: false);
+      final targetIndex = PlannerLockAccounting.lastRevertableSourceIndex(
+        facts,
+      );
+      if (targetIndex == null) {
+        acceptedPrecondition = false;
+      } else {
+        final target = state.facts[targetIndex];
+        var negativeStep = target.stepId;
+        if (action.a > 0 && action.a % 5 == 0) {
+          for (final candidateStep in <String>['s0', 's1', 's2']) {
+            if (candidateStep == target.stepId) continue;
+            final occupied = state.facts.any(
+              (fact) =>
+                  fact.delta > 0 &&
+                  fact.eventId == target.eventId &&
+                  fact.stepId == candidateStep,
+            );
+            if (!occupied) {
+              negativeStep = candidateStep;
+              break;
+            }
+          }
+        }
+        final negative = _Fact(
+          stepId: negativeStep,
+          eventId: 'undo_${seed}_${state.nextFactSerial++}',
+          delta: -target.delta,
+          config: null,
+          recordedAtUtc: state._recordedAt(state.facts.length),
+          planRevision: state.planRevision,
+          revertedEventId: target.eventId,
+        );
+        if (!state.commitInsert(negative)) {
+          throw StateError('fresh reversal operation was rejected');
+        }
+        stats.insertedRows++;
+        final targetKey = target.operationKey;
+        if (state.splitChangedKeys.contains(targetKey)) {
+          stats.m1Orders++;
+        }
+        state.reversedKeys.add(targetKey);
+        effective = true;
+      }
+    default:
+      throw StateError('unknown action kind ${action.kind}');
+  }
+
+  if (effective) {
+    stats.effective[action.kind] = (stats.effective[action.kind] ?? 0) + 1;
+  }
+  if (!acceptedPrecondition) {
+    stats.preconditionFailed[action.kind] =
+        (stats.preconditionFailed[action.kind] ?? 0) + 1;
+  }
+
+  final afterFacts = state.facts.map((fact) => fact.snapshot()).toList();
+  expect(
+    afterFacts.take(beforeFacts.length).toList(),
+    beforeFacts,
+    reason: 'I1 seed=$seed step=$step ${action.describe()} rows must be append-only',
+  );
+  expect(
+    state.facts.length,
+    beforeFacts.length + (effective && _actionMayAppend(action.kind) ? 1 : 0) -
+        (action.kind == 'fact.retry' && !effective ? 0 : 0),
+    reason: 'seed=$seed step=$step ${action.describe()} actual row delta',
+  );
+  for (final entry in beforeEvidencePossible.entries) {
+    final current = state.evidence[entry.key];
+    expect(current, isNotNull, reason: 'evidence disappeared ${entry.key}');
     expect(
-      Directory('../artifacts/P4.515/random_failures').existsSync(),
-      isFalse,
-      reason: 'passing run must not leave failure artifacts',
+      current!.possibleChoiceIds.toSet().containsAll(entry.value),
+      isTrue,
+      reason:
+          'seed=$seed step=$step ${action.describe()} candidate set shrank ${entry.key}',
     );
-    debugPrintSynchronously(
-      'P4.515 random: seeds=$seedCount stepsPerSeed=$stepsPerSeed total=$totalSteps '
-      'coverage=$counts uniqueRuns=${seedDigests.toSet().length} '
-      'failedSeeds=0 shortestRepro=none',
+  }
+}
+
+bool _actionMayAppend(String kind) =>
+    kind == 'fact.record' ||
+    kind == 'fact.retry' ||
+    kind == 'fact.reverse';
+
+void _recordSplitChanges(
+  _IntegratedState state,
+  Set<String> changedKeys,
+  _RunStats stats,
+) {
+  if (changedKeys.isEmpty) return;
+  state.splitChangedKeys.addAll(changedKeys);
+  for (final key in changedKeys) {
+    if (state.reversedKeys.contains(key)) {
+      stats.m2Orders++;
+    }
+  }
+}
+
+_Fact _newPositiveFact(_IntegratedState state, _Action action) {
+  final configLetter = _configLetters[action.b % _configLetters.length];
+  var stepId = 's${action.a % 3}';
+  var eventId = 'ev_${state.seed}_${state.nextFactSerial++}';
+  if (action.c.isOdd && state.facts.isNotEmpty) {
+    final positiveEvents = state.facts
+        .where((fact) => fact.delta > 0)
+        .map((fact) => fact.eventId)
+        .toSet()
+        .toList()
+      ..sort();
+    for (final candidate in positiveEvents) {
+      final usedSteps = state.facts
+          .where(
+            (fact) =>
+                fact.eventId == candidate ||
+                fact.revertedEventId == candidate,
+          )
+          .map((fact) => fact.stepId)
+          .toSet();
+      final free = <String>[
+        for (final step in <String>['s0', 's1', 's2'])
+          if (!usedSteps.contains(step)) step,
+      ];
+      if (free.isNotEmpty) {
+        eventId = candidate;
+        stepId = free[(action.a + state.nextFactSerial) % free.length];
+        break;
+      }
+    }
+  }
+  return _Fact(
+    stepId: stepId,
+    eventId: eventId,
+    delta: 1 + (action.a % 2 == 0 ? 0 : 1),
+    config: configLetter,
+    recordedAtUtc: state._recordedAt(state.facts.length),
+    planRevision: state.planRevision,
+  );
+}
+
+void _validateState(
+  _IntegratedState state,
+  _RunStats stats, {
+  required String context,
+}) {
+  final events = state.facts.map(state._toEvent).toList(growable: false);
+  final lockSpecs = state.runLockSpecs;
+  final settlement = PlannerLockAccounting.settle(
+    locks: lockSpecs,
+    events: events,
+    evidenceByEventId: Map<String, PlannerExecutionChoicesEvidence>.of(
+      state.evidence,
+    ),
+  );
+  final secondSettlement = PlannerLockAccounting.settle(
+    locks: lockSpecs,
+    events: events,
+    evidenceByEventId: Map<String, PlannerExecutionChoicesEvidence>.of(
+      state.evidence,
+    ),
+  );
+  expect(secondSettlement.version, settlement.version, reason: '$context version');
+  expect(
+    secondSettlement.completedByLockId,
+    settlement.completedByLockId,
+    reason: '$context idempotent completed',
+  );
+  expect(
+    settlement.reversalConflict,
+    isFalse,
+    reason:
+        '$context conflict facts=${state.facts.map((fact) => '${fact.operationKey}:${fact.delta}:${fact.config}:${fact.revertedEventId}').toList()} locks=${state.locks.map((key, value) => MapEntry(key, '${value.configMask}/${value.timeMask}'))}',
+  );
+
+  final ledgerRows = state.ledger.listForPlan(
+    accountKey: AccountKey('synthetic-p4518-random'),
+    planId: 'plan-p4518-random',
+  );
+  expect(ledgerRows.length, state.facts.length, reason: '$context ledger rows');
+  for (var i = 0; i < state.facts.length; i++) {
+    expect(ledgerRows[i].stepId, state.facts[i].stepId);
+    expect(ledgerRows[i].eventId, state.facts[i].eventId);
+    expect(ledgerRows[i].runsDelta, state.facts[i].delta);
+    expect(ledgerRows[i].revertedEventId, state.facts[i].revertedEventId);
+  }
+
+  final referenceRows = <RefLedgerRow>[
+    for (final fact in state.facts)
+      RefLedgerRow(
+        stepId: fact.stepId,
+        eventId: fact.eventId,
+        delta: fact.delta,
+        revertedEventId: fact.revertedEventId,
+        config: fact.config,
+      ),
+  ];
+  final referenceEvidence = <String, RefEvidenceInput>{};
+  for (final fact in state.facts) {
+    if (fact.config == null) continue;
+    final stored = state.evidence[fact.structuredKey]!;
+    final possible = <RefInterval>[
+      for (final id in stored.possibleChoiceIds)
+        _stableMetaById[id]?.interval ??
+            (throw StateError('unknown stable possible id $id')),
+    ];
+    final confirmedId = stored.confirmedChoiceId;
+    final confirmed = confirmedId == null
+        ? null
+        : _stableMetaById[confirmedId]?.interval ??
+            (throw StateError('unknown confirmed id $confirmedId'));
+    referenceEvidence[fact.operationKey] = RefEvidenceInput(
+      possible: possible,
+      confirmed: confirmed,
     );
-  });
+  }
+  final referenceLocks = <String, Map<String, List<RefInterval>>>{
+    for (final entry in state.locks.entries)
+      entry.key: <String, List<RefInterval>>{
+        for (var configIndex = 0;
+            configIndex < _configLetters.length;
+            configIndex++)
+          if ((entry.value.configMask & (1 << configIndex)) != 0)
+            _configLetters[configIndex]: _runsForMask(entry.value.timeMask),
+      },
+  };
+  final reference = refSettleCombined(
+    rows: referenceRows,
+    evidenceByOperationKey: referenceEvidence,
+    lockIntervalsByConfig: referenceLocks,
+  );
+  expect(settlement.reversalConflict, reference.conflict, reason: '$context conflict ref');
+  expect(settlement.rawNetRuns, reference.net, reason: '$context raw net');
+  expect(
+    settlement.ambiguousReversalEventIds,
+    reference.ambiguousTargets,
+    reason: '$context ambiguous targets',
+  );
+  final productionPending = <String>{
+    for (final key in settlement.pendingReviewExecutionKeys)
+      if (PlannerExecutionKeys.decode(key) != null)
+        '${PlannerExecutionKeys.decode(key)!.stepId}|${PlannerExecutionKeys.decode(key)!.eventId}'
+      else
+        key,
+  };
+  expect(
+    productionPending,
+    reference.pendingRowKeys,
+    reason: '$context pending review',
+  );
+  expect(
+    settlement.unresolvedLockIds,
+    reference.unresolvedLocks,
+    reason: '$context unresolved locks',
+  );
+  expect(
+    settlement.hasBlockingUncertainty,
+    !reference.adoptable,
+    reason: '$context adoption eligibility',
+  );
+  for (final entry in reference.displayByLockId.entries) {
+    expect(
+      settlement.completedByLockId[entry.key],
+      entry.value,
+      reason: '$context completed ${entry.key}',
+    );
+    if (reference.doneCertain.containsKey(entry.key)) {
+      expect(settlement.isLockSettled(entry.key), isTrue);
+      expect(
+        settlement.completedByLockId[entry.key],
+        reference.doneCertain[entry.key],
+      );
+    } else {
+      expect(settlement.isLockSettled(entry.key), isFalse);
+    }
+  }
+  final nextIndex = PlannerLockAccounting.lastRevertableSourceIndex(
+    events
+        .map(PlannerLockAccounting.identityFact)
+        .toList(growable: false),
+  );
+  final actualNext = nextIndex == null
+      ? null
+      : <String>[events[nextIndex].stepId, events[nextIndex].eventId];
+  expect(actualNext, reference.nextUndo, reason: '$context next undo');
+
+  // Verify the production choices and the real evidence ranges against the
+  // independent selector. A player confirmation never expands the domain.
+  for (final fact in state.facts) {
+    if (fact.config == null) continue;
+    final evidenceInput = referenceEvidence[fact.operationKey]!;
+    final List<RefInterval> expectedIntervals;
+    if (evidenceInput.possible.isEmpty && evidenceInput.confirmed == null) {
+      expectedIntervals = const <RefInterval>[];
+    } else if (evidenceInput.confirmed != null) {
+      final cuts = <int>{
+        for (final interval in evidenceInput.possible) ...<int>[
+          interval.start,
+          interval.end,
+        ],
+      }.toList();
+      expectedIntervals = refSelectable(
+        raw: const <RefInterval>[],
+        prior: evidenceInput.confirmed,
+        cuts: cuts,
+      );
+    } else {
+      final cuts = <int>{
+        for (final interval in evidenceInput.possible) ...<int>[
+          interval.start,
+          interval.end,
+        ],
+      }.toList();
+      expectedIntervals = refSelectable(
+        raw: refMergeConnected(evidenceInput.possible),
+        cuts: cuts,
+      );
+    }
+    final expectedIds = <String>[
+      for (final interval in expectedIntervals)
+        _stableChoice(fact.config!, interval),
+    ];
+    final decision =
+        settlement.decisionsByExecutionKey[fact.structuredKey]!;
+    expect(
+      decision.possibleChoiceIds,
+      expectedIds,
+      reason: '$context evidence range ${fact.operationKey}',
+    );
+    final confirmed = evidenceInput.confirmed;
+    if (confirmed != null) {
+      for (final interval in expectedIntervals) {
+        expect(
+          refContains(confirmed, interval),
+          isTrue,
+          reason: '$context confirmation must not expand ${fact.operationKey}',
+        );
+      }
+    }
+  }
+
+  // Real replan request uses the same completed counts and user locks.
+  final compiled = ExecutionReplanEngine.replan(
+    accountKey: AccountKey('synthetic-p4518-random'),
+    planId: 'plan-p4518-random',
+    newPlanRevision: state.planRevision,
+    baseRequest: _baseRequest(),
+    userLocks: lockSpecs,
+    completedRunsByLockId: settlement.completedByLockId,
+  );
+  expect(compiled.planRevision, state.planRevision, reason: '$context revision');
+  final expectedSolverLocks = <SolverLock>[];
+  for (final spec in lockSpecs) {
+    final effective = RunLockSpec(
+      lockId: spec.lockId,
+      choiceIds: spec.choiceIds,
+      minTotalRuns: spec.minTotalRuns,
+      maxTotalRuns: spec.maxTotalRuns,
+      completedRuns: settlement.completedByLockId[spec.lockId] ?? 0,
+    );
+    expectedSolverLocks.add(effective.toSolverLock());
+    expect(
+      compiled.remainingRunsByLockId[spec.lockId],
+      effective.remainingMinRuns,
+      reason: '$context remaining ${spec.lockId}',
+    );
+  }
+  expect(
+    compiled.replannedRequest.locks.length,
+    expectedSolverLocks.length,
+    reason: '$context request locks',
+  );
+  for (var i = 0; i < expectedSolverLocks.length; i++) {
+    final actual = compiled.replannedRequest.locks[i];
+    final expected = expectedSolverLocks[i];
+    expect(actual.id, expected.id, reason: '$context request lock id');
+    expect(actual.min, expected.min, reason: '$context request lock min');
+    expect(actual.max, expected.max, reason: '$context request lock max');
+    expect(actual.choices, expected.choices, reason: '$context request lock choices');
+  }
 }
