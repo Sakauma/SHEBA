@@ -117,6 +117,8 @@
 
 | P4.516 | 阻止超额冲销与完整撤销虚假未决 | 04 | VERIFIED | 基线隔离 `audit11` 复现 M0/M3 通过、M1/M2/M4 业务失败、M5 22/96 差异。`PlannerLockAccounting` 先按 `(stepId,eventId)` 去重同操作重试、区分独立负行；来源匹配优先精确步骤/事件，强校验完整相反量值，超额/部分/链式/缺失/重复消费均报冲突并保留原行；精确或唯一完整抵消来源进入 `neutralizedSourceKeys`，任意锁贡献恒 0、清除虚假时段待核对，真正未抵消待核对项保留。参考模型同步独立校验量值与完整一一匹配，不调用生产匹配/结算/投影/编译。新增 `p4_516_settlement_reversal_guard_test.dart` 7/7：多场/重试/异常/无关锁纯结算对照、未抵消待核对与抵消后证据保留、M0–M2 真实页面 live+cold `net=0 pending=0 unresolved={} done=0 requestLock=1..1 adopted=true` 且真实求解重排 1 场、M3/M4 经 AccountStore 同库冷开采用与重复写入/修订拒绝（M4 `rows=3->3 revisions=0->0`）。受影响向量/页面/采用/恢复合并回归 19/19、目标 analyze 0；隔离 M 组 M0–M4 通过、M5 仍 22/96 留 P4.517。详见 `artifacts/P4.516/verification.md`。未测真实账号/发布包/干净机/外部程序。 |
 
+| P4.517 | 关联撤销的来源与净影响分离 | 04 | VERIFIED | 精确步骤预留后，fallback 撤销按 `(targetEventId,量值)` 分区为完全二分匹配；负行多于原行报冲突不丢行。对每锁按 `covered/notCovered/reviewRequired` 与未匹配数计算净贡献区间：组耗尽（`n=m`）恒 0 且来源仍歧义；部分耗尽仅受影响锁未决，覆盖全组/无关锁保持确定；来源身份与净影响独立输出。M5 96 组差异 22→0；新增 `p4_517_linked_reversal_net_impact_test.dart` 3/3：手算场景（耗尽、部分、同配置、重叠锁、无解、精确优先、重试、24 置换）、96 组手算公式+参考+生产三方零差异、生产 AccountStore 同库冷开+真实 QuickJS 采用链 `rows=[1,1,-1,-1] net=0 done={cap:0} ambiguous={linked} pending=[] unresolved={} plannedA=1 adopted=true`。合并回归 16/16、L3 页面拦截、G4 通过、隔离 `audit11` 6/6；目标 analyze 0。详见 `artifacts/P4.517/verification.md`。未测随机整合/故障注入（P4.518）、真实账号/发布包/干净机/外部程序。 |
+
 ## 恢复顺序
 
 1. 读本表和本地 pending；重放上次未成功推送的同一提交，不重复提交。

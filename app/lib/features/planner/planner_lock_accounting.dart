@@ -19,23 +19,37 @@ typedef PlannerExecutionIdentityFact = ({
 
 typedef _Interval = ({DateTime start, DateTime end});
 
+final class _FactEntry {
+  const _FactEntry({
+    required this.originalIndex,
+    required this.fact,
+    required this.key,
+  });
+
+  final int originalIndex;
+  final PlannerExecutionIdentityFact fact;
+  final String key;
+}
+
 final class _RevertGroup {
   _RevertGroup({
     required this.targetEventId,
     required this.negativeIndexes,
     required this.sourceCandidates,
+    required this.deltaMagnitude,
   });
 
   final String targetEventId;
   final List<int> negativeIndexes;
-  final List<PlannerExecutionIdentityFact> sourceCandidates;
-  bool conflicted = false;
+  final List<_FactEntry> sourceCandidates;
+  final int deltaMagnitude;
+
+  bool get exhausted => negativeIndexes.length == sourceCandidates.length;
 }
 
 final class _ReversalAnalysis {
   final Map<int, PlannerExecutionIdentityFact> sourceByNegativeIndex =
       <int, PlannerExecutionIdentityFact>{};
-  final Set<int> ignoredNegativeIndexes = <int>{};
   final Set<int> conflictNegativeIndexes = <int>{};
   final List<_RevertGroup> ambiguousGroups = <_RevertGroup>[];
   final Set<String> revertedSourceKeys = <String>{};
@@ -330,158 +344,180 @@ abstract final class PlannerLockAccounting {
     List<PlannerExecutionIdentityFact> facts,
   ) {
     final analysis = _ReversalAnalysis();
-    final positives = <PlannerExecutionIdentityFact>[
-      for (final fact in facts)
-        if (fact.runsDelta > 0) fact,
+    // A retried operation has the identical business key and is settled once.
+    // Independent negative rows keep their own eventId and therefore cannot
+    // be collapsed into an idempotent retry.
+    final uniqueEntries = <_FactEntry>[];
+    final seenKeys = <String>{};
+    for (var i = 0; i < facts.length; i++) {
+      final fact = facts[i];
+      final key = _factKey(fact);
+      if (seenKeys.add(key)) {
+        uniqueEntries.add(
+          _FactEntry(originalIndex: i, fact: fact, key: key),
+        );
+      }
+    }
+    final positives = <_FactEntry>[
+      for (final entry in uniqueEntries)
+        if (entry.fact.runsDelta > 0) entry,
     ];
-    final positivesByEventId = <String, List<PlannerExecutionIdentityFact>>{};
+    final positivesByEventId = <String, List<_FactEntry>>{};
     for (final positive in positives) {
       positivesByEventId
-          .putIfAbsent(positive.eventId, () => <PlannerExecutionIdentityFact>[])
+          .putIfAbsent(positive.fact.eventId, () => <_FactEntry>[])
           .add(positive);
     }
-    final negatives = <int>[
-      for (var i = 0; i < facts.length; i++)
-        if (facts[i].runsDelta < 0 &&
-            (facts[i].revertedEventId?.trim().isNotEmpty ?? false))
-          i,
+    final negatives = <_FactEntry>[
+      for (final entry in uniqueEntries)
+        if (entry.fact.runsDelta < 0 &&
+            (entry.fact.revertedEventId?.trim().isNotEmpty ?? false))
+          entry,
     ];
     final negativeEventIds = <String>{
-      for (final index in negatives) facts[index].eventId,
+      for (final negative in negatives) negative.fact.eventId,
     };
     final assigned = <String>{};
 
-    void conflict(int negativeIndex, String target) {
-      analysis.conflictNegativeIndexes.add(negativeIndex);
+    void recordConflict(_FactEntry negative, String target) {
+      analysis.conflictNegativeIndexes.add(negative.originalIndex);
       analysis.conflictTargetEventIds.add(target);
     }
 
-    void assignPair(int negativeIndex, PlannerExecutionIdentityFact source) {
-      final key = _factKey(source);
-      analysis.sourceByNegativeIndex[negativeIndex] = source;
-      analysis.revertedSourceKeys.add(key);
-      analysis.neutralizedSourceKeys.add(key);
-      assigned.add(key);
+    void recordPair(_FactEntry negative, _FactEntry source) {
+      analysis.sourceByNegativeIndex[negative.originalIndex] = source.fact;
+      analysis.revertedSourceKeys.add(source.key);
+      analysis.neutralizedSourceKeys.add(source.key);
+      assigned.add(source.key);
     }
 
-    // Reserve every proven exact-step whole reversal before considering
-    // cross-step legacy fallbacks. Exact evidence never borrows a different
-    // positive row when its magnitude or availability does not match.
-    final fallbackNegatives = <int>[];
-    for (final index in negatives) {
-      final fact = facts[index];
-      final target = fact.revertedEventId!.trim();
+    // Exact-step evidence is reserved before any cross-step fallback. The
+    // magnitude must negate the complete original row; partial reversals are
+    // not inferred and an over-reversal is a conflict, never a clue to borrow
+    // an unrelated positive row.
+    final exactAssignments = <({_FactEntry negative, _FactEntry source})>[];
+    final fallbackNegatives = <_FactEntry>[];
+    for (final negative in negatives) {
+      final target = negative.fact.revertedEventId!.trim();
       if (negativeEventIds.contains(target)) {
-        conflict(index, target);
+        // A reversal may only target an original positive execution row.
+        recordConflict(negative, target);
         continue;
       }
-      final allTargetPositives =
-          positivesByEventId[target] ?? const <PlannerExecutionIdentityFact>[];
-      if (allTargetPositives.isEmpty) {
-        conflict(index, target);
+      final targetPositives =
+          positivesByEventId[target] ?? const <_FactEntry>[];
+      if (targetPositives.isEmpty) {
+        recordConflict(negative, target);
         continue;
       }
-      final exact = <PlannerExecutionIdentityFact>[
-        for (final positive in allTargetPositives)
-          if (positive.stepId == fact.stepId) positive,
+      final exact = <_FactEntry>[
+        for (final positive in targetPositives)
+          if (positive.fact.stepId == negative.fact.stepId) positive,
       ];
       if (exact.isEmpty) {
-        fallbackNegatives.add(index);
+        fallbackNegatives.add(negative);
         continue;
       }
-      final source = exact.single;
-      if (source.runsDelta != -fact.runsDelta) {
-        conflict(index, target);
+      final source = exact.first;
+      if (source.fact.runsDelta != -negative.fact.runsDelta) {
+        recordConflict(negative, target);
         continue;
       }
-      final key = _factKey(source);
-      if (assigned.contains(key)) {
-        conflict(index, target);
+      if (assigned.contains(source.key)) {
+        recordConflict(negative, target);
         continue;
       }
-      assignPair(index, source);
+      exactAssignments.add((negative: negative, source: source));
+      assigned.add(source.key);
+    }
+    for (final assignment in exactAssignments) {
+      // The source was reserved above in a deterministic pass. Recording the
+      // pair here keeps all exact-step facts ahead of cross-step groups.
+      final source = assignment.source;
+      final negative = assignment.negative;
+      analysis.sourceByNegativeIndex[negative.originalIndex] = source.fact;
+      analysis.revertedSourceKeys.add(source.key);
+      analysis.neutralizedSourceKeys.add(source.key);
     }
 
-    final pendingAmbiguous = <int>[];
-    final candidatePoolByNegative = <int, List<PlannerExecutionIdentityFact>>{};
-    for (final index in fallbackNegatives) {
-      final fact = facts[index];
-      final target = fact.revertedEventId!.trim();
-      final allTargetPositives =
-          positivesByEventId[target] ?? const <PlannerExecutionIdentityFact>[];
-      if (allTargetPositives.isEmpty) {
-        conflict(index, target);
-        continue;
-      }
-      final available = <PlannerExecutionIdentityFact>[
-        for (final positive in allTargetPositives)
-          if (!assigned.contains(_factKey(positive)) &&
-              positive.runsDelta == -fact.runsDelta)
+    // Remaining rows have no same-step evidence. Candidates are partitioned
+    // by target event and absolute run count. Within a partition every
+    // remaining positive is interchangeable, which lets the net-impact
+    // projection be decided from counts instead of enumerating assignments.
+    final groups = <String, ({String target, int magnitude})>{};
+    final negativesByGroup = <String, List<_FactEntry>>{};
+    for (final negative in fallbackNegatives) {
+      final target = negative.fact.revertedEventId!.trim();
+      final magnitude = -negative.fact.runsDelta;
+      final targetPositives =
+          positivesByEventId[target] ?? const <_FactEntry>[];
+      final compatible = <_FactEntry>[
+        for (final positive in targetPositives)
+          if (!assigned.contains(positive.key) &&
+              positive.fact.runsDelta == magnitude)
             positive,
       ];
-      if (available.isEmpty) {
-        // No compatible original row remains. An independent negative row is
-        // an over-reversal conflict, never a silent second subtraction.
-        conflict(index, target);
+      if (compatible.isEmpty) {
+        recordConflict(negative, target);
         continue;
       }
-      if (available.length == 1) {
-        final source = available.single;
-        final key = _factKey(source);
-        if (!assigned.contains(key)) {
-          assignPair(index, source);
-        } else {
-          conflict(index, target);
-        }
-        continue;
-      }
-      pendingAmbiguous.add(index);
-      candidatePoolByNegative[index] = available;
+      final groupKey = '$target|$magnitude';
+      groups.putIfAbsent(
+        groupKey,
+        () => (target: target, magnitude: magnitude),
+      );
+      negativesByGroup.putIfAbsent(groupKey, () => <_FactEntry>[]).add(
+        negative,
+      );
     }
 
-    final byTarget = <String, List<int>>{};
-    for (final index in pendingAmbiguous) {
-      final target = facts[index].revertedEventId!.trim();
-      analysis.ambiguousTargetEventIds.add(target);
-      byTarget.putIfAbsent(target, () => <int>[]).add(index);
-    }
-    for (final entry in byTarget.entries) {
-      final indexes = entry.value;
-      final candidateByKey = <String, PlannerExecutionIdentityFact>{};
-      for (final index in indexes) {
-        for (final source
-            in candidatePoolByNegative[index] ??
-                const <PlannerExecutionIdentityFact>[]) {
-          candidateByKey[_factKey(source)] = source;
-        }
-      }
-      // Remove candidates that another negative in this same target group has
-      // already uniquely assigned earlier (there should be none because the
-      // group is formed after assignment, but keep the check explicit).
-      final candidates = <PlannerExecutionIdentityFact>[
-        for (final candidate in candidateByKey.values)
-          if (!assigned.contains(_factKey(candidate))) candidate,
+    final orderedGroupKeys = groups.keys.toList()..sort();
+    for (final groupKey in orderedGroupKeys) {
+      final descriptor = groups[groupKey]!;
+      final target = descriptor.target;
+      final magnitude = descriptor.magnitude;
+      final targetPositives =
+          positivesByEventId[target] ?? const <_FactEntry>[];
+      final compatible = <_FactEntry>[
+        for (final positive in targetPositives)
+          if (!assigned.contains(positive.key) &&
+              positive.fact.runsDelta == magnitude)
+            positive,
       ]..sort((a, b) {
-          final byStep = a.stepId.compareTo(b.stepId);
-          return byStep != 0 ? byStep : a.eventId.compareTo(b.eventId);
+          final byStep = a.fact.stepId.compareTo(b.fact.stepId);
+          if (byStep != 0) return byStep;
+          return a.key.compareTo(b.key);
         });
-      if (candidates.length < indexes.length) {
-        // More reversals than available distinct positive rows. Keep the
-        // conflict visible instead of silently double-reversing a source.
-        for (final index in indexes) {
-          conflict(index, entry.key);
+      final groupNegatives = negativesByGroup[groupKey]!;
+      if (groupNegatives.length > compatible.length) {
+        for (final negative in groupNegatives) {
+          recordConflict(negative, target);
         }
         continue;
       }
-      analysis.ambiguousGroups.add(
-        _RevertGroup(
-          targetEventId: entry.key,
-          negativeIndexes: List<int>.unmodifiable(indexes),
-          sourceCandidates: List<PlannerExecutionIdentityFact>.unmodifiable(
-            candidates,
-          ),
-        ),
+      if (compatible.length == 1) {
+        final source = compatible.single;
+        final negative = groupNegatives.single;
+        recordPair(negative, source);
+        continue;
+      }
+      final group = _RevertGroup(
+        targetEventId: target,
+        negativeIndexes: List<int>.unmodifiable(<int>[
+          for (final negative in groupNegatives) negative.originalIndex,
+        ]),
+        sourceCandidates: List<_FactEntry>.unmodifiable(compatible),
+        deltaMagnitude: magnitude,
       );
+      analysis.ambiguousGroups.add(group);
+      analysis.ambiguousTargetEventIds.add(target);
+      if (group.exhausted) {
+        // Every source is consumed in every complete matching. The concrete
+        // pairing remains unknown, but no source can remain as an effect.
+        for (final source in compatible) {
+          analysis.neutralizedSourceKeys.add(source.key);
+        }
+      }
     }
     return analysis;
   }
@@ -492,29 +528,28 @@ abstract final class PlannerLockAccounting {
     List<PlannerExecutionIdentityFact> facts, {
     String? stepId,
   }) {
-    final uniqueEntries =
-        <({int originalIndex, PlannerExecutionIdentityFact fact})>[];
+    final analysis = _analyzeReversals(facts);
+    final uniqueEntries = <_FactEntry>[];
     final seenKeys = <String>{};
     for (var i = 0; i < facts.length; i++) {
-      final key = _factKey(facts[i]);
+      final fact = facts[i];
+      final key = _factKey(fact);
       if (seenKeys.add(key)) {
-        uniqueEntries.add((originalIndex: i, fact: facts[i]));
+        uniqueEntries.add(
+          _FactEntry(originalIndex: i, fact: fact, key: key),
+        );
       }
     }
-    final uniqueFacts = <PlannerExecutionIdentityFact>[
-      for (final entry in uniqueEntries) entry.fact,
-    ];
-    final analysis = _analyzeReversals(uniqueFacts);
     for (var position = uniqueEntries.length - 1; position >= 0; position--) {
-      final fact = uniqueEntries[position].fact;
+      final entry = uniqueEntries[position];
+      final fact = entry.fact;
       if (fact.runsDelta <= 0) {
         continue;
       }
       if (stepId != null && fact.stepId != stepId) {
         continue;
       }
-      final key = _factKey(fact);
-      if (analysis.revertedSourceKeys.contains(key)) {
+      if (analysis.revertedSourceKeys.contains(entry.key)) {
         continue;
       }
       if (analysis.ambiguousTargetEventIds.contains(fact.eventId)) {
@@ -526,7 +561,7 @@ abstract final class PlannerLockAccounting {
       if (analysis.conflictTargetEventIds.contains(fact.eventId)) {
         continue;
       }
-      return uniqueEntries[position].originalIndex;
+      return entry.originalIndex;
     }
     return null;
   }
@@ -714,30 +749,40 @@ abstract final class PlannerLockAccounting {
     }
 
     final facts = _facts(events);
-    final uniqueEntries =
-        <({int originalIndex, PlannerExecutionIdentityFact fact})>[];
-    final seenFactKeys = <String>{};
+    final analysis = _analyzeReversals(facts);
+    final reversalConflict = analysis.hasConflict;
+    final uniquePositiveEntries = <_FactEntry>[];
+    final seenPositiveKeys = <String>{};
     for (var i = 0; i < facts.length; i++) {
-      if (seenFactKeys.add(_factKey(facts[i]))) {
-        uniqueEntries.add((originalIndex: i, fact: facts[i]));
-      }
-    }
-    final uniqueFacts = <PlannerExecutionIdentityFact>[
-      for (final entry in uniqueEntries) entry.fact,
-    ];
-    final analysis = _analyzeReversals(uniqueFacts);
-    var reversalConflict = analysis.hasConflict;
-    final totals = <String, int>{for (final lock in locks) lock.lockId: 0};
-    final unresolvedLocks = <String>{};
-    for (final fact in uniqueFacts) {
+      final fact = facts[i];
       if (fact.runsDelta <= 0) {
         continue;
       }
       final key = _factKey(fact);
-      if (analysis.neutralizedSourceKeys.contains(key)) {
+      if (seenPositiveKeys.add(key)) {
+        uniquePositiveEntries.add(
+          _FactEntry(originalIndex: i, fact: fact, key: key),
+        );
+      }
+    }
+
+    final totals = <String, int>{for (final lock in locks) lock.lockId: 0};
+    final unresolvedLocks = <String>{};
+    // Sources participating in a proven or ambiguous reversal are projected
+    // from the effective net of that source group. Their raw positive row is
+    // never also added independently.
+    final groupedSourceKeys = <String>{
+      for (final source in analysis.sourceByNegativeIndex.values)
+        PlannerExecutionKeys.encode(source.stepId, source.eventId),
+      for (final group in analysis.ambiguousGroups)
+        for (final source in group.sourceCandidates) source.key,
+    };
+
+    for (final event in uniquePositiveEntries) {
+      if (groupedSourceKeys.contains(event.key)) {
         continue;
       }
-      final decision = decisionsByExecutionKey[key];
+      final decision = decisionsByExecutionKey[event.key];
       if (decision == null) {
         continue;
       }
@@ -745,45 +790,61 @@ abstract final class PlannerLockAccounting {
         if (decision.byLockId[lock.lockId] ==
             PlannerExecutionLockCoverage.covered) {
           totals[lock.lockId] =
-              (totals[lock.lockId] ?? 0) + fact.runsDelta;
+              (totals[lock.lockId] ?? 0) + event.fact.runsDelta;
         }
       }
     }
 
+    // An exact or uniquely resolved pair contributes zero to every lock,
+    // whether or not its historical time window was confirmed. It is a
+    // complete cancellation, not an unresolved attribution question.
     for (final group in analysis.ambiguousGroups) {
-      if (group.conflicted) {
-        reversalConflict = true;
-        continue;
-      }
-      final negativeDeltas = <int>[
-        for (final index in group.negativeIndexes)
-          uniqueFacts[index].runsDelta,
-      ];
-      final sumDelta = negativeDeltas.fold<int>(0, (a, b) => a + b);
+      final negativeCount = group.negativeIndexes.length;
+      final sourceCount = group.sourceCandidates.length;
+      final unmatchedCount = sourceCount - negativeCount;
       for (final lock in locks) {
-        PlannerExecutionLockCoverage? uniform;
-        var mixed = false;
-        for (final source in group.sourceCandidates) {
-          final sourceKey = PlannerExecutionKeys.encode(
-            source.stepId,
-            source.eventId,
-          );
-          final coverage =
-              decisionsByExecutionKey[sourceKey]?.byLockId[lock.lockId] ??
-              PlannerExecutionLockCoverage.reviewRequired;
-          if (uniform == null) {
-            uniform = coverage;
-          } else if (uniform != coverage) {
-            mixed = true;
-            break;
-          }
-        }
-        if (mixed || uniform == PlannerExecutionLockCoverage.reviewRequired) {
-          unresolvedLocks.add(lock.lockId);
+        final coverages = <PlannerExecutionLockCoverage>[
+          for (final source in group.sourceCandidates)
+            decisionsByExecutionKey[source.key]?.byLockId[lock.lockId] ??
+                PlannerExecutionLockCoverage.reviewRequired,
+        ];
+        if (unmatchedCount == 0) {
+          // Every source is consumed in every complete matching. The exact
+          // pairing (and even which negative matched which source) can remain
+          // unknown while the net contribution is certainly zero.
           continue;
         }
-        if (uniform == PlannerExecutionLockCoverage.covered) {
-          totals[lock.lockId] = (totals[lock.lockId] ?? 0) + sumDelta;
+        if (coverages.contains(PlannerExecutionLockCoverage.reviewRequired)) {
+          unresolvedLocks.add(lock.lockId);
+          final coveredCount = coverages
+              .where((coverage) => coverage == PlannerExecutionLockCoverage.covered)
+              .length;
+          totals[lock.lockId] =
+              (totals[lock.lockId] ?? 0) +
+              group.deltaMagnitude * coveredCount;
+          continue;
+        }
+        final coveredCount = coverages
+            .where((coverage) => coverage == PlannerExecutionLockCoverage.covered)
+            .length;
+        final notCoveredCount = sourceCount - coveredCount;
+        final minCoveredUnmatched = math.max(
+          0,
+          unmatchedCount - notCoveredCount,
+        );
+        final maxCoveredUnmatched = math.min(coveredCount, unmatchedCount);
+        if (minCoveredUnmatched == maxCoveredUnmatched) {
+          totals[lock.lockId] =
+              (totals[lock.lockId] ?? 0) +
+              group.deltaMagnitude * minCoveredUnmatched;
+        } else {
+          unresolvedLocks.add(lock.lockId);
+          // For a lock whose exact net is unresolved keep the conservative
+          // upper bound available for diagnostics; adoption is blocked by
+          // unresolvedLockIds independently of this display count.
+          totals[lock.lockId] =
+              (totals[lock.lockId] ?? 0) +
+              group.deltaMagnitude * maxCoveredUnmatched;
         }
       }
     }
@@ -795,26 +856,19 @@ abstract final class PlannerLockAccounting {
     }
 
     final pendingKeys = <String>[];
-    for (final fact in uniqueFacts) {
-      if (fact.runsDelta <= 0) {
+    for (final event in uniquePositiveEntries) {
+      final decision = decisionsByExecutionKey[event.key];
+      if (decision == null || !decision.needsReview) {
         continue;
       }
-      final key = _factKey(fact);
-      final decision = decisionsByExecutionKey[key];
-      if (decision == null) {
+      if (analysis.neutralizedSourceKeys.contains(event.key)) {
         continue;
       }
       if (decision.evidenceAmbiguous) {
         // Ambiguous old evidence is a review item for every affected lock,
         // independently of reversal matching.
       }
-      if (!decision.needsReview) {
-        continue;
-      }
-      if (analysis.neutralizedSourceKeys.contains(key)) {
-        continue;
-      }
-      pendingKeys.add(key);
+      pendingKeys.add(event.key);
     }
 
     final evidenceByStorageKey =
@@ -865,6 +919,7 @@ abstract final class PlannerLockAccounting {
       completedByLockId: completed,
       pendingReviewExecutionKeys: pendingKeys,
       unresolvedLockIds: unresolvedLocks,
+      ambiguousReversalEventIds: analysis.ambiguousTargetEventIds,
       reversalConflict: reversalConflict,
       evidence: evidenceByStorageKey,
     );
@@ -886,6 +941,7 @@ abstract final class PlannerLockAccounting {
     required Map<String, int> completedByLockId,
     required List<String> pendingReviewExecutionKeys,
     required Set<String> unresolvedLockIds,
+    required Set<String> ambiguousReversalEventIds,
     required bool reversalConflict,
     required Map<String, PlannerExecutionChoicesEvidence> evidence,
   }) {
@@ -899,6 +955,9 @@ abstract final class PlannerLockAccounting {
     }
     for (final key in unresolvedLockIds.toList()..sort()) {
       buffer.writeln('u:$key');
+    }
+    for (final id in ambiguousReversalEventIds.toList()..sort()) {
+      buffer.writeln('a:$id');
     }
     buffer.writeln('x:$reversalConflict');
     final evidenceKeys = evidence.keys.toList()..sort();

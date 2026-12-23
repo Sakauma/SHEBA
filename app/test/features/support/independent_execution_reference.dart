@@ -416,19 +416,16 @@ RefLedgerOutcome refSettleLedger({
     }
   }
 
-  final ambiguousTargets = <String>{};
-  final uniquelyAssigned = <int>{};
-  for (final negativeIndex in negatives) {
-    final candidates =
-        candidateByNegative[negativeIndex] ?? const <int>[];
-    if (candidates.length > 1) {
-      ambiguousTargets.add(
+  final ambiguousTargets = <String>{
+    for (final negativeIndex in negatives)
+      if (assignedSourcesByNegative[negativeIndex]!.length > 1)
         effectiveRows[negativeIndex].revertedEventId!,
-      );
-    } else if (candidates.length == 1) {
-      uniquelyAssigned.add(candidates.single);
-    }
-  }
+  };
+  final uniquelyAssigned = <int>{
+    for (final negativeIndex in negatives)
+      if (assignedSourcesByNegative[negativeIndex]!.length == 1)
+        assignedSourcesByNegative[negativeIndex]!.single,
+  };
   List<String>? nextUndo;
   for (var i = effectiveRows.length - 1; i >= 0; i--) {
     final row = effectiveRows[i];
